@@ -139,6 +139,44 @@ public final class SiteConsts {
                     + "font-src 'self' data: https:; connect-src 'none'; form-action 'none'; "
                     + "object-src 'none'; base-uri 'self'; frame-ancestors 'self';";
 
+    /**
+     * HTML {@code </head>} 闭合标签，用于在响应入口 HTML 时注入锚点兼容脚本。
+     */
+    public static final String HTML_HEAD_CLOSE_TAG = "</head>";
+
+    /**
+     * 锚点兼容脚本的幂等标记，避免对已内置脚本的 HTML 重复注入。
+     */
+    public static final String ANCHOR_SHIM_MARKER = "__waAnchorFix";
+
+    /**
+     * 生成站点单页锚点与 Hash 路由兼容脚本（对齐 {@code frontend/nginx.conf} 注入逻辑）。
+     */
+    public static final String ANCHOR_NAVIGATION_SHIM_HTML =
+            "<script>(function(){if(window.__waAnchorFix)return;window.__waAnchorFix=1;var mt=0;"
+                    + "function go(id){if(!id){window.scrollTo({top:0,behavior:'smooth'});return true;}"
+                    + "var el=document.getElementById(id)||document.getElementsByName(id)[0];"
+                    + "if(el){el.scrollIntoView({behavior:'smooth',block:'start'});return true;}"
+                    + "if(id==='top'||id==='home'){window.scrollTo({top:0,behavior:'smooth'});return true;}"
+                    + "return false;}"
+                    + "document.addEventListener('click',function(e){if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;"
+                    + "var a=e.target&&e.target.closest?e.target.closest('a[href]'):null;if(!a)return;"
+                    + "var h=a.getAttribute('href');if(!h||h.charAt(0)!=='#'||h.charAt(1)==='/')return;"
+                    + "var id='';try{id=decodeURIComponent(h.slice(1));}catch(_){id=h.slice(1);}"
+                    + "e.preventDefault();go(id);});"
+                    + "function fix(){if(mt){clearInterval(mt);mt=0;}var hash=window.location.hash||'';"
+                    + "if(hash.charAt(0)!=='#')return;var raw=hash.replace(/^#\\/?/,'');"
+                    + "if(!raw||/[^A-Za-z0-9_-]/.test(raw))return;var c=0,empty=0;"
+                    + "mt=setInterval(function(){if(window.location.hash!==hash){clearInterval(mt);mt=0;return;}c++;"
+                    + "var app=document.getElementById('app');"
+                    + "if(!app||!app.hasAttribute('data-v-app')){if(c>=25){clearInterval(mt);mt=0;}return;}"
+                    + "if(app.children.length>0){clearInterval(mt);mt=0;return;}empty++;if(empty<4)return;"
+                    + "clearInterval(mt);mt=0;window.location.replace('#/');var t=0,"
+                    + "wt=setInterval(function(){t++;if(go(raw)||t>=25)clearInterval(wt);},60);},60);}"
+                    + "window.addEventListener('hashchange',fix);"
+                    + "if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',fix);}"
+                    + "else{fix();}})();</script>";
+
     private SiteConsts() {
     }
 }

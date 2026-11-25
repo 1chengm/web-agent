@@ -8,6 +8,7 @@ import com.mcc.webagent.common.constant.HttpHeaderConsts;
 import com.mcc.webagent.common.constant.SiteConsts;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.HttpHeaders;
@@ -19,6 +20,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Objects;
@@ -122,13 +124,49 @@ public class DevStaticSiteController {
                     ? HttpHeaderConsts.NO_CACHE_HEADER_VALUE
                     : HttpHeaderConsts.IMMUTABLE_CACHE_HEADER_VALUE;
 
+            Resource body = isHtmlEntry
+                    ? buildHtmlResourceWithAnchorShim(realFile)
+                    : new FileSystemResource(realFile);
+
             return ResponseEntity.ok()
                     .contentType(mediaType)
                     .header(HttpHeaders.CACHE_CONTROL, cacheControl)
                     .header(HttpHeaderConsts.CONTENT_SECURITY_POLICY, SiteConsts.BASELINE_CSP_HEADER)
-                    .body(new FileSystemResource(realFile));
+                    .body(body);
         } catch (IOException e) {
             return ResponseEntity.notFound().build();
         }
+    }
+
+    /**
+     * 为入口 HTML 注入单页锚点与 Hash 路由兼容脚本，保持本地开发态与生产 Nginx {@code sub_filter} 行为一致。
+     *
+     * @param htmlFile HTML 文件真实路径
+     * @return 注入后的字节资源
+     * @throws IOException 读取文件失败时抛出
+     */
+    static Resource buildHtmlResourceWithAnchorShim(Path htmlFile) throws IOException {
+        String html = Files.readString(htmlFile, StandardCharsets.UTF_8);
+        String patched = injectAnchorShimIfNeeded(html);
+        return new ByteArrayResource(patched.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /**
+     * 若 HTML 尚未包含锚点兼容脚本且存在 {@code </head>}，则在 {@code </head>} 前注入兼容脚本。
+     *
+     * @param html 原始 HTML 文本
+     * @return 注入后的 HTML 文本
+     */
+    static String injectAnchorShimIfNeeded(String html) {
+        if (html == null || html.contains(SiteConsts.ANCHOR_SHIM_MARKER)) {
+            return html == null ? "" : html;
+        }
+        int headCloseIdx = html.indexOf(SiteConsts.HTML_HEAD_CLOSE_TAG);
+        if (headCloseIdx < 0) {
+            return html;
+        }
+        return html.substring(0, headCloseIdx)
+                + SiteConsts.ANCHOR_NAVIGATION_SHIM_HTML
+                + html.substring(headCloseIdx);
     }
 }
