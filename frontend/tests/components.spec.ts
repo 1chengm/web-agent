@@ -189,8 +189,15 @@ describe('Components: ChatStream, VersionCard, WebAppCanvas, CodeViewer (Feature
 
     const publishSpy = vi.spyOn(siteStore, 'publishVersion').mockResolvedValue(true);
     const rollbackSpy = vi.spyOn(siteStore, 'rollbackToVersion').mockResolvedValue(true);
+    const downloadSpy = vi.spyOn(siteStore, 'downloadSourceZip').mockResolvedValue(true);
 
     const wrapper = mount(WebAppCanvas);
+
+    // Download source button sits to the left of published-link and triggers downloadSourceZip
+    const downloadBtn = wrapper.find('[data-testid="download-source-btn"]');
+    expect(downloadBtn.exists()).toBe(true);
+    await downloadBtn.trigger('click');
+    expect(downloadSpy).toHaveBeenCalledTimes(1);
 
     // Preview iframe checks
     const iframe = wrapper.find('[data-testid="preview-iframe"]');

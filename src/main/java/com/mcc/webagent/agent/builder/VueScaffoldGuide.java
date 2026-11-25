@@ -25,7 +25,7 @@ public final class VueScaffoldGuide {
             - [只读禁止修改] vite.config.ts（已配 base: './'）、tsconfig.json、tailwind.config.js、postcss.config.js、src/main.ts（已挂载 App + router + ./style.css）、pnpm-lock.yaml。
             - [可直接覆写] index.html：初始内容为标准 HTML5 + `<div id="app"></div>` + `<script type="module" src="/src/main.ts"></script>`，仅改 `<title>` / meta，必须保留 `#app` 和该 script 标签。
             - [可直接覆写] src/App.vue：初始内容为 `<template><router-view /></template>`，保持包含 `<router-view />`。
-            - [可直接覆写] src/router/index.ts：初始仅含 `/` -> `../views/HomeView.vue`；多页面时增补路由，必须保留 `createWebHashHistory()`。
+            - [可直接覆写] src/router/index.ts：初始含 `/` -> `../views/HomeView.vue` 以及 `/:pathMatch(.*)*` 兜底路由；多页面时增补具名路由，必须保留 `createWebHashHistory()` 与兜底路由。
             - [可直接覆写] src/style.css：初始含 `@tailwind base; @tailwind components; @tailwind utilities;` 三行，追加样式时必须保留这三行。
             - [可直接覆写] src/views/HomeView.vue：主页面承载文件，直接按需求整文件覆写。
             - [按需新增] src/data/*.ts（静态数据 `export const` 具名导出）、src/components/*.vue、src/views/*View.vue。
@@ -35,6 +35,7 @@ public final class VueScaffoldGuide {
             2. 禁止运行时 `fetch` / `axios` / WebSocket 请求展示数据（CSP 限制 `connect-src 'none'`），全部数据使用 `src/data/*.ts` 静态 `import`。
             3. 禁止创建 `.env` / `.env.*`，禁止修改 `/workspace` 以外路径，禁止把 `base` 改为 `'/'`。
             4. 所有 Vue 组件一律使用 `<script setup lang="ts">` + `<template>`。
+            5. **导航与页内滚动规范（关键）**：由于项目采用 `createWebHashHistory()`，**严禁在单页中使用 `<a href="#menu">` 这类裸锚点**（点击会改写 URL 为 `#/menu` 并触发路由跳转）；页内区块滚动一律使用 `<button type="button" @click="scrollToSection('menu')">`（或 `<a href="" @click.prevent="scrollToSection('menu')">`）调用 `document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' })`；若是多页面切换，则必须在 `src/router/index.ts` 显式注册对应路由并用 `<RouterLink to="/menu">`。
 
             四、高效执行策略（减少往返、加速构建）：
             1. 首次创建新应用时，骨架结构已如上完全明确，**不要逐个 read_file 探查模板**；单页应用优先保持精简结构（3~5 个文件：`src/data/*.ts`、`src/views/HomeView.vue`、按需 1 个弹窗/卡片组件、`src/style.css`、`index.html`），避免过度拆分为 8~10 个零碎组件导致生成缓慢。

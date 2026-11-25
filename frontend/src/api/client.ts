@@ -190,3 +190,59 @@ export async function apiRequest<T>(
 
   return parsedBody as T;
 }
+
+function parseContentDispositionFilename(header: string | null, fallback: string): string {
+  if (!header) return fallback;
+  const utf8Match = header.match(/filename\*=UTF-8''([^;]+)/i);
+  if (utf8Match?.[1]) {
+    try {
+      return decodeURIComponent(utf8Match[1].trim());
+    } catch {
+      return utf8Match[1].trim();
+    }
+  }
+  const quotedMatch = header.match(/filename="([^"]+)"/i) ?? header.match(/filename=([^;\s]+)/i);
+  return quotedMatch?.[1]?.trim() || fallback;
+}
+
+export async function apiDownloadBlob(
+  url: string,
+  fallbackFilename: string,
+): Promise<{ blob: Blob; filename: string }> {
+  const headers = new Headers();
+  const token = clientHooks.getToken?.();
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+
+  const response = await fetch(url, {
+    method: 'GET',
+    headers,
+    credentials: 'include',
+  });
+
+  if (!response.ok) {
+    let parsedBody: unknown = '';
+    try {
+      const rawText = await response.text();
+      parsedBody = rawText.trim().startsWith('{') ? JSON.parse(rawText) : rawText;
+    } catch {
+      // ignore parse failure
+    }
+    if (response.status === 401) {
+      clientHooks.onUnauthorized?.();
+    }
+    throw new ApiError(
+      response.status,
+      extractErrorMessage(parsedBody, response.statusText || `HTTP ${response.status}`),
+      parsedBody,
+    );
+  }
+
+  const blob = await response.blob();
+  const filename = parseContentDispositionFilename(
+    response.headers.get('content-disposition'),
+    fallbackFilename,
+  );
+  return { blob, filename };
+}

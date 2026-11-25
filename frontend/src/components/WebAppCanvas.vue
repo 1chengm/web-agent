@@ -7,6 +7,7 @@ import {
   ChevronDown,
   Code2,
   Copy,
+  Download,
   ExternalLink,
   Eye,
   Loader2,
@@ -176,9 +177,9 @@ async function handleRollback(version: number): Promise<void> {
     data-testid="webapp-canvas"
     class="flex h-full min-w-0 flex-1 flex-col wa-surface"
   >
-    <!-- Top Header: Site Info & Publish / Rollback Actions -->
+    <!-- Top Header: Site Info & Publish / Rollback Actions (z-30 keeps rollback dropdown above sub-toolbar & iframe) -->
     <header
-      class="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5 wa-glass-header"
+      class="relative z-30 flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5 wa-glass-header"
     >
       <div class="flex min-w-0 items-center gap-2.5">
         <h2 class="truncate text-sm font-semibold" style="color: var(--wa-text-primary)">
@@ -236,6 +237,27 @@ async function handleRollback(version: number): Promise<void> {
 
       <!-- Top-Right Action Controls -->
       <div class="flex flex-wrap items-center gap-2">
+        <!-- Download Vue Project Source ZIP (left of 访问线上) -->
+        <button
+          v-if="siteStore.activePreviewVersion != null"
+          type="button"
+          data-testid="download-source-btn"
+          aria-label="下载 Vue 项目源码压缩包"
+          title="下载当前版本 Vue 项目源码 (.zip)"
+          :disabled="siteStore.downloadingSource"
+          class="inline-flex min-h-8 items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition hover:shadow-2xs disabled:opacity-50 wa-surface"
+          style="color: var(--wa-text-primary)"
+          @click="siteStore.downloadSourceZip()"
+        >
+          <Loader2
+            v-if="siteStore.downloadingSource"
+            class="h-3.5 w-3.5 animate-spin"
+            aria-hidden="true"
+          />
+          <Download v-else class="h-3.5 w-3.5" style="color: var(--wa-brand)" aria-hidden="true" />
+          <span>下载源码</span>
+        </button>
+
         <a
           v-if="siteStore.resolvedPublishUrl"
           data-testid="published-link"
@@ -284,7 +306,7 @@ async function handleRollback(version: number): Promise<void> {
             data-testid="rollback-menu"
             role="menu"
             aria-labelledby="rollback-menu-trigger"
-            class="absolute right-0 z-20 mt-1.5 w-52 rounded-2xl border py-1.5 shadow-xl wa-elevated wa-dropdown-enter"
+            class="absolute right-0 z-50 mt-1.5 w-52 rounded-2xl border py-1.5 shadow-xl wa-elevated wa-dropdown-enter"
             @keydown="handleMenuKeydown"
           >
             <div

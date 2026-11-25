@@ -21,9 +21,9 @@
 | `index.html` | 唯一 HTML 入口 `<div id="app">` | 只允许改 `<title>` 与 meta |
 | `src/main.ts` | `createApp(App).use(router).mount('#app')` | 一般**禁止修改** |
 | `src/App.vue` | `<router-view />` 根组件 | 可加全局布局外壳，但必须保留 `<router-view />` |
-| `src/router/index.ts` | Hash 路由表 | 只允许新增/调整 `routes` 数组 |
+| `src/router/index.ts` | Hash 路由表 | 只允许新增/调整 `routes` 数组，必须保留 `createWebHashHistory()` 与 `/:pathMatch(.*)*` 兜底路由 |
 | `src/style.css` | `@tailwind base/components/utilities` | 可追加全局样式，三行指令必须保留 |
-| `src/views/HomeView.vue` | 首页示例 | 按需求改写页面内容 |
+| `src/views/HomeView.vue` | 首页示例 | 按需求改写页面内容；**页内锚点跳转禁止写 `<a href="#xxx">`**（会与 Hash 路由冲突），一律用 `@click.prevent="scrollToSection('xxx')"` 调 `document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' })` |
 
 ## 3. 新增文件的固定约定
 

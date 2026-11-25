@@ -3,16 +3,23 @@ package com.mcc.webagent.site;
 import com.mcc.webagent.common.constant.SiteConsts;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
+import org.apache.commons.compress.archivers.zip.ZipArchiveEntry;
+import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream;
 import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream;
 
 import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Comparator;
 import java.util.UUID;
 import java.util.stream.Stream;
@@ -185,6 +192,73 @@ public final class ArchiveExtractor {
                 ? normalizedPath.substring(0, normalizedPath.indexOf('/'))
                 : normalizedPath;
         return SiteConsts.EXCLUDED_SOURCE_DIRS.contains(firstSegment);
+    }
+
+    /**
+     * 使用 Apache Commons Compress 将不可变源码目录安全打包为标准 UTF-8 ZIP 字节数组。
+     * 自动跳过符号链接、{@code .env*} 敏感文件以及 {@link SiteConsts#EXCLUDED_SOURCE_DIRS} 目录，
+     * 并强制开启 {@code UnicodeExtraFieldPolicy.ALWAYS} 以兼容 Windows / macOS / Linux 解压中文路径。
+     *
+     * @param srcRoot    源码根目录
+     * @param rootFolder ZIP 内部顶层文件夹名称（为空时不加前缀）
+     * @return ZIP 压缩包字节数组
+     * @throws IOException 遍历目录或写入压缩流失败时抛出
+     */
+    public static byte[] packDirectoryToZip(Path srcRoot, String rootFolder) throws IOException {
+        Path canonicalRoot = srcRoot.toRealPath();
+        String prefix = (rootFolder != null && !rootFolder.isBlank()) ? rootFolder + "/" : "";
+        ByteArrayOutputStream out = new ByteArrayOutputStream(SiteConsts.INITIAL_ZIP_BUFFER_BYTES);
+
+        try (ZipArchiveOutputStream zos = new ZipArchiveOutputStream(out)) {
+            zos.setEncoding(StandardCharsets.UTF_8.name());
+            zos.setUseLanguageEncodingFlag(true);
+            zos.setCreateUnicodeExtraFields(ZipArchiveOutputStream.UnicodeExtraFieldPolicy.ALWAYS);
+
+            Files.walkFileTree(canonicalRoot, new SimpleFileVisitor<>() {
+                @Override
+                public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+                    if (canonicalRoot.equals(dir)) {
+                        return FileVisitResult.CONTINUE;
+                    }
+                    if (Files.isSymbolicLink(dir)) {
+                        return FileVisitResult.SKIP_SUBTREE;
+                    }
+                    String dirName = dir.getFileName().toString();
+                    String relPath = toPosixRelative(canonicalRoot, dir);
+                    if (SiteConsts.EXCLUDED_SOURCE_DIRS.contains(dirName) || DistValidator.isForbiddenDotEnv(relPath)) {
+                        return FileVisitResult.SKIP_SUBTREE;
+                    }
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+                    if (Files.isSymbolicLink(file) || !attrs.isRegularFile()) {
+                        return FileVisitResult.CONTINUE;
+                    }
+                    String relPath = toPosixRelative(canonicalRoot, file);
+                    if (DistValidator.isForbiddenDotEnv(relPath)) {
+                        return FileVisitResult.CONTINUE;
+                    }
+                    Path realFile = file.toRealPath();
+                    if (!realFile.startsWith(canonicalRoot)) {
+                        return FileVisitResult.CONTINUE;
+                    }
+                    ZipArchiveEntry entry = new ZipArchiveEntry(prefix + relPath);
+                    entry.setSize(attrs.size());
+                    zos.putArchiveEntry(entry);
+                    Files.copy(realFile, zos);
+                    zos.closeArchiveEntry();
+                    return FileVisitResult.CONTINUE;
+                }
+            });
+            zos.finish();
+        }
+        return out.toByteArray();
+    }
+
+    private static String toPosixRelative(Path root, Path target) {
+        return root.relativize(target).toString().replace('\\', '/');
     }
 
     /**

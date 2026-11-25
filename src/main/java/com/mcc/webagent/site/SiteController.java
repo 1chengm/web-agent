@@ -2,6 +2,7 @@ package com.mcc.webagent.site;
 
 import com.mcc.webagent.auth.AuthenticatedUser;
 import com.mcc.webagent.common.ApiException;
+import com.mcc.webagent.common.constant.SiteConsts;
 import com.mcc.webagent.site.dto.PublishSiteDTO;
 import com.mcc.webagent.site.dto.RollbackSiteDTO;
 import com.mcc.webagent.site.vo.DeployVersionVO;
@@ -9,6 +10,10 @@ import com.mcc.webagent.site.vo.FileTreeNodeVO;
 import com.mcc.webagent.site.vo.PublishResultVO;
 import com.mcc.webagent.site.vo.SiteFileContentVO;
 import com.mcc.webagent.site.vo.SiteVO;
+import com.mcc.webagent.site.vo.SourceZipVO;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -19,6 +24,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 /**
@@ -75,6 +81,23 @@ public class SiteController {
             @RequestParam("version") int version,
             @RequestParam("path") String path) {
         return ResponseEntity.ok(siteCodeService.readFile(requireUser(user).id(), siteId, version, path));
+    }
+
+    @GetMapping("/{siteId}/download")
+    public ResponseEntity<byte[]> downloadSourceZip(
+            @AuthenticationPrincipal AuthenticatedUser user,
+            @PathVariable Long siteId,
+            @RequestParam("version") int version) {
+        SourceZipVO archive = siteCodeService.downloadSourceZip(requireUser(user).id(), siteId, version);
+        ContentDisposition disposition = ContentDisposition.attachment()
+                .filename(archive.filename(), StandardCharsets.UTF_8)
+                .build();
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
+                .header(HttpHeaders.CACHE_CONTROL, SiteConsts.ZIP_CACHE_CONTROL)
+                .contentType(MediaType.parseMediaType(SiteConsts.ZIP_CONTENT_TYPE))
+                .contentLength(archive.bytes().length)
+                .body(archive.bytes());
     }
 
     @PostMapping("/{siteId}/publish")

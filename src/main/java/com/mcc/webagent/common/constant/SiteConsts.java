@@ -61,6 +61,46 @@ public final class SiteConsts {
     public static final String GZIP_CONTENT_TYPE = "application/gzip";
 
     /**
+     * ZIP 归档包的 MIME 类型。
+     */
+    public static final String ZIP_CONTENT_TYPE = "application/zip";
+
+    /**
+     * 源码 ZIP 下载响应的缓存控制头。
+     */
+    public static final String ZIP_CACHE_CONTROL = "private, max-age=3600";
+
+    /**
+     * 源码 ZIP 在对象存储中的对象键前缀。
+     */
+    public static final String ZIP_OBJECT_KEY_PREFIX = "site-zips/";
+
+    /**
+     * 源码 ZIP 在对象存储中的对象键后缀。
+     */
+    public static final String ZIP_OBJECT_KEY_SUFFIX = "-src.zip";
+
+    /**
+     * ZIP 文件扩展名。
+     */
+    public static final String ZIP_FILE_EXTENSION = ".zip";
+
+    /**
+     * 站点标题缺失时的默认 ZIP 文件名前缀。
+     */
+    public static final String DEFAULT_ZIP_BASE_PREFIX = "web-agent-site-";
+
+    /**
+     * ZIP 下载文件名中站点标题部分的最大长度。
+     */
+    public static final int MAX_ZIP_FILENAME_BASE_LENGTH = 48;
+
+    /**
+     * 打包源码 ZIP 时内存输出流初始容量（32 KB）。
+     */
+    public static final int INITIAL_ZIP_BUFFER_BYTES = 32 * 1024;
+
+    /**
      * 单次 dist 构建产物默认最大文件数。
      */
     public static final int DEFAULT_MAX_FILES = 500;

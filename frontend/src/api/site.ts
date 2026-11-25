@@ -1,4 +1,4 @@
-import { apiRequest } from './client';
+import { apiDownloadBlob, apiRequest } from './client';
 import type {
   DeployVersion,
   FileTreeNode,
@@ -101,4 +101,14 @@ export async function rollbackSite(
     currentVersion: Number(raw.currentVersion ?? version),
     publishUrl: typeof raw.publishUrl === 'string' ? raw.publishUrl : '',
   };
+}
+
+export async function downloadSiteSourceZip(
+  siteId: number,
+  version: number,
+): Promise<{ blob: Blob; filename: string }> {
+  return apiDownloadBlob(
+    `/api/sites/${siteId}/download?version=${version}`,
+    `web-agent-site-${siteId}-v${version}.zip`,
+  );
 }

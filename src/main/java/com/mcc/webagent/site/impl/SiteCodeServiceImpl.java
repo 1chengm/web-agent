@@ -2,15 +2,26 @@ package com.mcc.webagent.site.impl;
 
 import com.mcc.webagent.common.ApiException;
 import com.mcc.webagent.common.constant.SiteConsts;
+import com.mcc.webagent.config.WebAgentProperties;
+import com.mcc.webagent.site.ArchiveExtractor;
 import com.mcc.webagent.site.DistValidator;
+import com.mcc.webagent.site.ObjectStoragePort;
 import com.mcc.webagent.site.PublishService;
 import com.mcc.webagent.site.SiteCodeService;
+import com.mcc.webagent.site.StorageException;
 import com.mcc.webagent.site.entity.DeployVersionDO;
+import com.mcc.webagent.site.entity.SiteDO;
 import com.mcc.webagent.site.vo.FileTreeNodeVO;
 import com.mcc.webagent.site.vo.SiteFileContentVO;
+import com.mcc.webagent.site.vo.SourceZipVO;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -19,10 +30,13 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
- * {@link SiteCodeService} 默认实现：毫秒级直读不可变源码快照，绝不唤醒 Docker 容器。
+ * {@link SiteCodeService} 默认实现：毫秒级直读不可变源码快照，绝不唤醒 Docker 容器；
+ * 源码下载通过 Apache Commons Compress 打包为 UTF-8 ZIP 并归档至 MinIO 复用。
  *
  * @author mcc
  * @since 2026-11-24
@@ -30,23 +44,44 @@ import java.util.stream.Stream;
 @Service
 public class SiteCodeServiceImpl implements SiteCodeService {
 
+    private static final Logger logger = LoggerFactory.getLogger(SiteCodeServiceImpl.class);
+
+    /**
+     * 预编译非法文件名字符正则（遵循《Java 开发手册》禁止在方法内动态编译正则）。
+     */
+    private static final Pattern INVALID_FILENAME_CHARS_PATTERN = Pattern.compile("[\\\\/:*?\"<>|\\s]+");
+
+    /**
+     * 预编译连续连字符折叠正则。
+     */
+    private static final Pattern MULTI_HYPHEN_PATTERN = Pattern.compile("-{2,}");
+
+    /**
+     * 预编译首尾连字符裁剪正则。
+     */
+    private static final Pattern EDGE_HYPHEN_PATTERN = Pattern.compile("^-|-$");
+
     private final PublishService publishService;
+    private final ObjectProvider<ObjectStoragePort> storagePortProvider;
+    private final WebAgentProperties properties;
 
     public SiteCodeServiceImpl(PublishService publishService) {
+        this(publishService, null, null);
+    }
+
+    @Autowired
+    public SiteCodeServiceImpl(
+            PublishService publishService,
+            ObjectProvider<ObjectStoragePort> storagePortProvider,
+            WebAgentProperties properties) {
         this.publishService = publishService;
+        this.storagePortProvider = storagePortProvider;
+        this.properties = properties;
     }
 
     @Override
     public List<FileTreeNodeVO> listFiles(Long userId, Long siteId, int version) {
-        if (version <= 0) {
-            throw ApiException.badRequest("版本号必须为正整数");
-        }
-        publishService.requireSiteOwned(userId, siteId);
-        DeployVersionDO dv = publishService.findDeployVersion(siteId, version);
-        if (dv == null) {
-            throw ApiException.notFound("版本 v" + version + " 不存在");
-        }
-
+        DeployVersionDO dv = requireOwnedDeployVersion(userId, siteId, version);
         Path srcRoot = publishService.ensureLocalVersionDir(userId, siteId, dv, true);
         try {
             return buildTree(srcRoot, srcRoot);
@@ -57,19 +92,31 @@ public class SiteCodeServiceImpl implements SiteCodeService {
 
     @Override
     public SiteFileContentVO readFile(Long userId, Long siteId, int version, String rawPath) {
-        if (version <= 0) {
-            throw ApiException.badRequest("版本号必须为正整数");
-        }
         String normalizedPath = validateAndNormalizeRelativePath(rawPath);
+        DeployVersionDO dv = requireOwnedDeployVersion(userId, siteId, version);
+        Path srcRoot = publishService.ensureLocalVersionDir(userId, siteId, dv, true);
+        return readFileFromRoot(srcRoot, normalizedPath);
+    }
 
-        publishService.requireSiteOwned(userId, siteId);
-        DeployVersionDO dv = publishService.findDeployVersion(siteId, version);
-        if (dv == null) {
-            throw ApiException.notFound("版本 v" + version + " 不存在");
+    @Override
+    public SourceZipVO downloadSourceZip(Long userId, Long siteId, int version) {
+        validatePositiveVersion(version);
+        SiteDO site = publishService.requireSiteOwned(userId, siteId);
+        DeployVersionDO dv = requireDeployVersion(siteId, version);
+
+        String filename = buildZipFilename(site, siteId, version);
+        String objectKey = buildZipObjectKey(userId, siteId, version);
+
+        Optional<byte[]> cachedZip = tryReadCachedZip(objectKey);
+        if (cachedZip.isPresent()) {
+            return new SourceZipVO(filename, cachedZip.get());
         }
 
         Path srcRoot = publishService.ensureLocalVersionDir(userId, siteId, dv, true);
-        return readFileFromRoot(srcRoot, normalizedPath);
+        String rootFolder = "site-" + siteId + "-" + SiteConsts.VERSION_PREFIX + version;
+        byte[] zipBytes = packSourceZip(srcRoot, rootFolder, siteId, version);
+        tryUploadZipCache(objectKey, zipBytes);
+        return new SourceZipVO(filename, zipBytes);
     }
 
     @Override
@@ -203,5 +250,102 @@ public class SiteCodeServiceImpl implements SiteCodeService {
             throw ApiException.forbidden("禁止访问 .env 敏感文件");
         }
         return normalized;
+    }
+
+    private DeployVersionDO requireOwnedDeployVersion(Long userId, Long siteId, int version) {
+        validatePositiveVersion(version);
+        publishService.requireSiteOwned(userId, siteId);
+        return requireDeployVersion(siteId, version);
+    }
+
+    private DeployVersionDO requireDeployVersion(Long siteId, int version) {
+        DeployVersionDO dv = publishService.findDeployVersion(siteId, version);
+        if (dv == null) {
+            throw ApiException.notFound("版本 v" + version + " 不存在");
+        }
+        return dv;
+    }
+
+    private static void validatePositiveVersion(int version) {
+        if (version <= 0) {
+            throw ApiException.badRequest("版本号必须为正整数");
+        }
+    }
+
+    private byte[] packSourceZip(Path srcRoot, String rootFolder, Long siteId, int version) {
+        try {
+            return ArchiveExtractor.packDirectoryToZip(srcRoot, rootFolder);
+        } catch (IOException e) {
+            throw new IllegalStateException(
+                    "打包 Vue 项目源码失败，siteId=" + siteId + ", version=" + version, e);
+        }
+    }
+
+    private Optional<byte[]> tryReadCachedZip(String objectKey) {
+        ObjectStoragePort storagePort = resolveStoragePort();
+        String bucket = resolveBucket();
+        if (storagePort == null || bucket == null) {
+            return Optional.empty();
+        }
+        try {
+            if (!storagePort.exists(bucket, objectKey)) {
+                return Optional.empty();
+            }
+            try (InputStream in = storagePort.getObject(bucket, objectKey)) {
+                return Optional.of(in.readAllBytes());
+            }
+        } catch (StorageException | IOException e) {
+            logger.warn("读取对象存储缓存源码 ZIP 失败，回退重新打包，objectKey={}, err={}",
+                    objectKey, e.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    private void tryUploadZipCache(String objectKey, byte[] zipBytes) {
+        ObjectStoragePort storagePort = resolveStoragePort();
+        String bucket = resolveBucket();
+        if (storagePort == null || bucket == null) {
+            return;
+        }
+        try {
+            storagePort.ensureBucket(bucket);
+            storagePort.putBytes(bucket, objectKey, zipBytes, SiteConsts.ZIP_CONTENT_TYPE);
+            logger.info("已上传 Vue 源码 ZIP 到对象存储，bucket={}, objectKey={}, sizeBytes={}",
+                    bucket, objectKey, zipBytes.length);
+        } catch (StorageException e) {
+            logger.warn("上传源码 ZIP 到对象存储失败（仍返回本次压缩包），objectKey={}, err={}",
+                    objectKey, e.getMessage());
+        }
+    }
+
+    private ObjectStoragePort resolveStoragePort() {
+        return storagePortProvider != null ? storagePortProvider.getIfAvailable() : null;
+    }
+
+    private String resolveBucket() {
+        if (properties == null || properties.getMinio() == null) {
+            return null;
+        }
+        String bucket = properties.getMinio().getBucket();
+        return (bucket != null && !bucket.isBlank()) ? bucket : null;
+    }
+
+    private static String buildZipObjectKey(Long userId, Long siteId, int version) {
+        return SiteConsts.ZIP_OBJECT_KEY_PREFIX + userId + "/" + siteId + "/"
+                + SiteConsts.VERSION_PREFIX + version + SiteConsts.ZIP_OBJECT_KEY_SUFFIX;
+    }
+
+    private static String buildZipFilename(SiteDO site, Long siteId, int version) {
+        String rawTitle = (site != null && site.getTitle() != null) ? site.getTitle().trim() : "";
+        String replaced = INVALID_FILENAME_CHARS_PATTERN.matcher(rawTitle).replaceAll("-");
+        String collapsed = MULTI_HYPHEN_PATTERN.matcher(replaced).replaceAll("-");
+        String sanitized = EDGE_HYPHEN_PATTERN.matcher(collapsed).replaceAll("");
+        if (sanitized.length() > SiteConsts.MAX_ZIP_FILENAME_BASE_LENGTH) {
+            sanitized = sanitized.substring(0, SiteConsts.MAX_ZIP_FILENAME_BASE_LENGTH);
+        }
+        if (sanitized.isBlank()) {
+            sanitized = SiteConsts.DEFAULT_ZIP_BASE_PREFIX + siteId;
+        }
+        return sanitized + "-" + SiteConsts.VERSION_PREFIX + version + SiteConsts.ZIP_FILE_EXTENSION;
     }
 }

@@ -31,6 +31,7 @@ export const useSiteStore = defineStore('site', () => {
   const loadingSite = ref(false);
   const publishing = ref(false);
   const rollingBack = ref(false);
+  const downloadingSource = ref(false);
   const actionError = ref<string | null>(null);
   const actionSuccess = ref<string | null>(null);
 
@@ -110,6 +111,7 @@ export const useSiteStore = defineStore('site', () => {
     loadingSite.value = false;
     publishing.value = false;
     rollingBack.value = false;
+    downloadingSource.value = false;
     actionError.value = null;
     actionSuccess.value = null;
     fileTreeByVersion.value = {};
@@ -530,6 +532,48 @@ export const useSiteStore = defineStore('site', () => {
     }
   }
 
+  async function downloadSourceZip(version?: number | null): Promise<boolean> {
+    if (!site.value || downloadingSource.value) return false;
+    const targetVersion = version ?? activePreviewVersion.value;
+    if (targetVersion == null) return false;
+
+    const siteId = site.value.id;
+    const capturedCanvasNonce = canvasNonce;
+    const isCurrentCanvas = (): boolean =>
+      canvasNonce === capturedCanvasNonce && site.value?.id === siteId;
+
+    downloadingSource.value = true;
+    actionError.value = null;
+    actionSuccess.value = null;
+
+    try {
+      const { blob, filename } = await siteApi.downloadSiteSourceZip(siteId, targetVersion);
+      if (!isCurrentCanvas()) return false;
+
+      if (typeof document !== 'undefined' && typeof URL.createObjectURL === 'function') {
+        const objectUrl = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = objectUrl;
+        anchor.download = filename;
+        anchor.style.display = 'none';
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      }
+      actionSuccess.value = `已开始下载 v${targetVersion} 项目源码（${filename}）`;
+      return true;
+    } catch (err) {
+      if (!isCurrentCanvas()) return false;
+      actionError.value = err instanceof Error ? err.message : '下载源码压缩包失败';
+      return false;
+    } finally {
+      if (isCurrentCanvas()) {
+        downloadingSource.value = false;
+      }
+    }
+  }
+
   function refreshPreview(): void {
     previewRefreshNonce.value += 1;
   }
@@ -549,6 +593,7 @@ export const useSiteStore = defineStore('site', () => {
     loadingSite,
     publishing,
     rollingBack,
+    downloadingSource,
     actionError,
     actionSuccess,
     fileTreeByVersion,
@@ -574,6 +619,7 @@ export const useSiteStore = defineStore('site', () => {
     selectPreviewVersion,
     publishVersion,
     rollbackToVersion,
+    downloadSourceZip,
     refreshPreview,
     toggleCanvas,
   };
