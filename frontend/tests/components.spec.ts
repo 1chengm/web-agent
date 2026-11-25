@@ -193,6 +193,17 @@ describe('Components: ChatStream, VersionCard, WebAppCanvas, CodeViewer (Feature
 
     const wrapper = mount(WebAppCanvas);
 
+    // Version selector custom dropdown switches preview version cleanly
+    await wrapper.find('[data-testid="version-selector"]').trigger('click');
+    expect(wrapper.find('[data-testid="version-menu"]').exists()).toBe(true);
+    await wrapper.find('[data-testid="version-option-v1"]').trigger('click');
+    expect(siteStore.activePreviewVersion).toBe(1);
+    expect(siteStore.activePreviewUrl).toBe('/sites-preview/7/15/v1/');
+    // Switch back to v2 for subsequent checks
+    await wrapper.find('[data-testid="version-selector"]').trigger('click');
+    await wrapper.find('[data-testid="version-option-v2"]').trigger('click');
+    expect(siteStore.activePreviewVersion).toBe(2);
+
     // Download source button sits to the left of published-link and triggers downloadSourceZip
     const downloadBtn = wrapper.find('[data-testid="download-source-btn"]');
     expect(downloadBtn.exists()).toBe(true);

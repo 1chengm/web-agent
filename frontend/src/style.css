@@ -19,6 +19,8 @@
   --wa-border-dark: rgba(148, 163, 184, 0.14);
   --wa-border-strong-light: rgba(15, 23, 42, 0.18);
   --wa-border-strong-dark: rgba(148, 163, 184, 0.28);
+  --wa-composer-focus-light: rgba(15, 23, 42, 0.34);
+  --wa-composer-focus-dark: rgba(203, 213, 225, 0.42);
 
   --wa-text-primary-light: #111827;
   --wa-text-primary-dark: #f1f5f9;
@@ -69,6 +71,7 @@
   --wa-bg-hover: var(--wa-hover-light);
   --wa-border: var(--wa-border-light);
   --wa-border-strong: var(--wa-border-strong-light);
+  --wa-composer-focus-border: var(--wa-composer-focus-light);
   --wa-text-primary: var(--wa-text-primary-light);
   --wa-text-secondary: var(--wa-text-secondary-light);
   --wa-text-muted: var(--wa-text-muted-light);
@@ -95,6 +98,7 @@
     --wa-bg-hover: var(--wa-hover-dark);
     --wa-border: var(--wa-border-dark);
     --wa-border-strong: var(--wa-border-strong-dark);
+    --wa-composer-focus-border: var(--wa-composer-focus-dark);
     --wa-text-primary: var(--wa-text-primary-dark);
     --wa-text-secondary: var(--wa-text-secondary-dark);
     --wa-text-muted: var(--wa-text-muted-dark);
@@ -122,6 +126,7 @@
     --wa-bg-hover: light-dark(var(--wa-hover-light), var(--wa-hover-dark));
     --wa-border: light-dark(var(--wa-border-light), var(--wa-border-dark));
     --wa-border-strong: light-dark(var(--wa-border-strong-light), var(--wa-border-strong-dark));
+    --wa-composer-focus-border: light-dark(var(--wa-composer-focus-light), var(--wa-composer-focus-dark));
     --wa-text-primary: light-dark(var(--wa-text-primary-light), var(--wa-text-primary-dark));
     --wa-text-secondary: light-dark(var(--wa-text-secondary-light), var(--wa-text-secondary-dark));
     --wa-text-muted: light-dark(var(--wa-text-muted-light), var(--wa-text-muted-dark));
@@ -160,8 +165,14 @@
   :root {
     --wa-border: CanvasText;
     --wa-border-strong: CanvasText;
+    --wa-composer-focus-border: Highlight;
     --wa-rail: CanvasText;
     --wa-focus-ring: Highlight;
+  }
+
+  .wa-composer-card:focus-within {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
   }
 }
 
@@ -359,11 +370,16 @@ button:not(:disabled):active {
     0 1px 3px rgba(15, 23, 42, 0.04);
 }
 
+.wa-composer-card textarea:focus,
+.wa-composer-card textarea:focus-visible {
+  outline: none;
+}
+
 .wa-composer-card:focus-within {
-  border-color: color-mix(in oklab, var(--wa-brand) 65%, transparent);
+  border-color: var(--wa-composer-focus-border);
   box-shadow:
-    0 4px 18px -4px color-mix(in oklab, var(--wa-brand) 18%, transparent),
-    0 1px 3px rgba(15, 23, 42, 0.05);
+    0 4px 18px -4px rgba(15, 23, 42, 0.1),
+    0 1px 3px rgba(15, 23, 42, 0.06);
 }
 
 /* Declarative entry animations via @starting-style */
@@ -383,7 +399,8 @@ button:not(:disabled):active {
     }
   }
 
-  .wa-dropdown-enter {
+  .wa-dropdown-enter,
+  .wa-dropdown-enter-left {
     opacity: 1;
     scale: 1;
     translate: 0 0;
@@ -396,8 +413,13 @@ button:not(:disabled):active {
     transition-behavior: allow-discrete;
   }
 
+  .wa-dropdown-enter-left {
+    transform-origin: top left;
+  }
+
   @starting-style {
-    .wa-dropdown-enter {
+    .wa-dropdown-enter,
+    .wa-dropdown-enter-left {
       opacity: 0;
       scale: 0.96;
       translate: 0 -4px;

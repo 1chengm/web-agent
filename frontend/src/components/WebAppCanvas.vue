@@ -29,6 +29,11 @@ type PreviewViewport = 'desktop' | 'tablet' | 'mobile';
 const authStore = useAuthStore();
 const siteStore = useSiteStore();
 
+const versionMenuOpen = ref(false);
+const versionDropdownRef = ref<HTMLElement | null>(null);
+const versionTriggerRef = ref<HTMLButtonElement | null>(null);
+const versionMenuRef = ref<HTMLElement | null>(null);
+
 const rollbackMenuOpen = ref(false);
 const rollbackDropdownRef = ref<HTMLElement | null>(null);
 const rollbackTriggerRef = ref<HTMLButtonElement | null>(null);
@@ -48,6 +53,14 @@ const viewportFrameClass = computed(() => {
   }
 });
 
+function closeVersionMenu(restoreFocus = false): void {
+  if (!versionMenuOpen.value) return;
+  versionMenuOpen.value = false;
+  if (restoreFocus) {
+    versionTriggerRef.value?.focus();
+  }
+}
+
 function closeRollbackMenu(restoreFocus = false): void {
   if (!rollbackMenuOpen.value) return;
   rollbackMenuOpen.value = false;
@@ -56,10 +69,28 @@ function closeRollbackMenu(restoreFocus = false): void {
   }
 }
 
+function toggleVersionMenu(): void {
+  rollbackMenuOpen.value = false;
+  versionMenuOpen.value = !versionMenuOpen.value;
+}
+
+function toggleRollbackMenu(): void {
+  versionMenuOpen.value = false;
+  rollbackMenuOpen.value = !rollbackMenuOpen.value;
+}
+
 function handleDocumentClick(event: MouseEvent): void {
-  if (!rollbackMenuOpen.value) return;
   const target = event.target as Node | null;
   if (
+    versionMenuOpen.value &&
+    versionDropdownRef.value &&
+    target &&
+    !versionDropdownRef.value.contains(target)
+  ) {
+    versionMenuOpen.value = false;
+  }
+  if (
+    rollbackMenuOpen.value &&
     rollbackDropdownRef.value &&
     target &&
     !rollbackDropdownRef.value.contains(target)
@@ -69,13 +100,59 @@ function handleDocumentClick(event: MouseEvent): void {
 }
 
 function handleDocumentKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape' && rollbackMenuOpen.value) {
-    event.stopPropagation();
-    closeRollbackMenu(true);
+  if (event.key === 'Escape') {
+    if (versionMenuOpen.value) {
+      event.stopPropagation();
+      closeVersionMenu(true);
+    } else if (rollbackMenuOpen.value) {
+      event.stopPropagation();
+      closeRollbackMenu(true);
+    }
   }
 }
 
+async function openVersionMenuByKeyboard(): Promise<void> {
+  rollbackMenuOpen.value = false;
+  if (!versionMenuOpen.value) {
+    versionMenuOpen.value = true;
+    await nextTick();
+  }
+  const activeOption =
+    versionMenuRef.value?.querySelector<HTMLButtonElement>(
+      'button[role="option"][aria-selected="true"]',
+    ) ??
+    versionMenuRef.value?.querySelector<HTMLButtonElement>(
+      'button[role="option"]:not(:disabled)',
+    );
+  activeOption?.focus();
+}
+
+function handleVersionMenuKeydown(event: KeyboardEvent): void {
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+  const items = Array.from(
+    versionMenuRef.value?.querySelectorAll<HTMLButtonElement>(
+      'button[role="option"]:not(:disabled)',
+    ) ?? [],
+  );
+  if (items.length === 0) return;
+
+  event.preventDefault();
+  const current = items.indexOf(document.activeElement as HTMLButtonElement);
+  let next = 0;
+  if (event.key === 'Home') {
+    next = 0;
+  } else if (event.key === 'End') {
+    next = items.length - 1;
+  } else if (event.key === 'ArrowDown') {
+    next = current < 0 ? 0 : (current + 1) % items.length;
+  } else {
+    next = current <= 0 ? items.length - 1 : current - 1;
+  }
+  items[next]?.focus();
+}
+
 async function openRollbackMenuByKeyboard(): Promise<void> {
+  versionMenuOpen.value = false;
   if (!rollbackMenuOpen.value) {
     rollbackMenuOpen.value = true;
     await nextTick();
@@ -154,11 +231,11 @@ const availableVersionNumbers = computed(() => {
   return Array.from(nums).sort((a, b) => b - a);
 });
 
-function handleVersionChange(event: Event): void {
-  const val = Number((event.target as HTMLSelectElement).value);
-  if (!Number.isNaN(val)) {
+function handleSelectVersion(version: number): void {
+  versionMenuOpen.value = false;
+  if (version !== siteStore.activePreviewVersion) {
     siteStore.selectPreviewVersion(
-      val,
+      version,
       undefined,
       authStore.user?.id ?? null,
       false,
@@ -186,25 +263,80 @@ async function handleRollback(version: number): Promise<void> {
           {{ siteStore.site?.title || 'Web 应用预览' }}
         </h2>
 
-        <label for="canvas-version-select" class="visually-hidden">选择预览版本</label>
-        <select
+        <div
           v-if="availableVersionNumbers.length > 0"
-          id="canvas-version-select"
-          data-testid="version-selector"
-          :value="siteStore.activePreviewVersion ?? ''"
-          aria-label="选择预览版本"
-          class="rounded-lg border px-2 py-1 font-mono text-xs font-semibold transition wa-subtle"
-          style="color: var(--wa-text-primary)"
-          @change="handleVersionChange"
+          ref="versionDropdownRef"
+          class="relative"
         >
-          <option
-            v-for="ver in availableVersionNumbers"
-            :key="ver"
-            :value="ver"
+          <button
+            id="canvas-version-trigger"
+            ref="versionTriggerRef"
+            type="button"
+            data-testid="version-selector"
+            aria-label="选择预览版本"
+            aria-haspopup="listbox"
+            :aria-expanded="versionMenuOpen"
+            class="inline-flex min-h-7.5 items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-xs font-semibold transition hover:shadow-2xs wa-surface"
+            style="color: var(--wa-text-primary)"
+            @click="toggleVersionMenu"
+            @keydown.down.prevent="openVersionMenuByKeyboard"
           >
-            v{{ ver }}
-          </option>
-        </select>
+            <span>v{{ siteStore.activePreviewVersion ?? availableVersionNumbers[0] }}</span>
+            <ChevronDown
+              class="h-3.5 w-3.5 opacity-60 transition-transform duration-150"
+              :class="versionMenuOpen ? 'rotate-180' : ''"
+              aria-hidden="true"
+            />
+          </button>
+
+          <div
+            v-if="versionMenuOpen"
+            ref="versionMenuRef"
+            data-testid="version-menu"
+            role="listbox"
+            aria-labelledby="canvas-version-trigger"
+            class="absolute left-0 z-50 mt-1.5 w-44 rounded-2xl border py-1.5 shadow-xl wa-elevated wa-dropdown-enter-left"
+            @keydown="handleVersionMenuKeydown"
+          >
+            <div
+              class="border-b px-3 py-1.5 text-[11px] font-semibold"
+              style="border-color: var(--wa-border); color: var(--wa-text-muted)"
+            >
+              切换预览版本
+            </div>
+            <button
+              v-for="ver in availableVersionNumbers"
+              :key="ver"
+              type="button"
+              role="option"
+              :aria-selected="ver === siteStore.activePreviewVersion"
+              :data-testid="`version-option-v${ver}`"
+              class="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+              :class="ver === siteStore.activePreviewVersion ? 'font-semibold' : ''"
+              :style="
+                ver === siteStore.activePreviewVersion
+                  ? 'background-color: var(--wa-brand-soft); color: var(--wa-brand-text)'
+                  : 'color: var(--wa-text-primary)'
+              "
+              @click="handleSelectVersion(ver)"
+            >
+              <span class="flex items-center gap-1.5 font-mono">
+                <span>v{{ ver }}</span>
+                <span
+                  v-if="ver === siteStore.site?.currentVersion"
+                  class="rounded-full bg-emerald-500/12 px-1.5 py-0.5 font-sans text-[10px] font-medium text-emerald-600 dark:text-emerald-400"
+                >
+                  线上
+                </span>
+              </span>
+              <Check
+                v-if="ver === siteStore.activePreviewVersion"
+                class="h-3.5 w-3.5 shrink-0"
+                aria-hidden="true"
+              />
+            </button>
+          </div>
+        </div>
 
         <span
           data-testid="published-badge"
@@ -287,7 +419,7 @@ async function handleRollback(version: number): Promise<void> {
             :disabled="siteStore.rollingBack || siteStore.publishing"
             class="inline-flex min-h-8 items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition hover:shadow-2xs disabled:opacity-50 wa-surface"
             style="color: var(--wa-text-primary)"
-            @click="rollbackMenuOpen = !rollbackMenuOpen"
+            @click="toggleRollbackMenu"
             @keydown.down.prevent="openRollbackMenuByKeyboard"
           >
             <Loader2
