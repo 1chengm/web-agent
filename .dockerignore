@@ -1,0 +1,16 @@
+.git
+.gitignore
+.idea
+.vscode
+target
+logs
+data
+frontend
+builder-image
+deploy
+docs
+*.md
+.env
+.env.*
+src/main/resources/application-dev*
+src/main/resources/application-local*

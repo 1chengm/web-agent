@@ -1,0 +1,40 @@
+import type { AgentMode } from './sse';
+import type { LatestArtifactDto, SiteInfo } from './site';
+
+export interface Conversation {
+  id: number;
+  userId?: number;
+  agentId?: string;
+  mode: AgentMode;
+  parentConversationId: number | null;
+  seedContext: string | null;
+  title: string;
+  sessionId: string;
+  siteId?: number | null;
+  lastMessageAt: string;
+  messageCount: number;
+  archived?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CreateConversationRequest {
+  mode: 'chat' | 'web_app';
+  title?: string;
+}
+
+export interface ForkConversationRequest {
+  targetMode: 'chat' | 'web_app';
+}
+
+export interface ConversationDetailResponse {
+  conversation: Conversation;
+  latestArtifact: LatestArtifactDto | null;
+  site: SiteInfo | null;
+}
+
+export interface PagedResult<T> {
+  items: T[];
+  total?: number;
+  hasMore?: boolean;
+}

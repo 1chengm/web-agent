@@ -1,0 +1,126 @@
+package com.mcc.webagent.agent.event;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mcc.webagent.common.enums.ArtifactKindEnum;
+import com.mcc.webagent.common.enums.ArtifactStatusEnum;
+import com.mcc.webagent.common.enums.EventSourceEnum;
+import com.mcc.webagent.common.enums.MessageBlockTypeEnum;
+import com.mcc.webagent.common.enums.ModelSlotEnum;
+import com.mcc.webagent.common.enums.SseEventTypeEnum;
+import io.agentscope.core.event.ModelCallEndEvent;
+import io.agentscope.core.event.TextBlockDeltaEvent;
+import io.agentscope.core.event.ThinkingBlockDeltaEvent;
+import io.agentscope.core.event.ToolCallEndEvent;
+import io.agentscope.core.event.ToolCallStartEvent;
+import io.agentscope.core.event.ToolResultEndEvent;
+import io.agentscope.core.event.ToolResultTextDeltaEvent;
+import io.agentscope.core.message.ToolResultState;
+import io.agentscope.core.model.ChatUsage;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * {@link AgentEventMapper} 事件帧映射、分槽位用量统计与消息块聚合单元测试。
+ *
+ * @author web-agent
+ * @since 2026-11-24
+ */
+class AgentEventMapperTest {
+
+    @Test
+    void mapsEventsWithSourceUsageBreakdownAndArtifactBlocks() {
+        List<SseFrame> emitted = new ArrayList<>(8);
+        AtomicInteger seq = new AtomicInteger(0);
+        TurnEventPublisher publisher = (turnId, type, data) -> {
+            int s = seq.incrementAndGet();
+            emitted.add(new SseFrame(s, type, data));
+            return s;
+        };
+
+        AgentEventMapper mapper = new AgentEventMapper(101L, publisher, new ObjectMapper(), null);
+
+        mapper.handleAgentEvent(
+                new ThinkingBlockDeltaEvent("r1", "b1", "正在设计页面结构..."),
+                EventSourceEnum.MAIN,
+                ModelSlotEnum.CHAT);
+        mapper.handleAgentEvent(
+                new ToolCallStartEvent("r1", "c1", "execute"),
+                EventSourceEnum.WEB_BUILDER,
+                ModelSlotEnum.BUILDER);
+        mapper.registerToolArgs(EventSourceEnum.WEB_BUILDER, "c1", "execute", Map.of("cmd", "pnpm run build"));
+        mapper.handleAgentEvent(
+                new ToolCallEndEvent("r1", "c1", "execute"),
+                EventSourceEnum.WEB_BUILDER,
+                ModelSlotEnum.BUILDER);
+        mapper.handleAgentEvent(
+                new ToolResultTextDeltaEvent("r1", "c1", "execute", "vite build succeeded in 1.2s"),
+                EventSourceEnum.WEB_BUILDER,
+                ModelSlotEnum.BUILDER);
+        mapper.handleAgentEvent(
+                new ToolResultEndEvent("r1", "c1", "execute", ToolResultState.SUCCESS),
+                EventSourceEnum.WEB_BUILDER,
+                ModelSlotEnum.BUILDER);
+        mapper.handleAgentEvent(
+                new ModelCallEndEvent("r1", new ChatUsage(200, 50, 1.0)),
+                EventSourceEnum.MAIN,
+                ModelSlotEnum.CHAT);
+        mapper.handleAgentEvent(
+                new ModelCallEndEvent("r2", new ChatUsage(800, 150, 2.0)),
+                EventSourceEnum.WEB_BUILDER,
+                ModelSlotEnum.BUILDER);
+        mapper.emitArtifactUpdate(
+                42L,
+                ArtifactKindEnum.WEB_APP,
+                ArtifactStatusEnum.READY,
+                "咖啡馆官网",
+                15L,
+                1,
+                "/sites-preview/7/15/v1/",
+                null,
+                Map.of("siteId", 15L, "canPublish", true));
+        mapper.handleAgentEvent(
+                new TextBlockDeltaEvent("r1", "t1", "应用已构建完成！"),
+                EventSourceEnum.MAIN,
+                ModelSlotEnum.CHAT);
+
+        assertThat(emitted).extracting(SseFrame::type).containsExactly(
+                SseEventTypeEnum.THINKING_DELTA,
+                SseEventTypeEnum.TOOL_START,
+                SseEventTypeEnum.TOOL_RESULT,
+                SseEventTypeEnum.ARTIFACT_UPDATE,
+                SseEventTypeEnum.TEXT_DELTA);
+
+        // 校验工具调用来源与输出结果
+        assertThat(emitted.get(1).data())
+                .containsEntry("source", EventSourceEnum.WEB_BUILDER.getCode())
+                .containsEntry("name", "execute");
+        assertThat(String.valueOf(emitted.get(2).data().get("tail"))).contains("vite build succeeded");
+
+        // 校验 chat / builder 双槽位 Token 拆分聚合
+        Map<String, Object> usageData = mapper.usageAccumulator().toUsageFrameData(1500L);
+        assertThat(usageData.get("promptTokens")).isEqualTo(1000);
+        assertThat(usageData.get("completionTokens")).isEqualTo(200);
+        @SuppressWarnings("unchecked")
+        Map<String, Map<String, Integer>> detail = (Map<String, Map<String, Integer>>) usageData.get("detail");
+        assertThat(detail.get(ModelSlotEnum.CHAT.getCode())).containsEntry("prompt", 200).containsEntry("completion", 50);
+        assertThat(detail.get(ModelSlotEnum.BUILDER.getCode()))
+                .containsEntry("prompt", 800)
+                .containsEntry("completion", 150);
+
+        // 校验持久化消息块包含完整产物卡片字段，保证刷新还原
+        assertThat(mapper.snapshotBlocks())
+                .anySatisfy(b -> {
+                    assertThat(b.get("type")).isEqualTo(MessageBlockTypeEnum.ARTIFACT.getCode());
+                    assertThat(b.get("kind")).isEqualTo(ArtifactKindEnum.WEB_APP.getCode());
+                    assertThat(b.get("siteId")).isEqualTo(15L);
+                    assertThat(b.get("version")).isEqualTo(1);
+                    assertThat(b.get("previewUrl")).isEqualTo("/sites-preview/7/15/v1/");
+                });
+    }
+}

@@ -1,0 +1,116 @@
+export type AgentMode = 'chat' | 'web_app' | 'ppt' | 'deep_research';
+
+export type EventSourceOrigin = 'main' | 'web-builder' | (string & {});
+
+export type SseEventType =
+  | 'turn_start'
+  | 'status'
+  | 'thinking_delta'
+  | 'tool_start'
+  | 'tool_result'
+  | 'text_delta'
+  | 'artifact_update'
+  | 'usage'
+  | 'turn_end';
+
+export interface TurnStartPayload {
+  turnId: number;
+  conversationId: number;
+  mode: AgentMode;
+}
+
+export interface StatusPayload {
+  source?: EventSourceOrigin;
+  text: string;
+}
+
+export interface ThinkingDeltaPayload {
+  source?: EventSourceOrigin;
+  text: string;
+}
+
+export interface ToolStartPayload {
+  source?: EventSourceOrigin;
+  callId: string;
+  name: string;
+  args?: Record<string, unknown>;
+}
+
+export interface ToolResultPayload {
+  source?: EventSourceOrigin;
+  callId: string;
+  status: 'success' | 'error' | 'timeout' | string;
+  summary?: string;
+  tail?: string;
+  exitCode?: number;
+  costMs?: number;
+}
+
+export interface TextDeltaPayload {
+  source?: EventSourceOrigin;
+  text: string;
+}
+
+export type ArtifactKind =
+  | 'web_app'
+  | 'site_dist'
+  | 'site_src'
+  | 'ppt'
+  | 'research_report'
+  | (string & {});
+
+export type ArtifactStreamStatus = 'generating' | 'ready' | 'failed';
+
+export interface ArtifactUpdatePayload {
+  artifactId: number;
+  kind: ArtifactKind;
+  status: ArtifactStreamStatus;
+  title?: string | null;
+  version?: number | null;
+  previewUrl?: string | null;
+  downloadUrl?: string | null;
+  meta?: {
+    siteId?: number;
+    canPublish?: boolean;
+    error?: string;
+    [key: string]: unknown;
+  };
+}
+
+export interface UsageSlotDetail {
+  prompt: number;
+  completion: number;
+}
+
+export interface UsagePayload {
+  promptTokens: number;
+  completionTokens: number;
+  elapsedMs: number;
+  detail?: Record<string, UsageSlotDetail>;
+}
+
+export type FinishReason = 'stop' | 'interrupted' | 'error';
+
+export interface TurnEndPayload {
+  messageId: number;
+  finishReason: FinishReason;
+}
+
+export type SseFrame =
+  | { id: string; seq: number | null; type: 'turn_start'; data: TurnStartPayload }
+  | { id: string; seq: number | null; type: 'status'; data: StatusPayload }
+  | { id: string; seq: number | null; type: 'thinking_delta'; data: ThinkingDeltaPayload }
+  | { id: string; seq: number | null; type: 'tool_start'; data: ToolStartPayload }
+  | { id: string; seq: number | null; type: 'tool_result'; data: ToolResultPayload }
+  | { id: string; seq: number | null; type: 'text_delta'; data: TextDeltaPayload }
+  | { id: string; seq: number | null; type: 'artifact_update'; data: ArtifactUpdatePayload }
+  | { id: string; seq: number | null; type: 'usage'; data: UsagePayload }
+  | { id: string; seq: number | null; type: 'turn_end'; data: TurnEndPayload };
+
+export type SseConnectionState =
+  | 'idle'
+  | 'connecting'
+  | 'open'
+  | 'reconnecting'
+  | 'closed'
+  | 'error';

@@ -1,0 +1,331 @@
+import { computed, ref } from 'vue';
+import { defineStore } from 'pinia';
+import * as conversationApi from '@/api/conversation';
+import type { Conversation } from '@/types/conversation';
+import type { ChatMessage } from '@/types/message';
+import { useAuthStore } from './auth';
+import { useSiteStore } from './site';
+import { useTurnStore } from './turn';
+
+export const useConversationStore = defineStore('conversation', () => {
+  const conversations = ref<Conversation[]>([]);
+  const activeConversationId = ref<number | null>(null);
+  const activeConversation = ref<Conversation | null>(null);
+  const messages = ref<ChatMessage[]>([]);
+  const hasMoreMessages = ref(false);
+  const selectedDraftMode = ref<'chat' | 'web_app'>('chat');
+  const loadingList = ref(false);
+  const loadingDetail = ref(false);
+  const loadingMoreMessages = ref(false);
+  const forking = ref(false);
+  const deletingId = ref<number | null>(null);
+  const error = ref<string | null>(null);
+  const _selectionNonce = ref(0);
+  const selectionNonce = computed(() => _selectionNonce.value);
+
+  const currentMode = computed(() => activeConversation.value?.mode ?? selectedDraftMode.value);
+  const isWebAppMode = computed(() => currentMode.value === 'web_app');
+  const canForkToWebApp = computed(
+    () =>
+      activeConversation.value !== null &&
+      activeConversation.value.mode === 'chat' &&
+      messages.value.length > 0,
+  );
+  const canForkToChat = computed(
+    () =>
+      activeConversation.value !== null &&
+      activeConversation.value.mode === 'web_app' &&
+      messages.value.length > 0,
+  );
+
+  function upsertConversation(conv: Conversation): void {
+    const idx = conversations.value.findIndex((c) => c.id === conv.id);
+    if (idx >= 0) {
+      conversations.value[idx] = conv;
+    } else {
+      conversations.value.unshift(conv);
+    }
+  }
+
+  async function loadConversations(page = 1, size = 30): Promise<Conversation[]> {
+    loadingList.value = true;
+    error.value = null;
+    try {
+      const res = await conversationApi.listConversations(page, size);
+      conversations.value = res.items;
+      return res.items;
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : '加载会话列表失败';
+      return [];
+    } finally {
+      loadingList.value = false;
+    }
+  }
+
+  function startNewDraft(mode: 'chat' | 'web_app' = 'chat'): void {
+    _selectionNonce.value += 1;
+    useTurnStore().detachStream();
+    activeConversationId.value = null;
+    activeConversation.value = null;
+    messages.value = [];
+    hasMoreMessages.value = false;
+    loadingDetail.value = false;
+    selectedDraftMode.value = mode;
+    error.value = null;
+    useSiteStore().resetCanvas();
+  }
+
+  async function selectConversation(id: number): Promise<void> {
+    useTurnStore().detachStream();
+    const requestNonce = ++_selectionNonce.value;
+    const isSwitchingConversation = activeConversationId.value !== id;
+    activeConversationId.value = id;
+    loadingDetail.value = true;
+    error.value = null;
+
+    if (isSwitchingConversation) {
+      activeConversation.value = null;
+      messages.value = [];
+      hasMoreMessages.value = false;
+      useSiteStore().resetCanvas();
+    }
+
+    try {
+      const [detail, msgPage] = await Promise.all([
+        conversationApi.getConversationDetail(id),
+        conversationApi.getConversationMessages(id),
+      ]);
+
+      // Ignore stale resolution if user switched again while loading
+      if (activeConversationId.value !== id || _selectionNonce.value !== requestNonce) {
+        return;
+      }
+
+      activeConversation.value = detail.conversation;
+      upsertConversation(detail.conversation);
+      messages.value = msgPage.items;
+      hasMoreMessages.value = Boolean(msgPage.hasMore);
+
+      const authStore = useAuthStore();
+      useSiteStore().hydrateFromConversation(
+        detail.conversation,
+        detail.latestArtifact,
+        detail.site,
+        authStore.user?.id ?? null,
+      );
+
+      // Seamlessly resume in-progress turn stream after page reload
+      const turnStore = useTurnStore();
+      const pendingTurnId = turnStore.getPersistedActiveTurnId(id);
+      const lastMsg = msgPage.items[msgPage.items.length - 1];
+      if (
+        pendingTurnId != null &&
+        typeof EventSource !== 'undefined' &&
+        lastMsg?.role === 'user' &&
+        lastMsg.turnId === pendingTurnId
+      ) {
+        turnStore.resumeTurn(pendingTurnId, id, 0);
+      } else if (pendingTurnId != null) {
+        turnStore.clearPersistedActiveTurn(pendingTurnId);
+      }
+    } catch (err) {
+      if (activeConversationId.value !== id || _selectionNonce.value !== requestNonce) {
+        return;
+      }
+      activeConversation.value = null;
+      messages.value = [];
+      hasMoreMessages.value = false;
+      useSiteStore().resetCanvas();
+      error.value = err instanceof Error ? err.message : '加载会话详情失败';
+    } finally {
+      if (activeConversationId.value === id && _selectionNonce.value === requestNonce) {
+        loadingDetail.value = false;
+      }
+    }
+  }
+
+  async function loadOlderMessages(): Promise<void> {
+    const convId = activeConversationId.value;
+    if (
+      convId == null ||
+      !hasMoreMessages.value ||
+      loadingMoreMessages.value ||
+      messages.value.length === 0
+    ) {
+      return;
+    }
+
+    const positiveIds = messages.value
+      .filter((m) => m.id > 0)
+      .map((m) => m.id);
+    if (positiveIds.length === 0) {
+      return;
+    }
+    const oldestId = Math.min(...positiveIds);
+
+    loadingMoreMessages.value = true;
+    try {
+      const msgPage = await conversationApi.getConversationMessages(convId, oldestId);
+      if (activeConversationId.value !== convId) return;
+
+      const existingIds = new Set(messages.value.map((m) => m.id));
+      const older = msgPage.items
+        .filter((m) => !existingIds.has(m.id))
+        .sort((a, b) => a.id - b.id);
+      messages.value = [...older, ...messages.value];
+      hasMoreMessages.value = Boolean(msgPage.hasMore);
+    } catch (err) {
+      if (activeConversationId.value !== convId) return;
+      error.value = err instanceof Error ? err.message : '加载历史消息失败';
+    } finally {
+      loadingMoreMessages.value = false;
+    }
+  }
+
+  async function ensureConversationForSubmit(
+    firstMessagePreview?: string,
+  ): Promise<Conversation | null> {
+    if (activeConversation.value) {
+      return activeConversation.value;
+    }
+    const capturedNonce = _selectionNonce.value;
+    const title = firstMessagePreview
+      ? firstMessagePreview.trim().slice(0, 40)
+      : undefined;
+    const created = await conversationApi.createConversation({
+      mode: selectedDraftMode.value,
+      title,
+    });
+    if (
+      _selectionNonce.value !== capturedNonce ||
+      activeConversationId.value !== null ||
+      activeConversation.value !== null
+    ) {
+      return null;
+    }
+    activeConversationId.value = created.id;
+    activeConversation.value = created;
+    upsertConversation(created);
+    return created;
+  }
+
+  async function forkActiveConversation(
+    targetMode: 'chat' | 'web_app' = 'web_app',
+  ): Promise<Conversation | null> {
+    if (!activeConversation.value || forking.value) return null;
+
+    _selectionNonce.value += 1;
+    forking.value = true;
+    error.value = null;
+    try {
+      const forked = await conversationApi.forkConversation(
+        activeConversation.value.id,
+        targetMode,
+      );
+      useTurnStore().detachStream();
+      upsertConversation(forked);
+      activeConversationId.value = forked.id;
+      activeConversation.value = forked;
+      messages.value = [];
+      hasMoreMessages.value = false;
+
+      const authStore = useAuthStore();
+      useSiteStore().hydrateFromConversation(
+        forked,
+        null,
+        null,
+        authStore.user?.id ?? null,
+      );
+
+      return forked;
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : '派生新会话失败';
+      return null;
+    } finally {
+      forking.value = false;
+    }
+  }
+
+  async function deleteConversation(id: number): Promise<boolean> {
+    if (deletingId.value != null) return false;
+    deletingId.value = id;
+    error.value = null;
+    try {
+      await conversationApi.deleteConversation(id);
+      conversations.value = conversations.value.filter((c) => c.id !== id);
+      if (activeConversationId.value === id) {
+        startNewDraft('chat');
+      }
+      return true;
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : '删除会话失败';
+      return false;
+    } finally {
+      deletingId.value = null;
+    }
+  }
+
+  function appendMessage(msg: ChatMessage): void {
+    const idx = messages.value.findIndex((m) => m.id === msg.id);
+    if (idx >= 0) {
+      messages.value[idx] = msg;
+    } else {
+      messages.value.push(msg);
+    }
+
+    if (activeConversation.value && activeConversation.value.id === msg.conversationId) {
+      activeConversation.value = {
+        ...activeConversation.value,
+        lastMessageAt: msg.createdAt,
+        messageCount: activeConversation.value.messageCount + (idx >= 0 ? 0 : 1),
+      };
+      upsertConversation(activeConversation.value);
+    }
+  }
+
+  function resetState(): void {
+    _selectionNonce.value += 1;
+    useTurnStore().clearPersistedActiveTurn();
+    conversations.value = [];
+    activeConversationId.value = null;
+    activeConversation.value = null;
+    messages.value = [];
+    hasMoreMessages.value = false;
+    selectedDraftMode.value = 'chat';
+    loadingList.value = false;
+    loadingDetail.value = false;
+    loadingMoreMessages.value = false;
+    forking.value = false;
+    error.value = null;
+  }
+
+  return {
+    conversations,
+    activeConversationId,
+    activeConversation,
+    messages,
+    hasMoreMessages,
+    selectedDraftMode,
+    loadingList,
+    loadingDetail,
+    loadingMoreMessages,
+    forking,
+    deletingId,
+    error,
+    selectionNonce,
+    currentMode,
+    isWebAppMode,
+    canForkToWebApp,
+    canForkToChat,
+    loadConversations,
+    startNewDraft,
+    selectConversation,
+    loadOlderMessages,
+    ensureConversationForSubmit,
+    forkActiveConversation,
+    deleteConversation,
+    appendMessage,
+    upsertConversation,
+    resetState,
+  };
+});

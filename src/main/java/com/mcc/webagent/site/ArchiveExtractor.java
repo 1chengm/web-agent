@@ -1,0 +1,210 @@
+package com.mcc.webagent.site;
+
+import com.mcc.webagent.common.constant.SiteConsts;
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
+import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream;
+
+import java.io.BufferedInputStream;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.Comparator;
+import java.util.UUID;
+import java.util.stream.Stream;
+
+/**
+ * 安全的 tar.gz 归档解压工具类。
+ * 强制校验防路径穿越（Zip-Slip）、拒绝符号链接、源码包自动排除 {@code node_modules/dist/.git/.env*}，
+ * 并通过临时目录原子重命名落盘目标目录。
+ *
+ * @author web-agent
+ * @since 2026-11-24
+ */
+public final class ArchiveExtractor {
+
+    private static final int COPY_BUFFER_SIZE = 8192;
+
+    private ArchiveExtractor() {
+    }
+
+    /**
+     * 从字节数组原子解压 tar.gz 归档到目标目录。
+     *
+     * @param tarGzBytes      归档字节数组
+     * @param targetDir       目标落盘目录
+     * @param isSourceArchive 是否为源码归档（为 true 时跳过排除目录及软链）
+     * @param maxFiles        最大允许文件数
+     * @param maxTotalBytes   最大允许解压总字节数
+     * @throws IOException 解压或安全校验失败时抛出
+     */
+    public static void extractTarGzAtomically(
+            byte[] tarGzBytes,
+            Path targetDir,
+            boolean isSourceArchive,
+            int maxFiles,
+            long maxTotalBytes) throws IOException {
+        try (InputStream in = new ByteArrayInputStream(tarGzBytes)) {
+            extractTarGzAtomically(in, targetDir, isSourceArchive, maxFiles, maxTotalBytes);
+        }
+    }
+
+    /**
+     * 从输入流原子解压 tar.gz 归档到目标目录。
+     *
+     * @param tarGzStream     归档输入流
+     * @param targetDir       目标落盘目录
+     * @param isSourceArchive 是否为源码归档
+     * @param maxFiles        最大允许文件数
+     * @param maxTotalBytes   最大允许解压总字节数
+     * @throws IOException 解压或安全校验失败时抛出
+     */
+    public static void extractTarGzAtomically(
+            InputStream tarGzStream,
+            Path targetDir,
+            boolean isSourceArchive,
+            int maxFiles,
+            long maxTotalBytes) throws IOException {
+
+        Path parent = targetDir.toAbsolutePath().normalize().getParent();
+        if (parent == null) {
+            throw new IOException("目标目录非法: " + targetDir);
+        }
+        Files.createDirectories(parent);
+
+        Path stagingDir = parent.resolve(targetDir.getFileName() + ".tmp-" + UUID.randomUUID());
+        Files.createDirectories(stagingDir);
+
+        boolean success = false;
+        try {
+            extractInto(tarGzStream, stagingDir, isSourceArchive, maxFiles, maxTotalBytes);
+            if (Files.exists(targetDir)) {
+                deleteRecursively(targetDir);
+            }
+            try {
+                Files.move(stagingDir, targetDir, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException atomicEx) {
+                Files.move(stagingDir, targetDir, StandardCopyOption.REPLACE_EXISTING);
+            }
+            success = true;
+        } finally {
+            if (!success && Files.exists(stagingDir)) {
+                deleteRecursively(stagingDir);
+            }
+        }
+    }
+
+    /**
+     * 解压 tar.gz 条目到指定暂存目录并执行配额与安全检查。
+     */
+    private static void extractInto(
+            InputStream tarGzStream,
+            Path destRoot,
+            boolean isSourceArchive,
+            int maxFiles,
+            long maxTotalBytes) throws IOException {
+
+        Path canonicalRoot = destRoot.toAbsolutePath().normalize();
+        int fileCount = 0;
+        long totalBytes = 0L;
+
+        try (BufferedInputStream bis = new BufferedInputStream(tarGzStream);
+             GzipCompressorInputStream gzis = new GzipCompressorInputStream(bis);
+             TarArchiveInputStream tais = new TarArchiveInputStream(gzis)) {
+
+            TarArchiveEntry entry;
+            while ((entry = tais.getNextEntry()) != null) {
+                if (entry.isSymbolicLink() || entry.isLink()) {
+                    if (isSourceArchive) {
+                        continue;
+                    }
+                    throw new IOException("禁止包含符号链接或硬链接条目: " + entry.getName());
+                }
+
+                String normalized = DistValidator.normalizeArchivePath(entry.getName());
+                if (normalized == null) {
+                    throw new IOException("非法归档路径: " + entry.getName());
+                }
+                if (normalized.isEmpty()) {
+                    continue;
+                }
+                if (DistValidator.isForbiddenDotEnv(normalized)) {
+                    if (isSourceArchive) {
+                        continue;
+                    }
+                    throw new IOException("禁止包含 .env 文件: " + normalized);
+                }
+                if (isSourceArchive && isExcludedSourcePath(normalized)) {
+                    continue;
+                }
+
+                Path resolved = canonicalRoot.resolve(normalized).normalize();
+                if (!resolved.startsWith(canonicalRoot)) {
+                    throw new IOException("归档条目路径越界: " + normalized);
+                }
+
+                if (entry.isDirectory()) {
+                    Files.createDirectories(resolved);
+                    continue;
+                }
+                if (!entry.isFile()) {
+                    continue;
+                }
+
+                fileCount++;
+                if (fileCount > maxFiles) {
+                    throw new IOException("归档文件数超过上限: " + maxFiles);
+                }
+
+                Path fileParent = resolved.getParent();
+                if (fileParent != null) {
+                    Files.createDirectories(fileParent);
+                }
+
+                byte[] buf = new byte[COPY_BUFFER_SIZE];
+                try (OutputStream out = Files.newOutputStream(resolved)) {
+                    int read;
+                    while ((read = tais.read(buf)) != -1) {
+                        totalBytes += read;
+                        if (totalBytes > maxTotalBytes) {
+                            throw new IOException("归档解压总大小超过上限: " + maxTotalBytes);
+                        }
+                        out.write(buf, 0, read);
+                    }
+                }
+            }
+        }
+    }
+
+    private static boolean isExcludedSourcePath(String normalizedPath) {
+        String firstSegment = normalizedPath.contains("/")
+                ? normalizedPath.substring(0, normalizedPath.indexOf('/'))
+                : normalizedPath;
+        return SiteConsts.EXCLUDED_SOURCE_DIRS.contains(firstSegment);
+    }
+
+    /**
+     * 递归删除指定目录及其下全部子文件。
+     *
+     * @param dir 待删除目录路径
+     * @throws IOException 遍历目录失败时抛出
+     */
+    public static void deleteRecursively(Path dir) throws IOException {
+        if (!Files.exists(dir)) {
+            return;
+        }
+        try (Stream<Path> walk = Files.walk(dir)) {
+            walk.sorted(Comparator.reverseOrder()).forEach(p -> {
+                try {
+                    Files.deleteIfExists(p);
+                } catch (IOException ignored) {
+                    // 尽力清理，忽略单文件删除失败
+                }
+            });
+        }
+    }
+}

@@ -1,0 +1,490 @@
+<script setup lang="ts">
+import { computed, nextTick, ref } from 'vue';
+import {
+  AppWindow,
+  Compass,
+  GitFork,
+  Loader2,
+  LogOut,
+  MessageSquare,
+  MessageSquarePlus,
+  PanelLeftClose,
+  Presentation,
+  Search,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-vue-next';
+import { useAuthStore } from '@/stores/auth';
+import { useConversationStore } from '@/stores/conversation';
+import type { Conversation } from '@/types/conversation';
+import type { AgentMode } from '@/types/sse';
+
+const emit = defineEmits<{
+  (e: 'new-draft', mode: 'chat' | 'web_app'): void;
+  (e: 'select-conversation', id: number): void;
+  (e: 'deleted-conversation', payload: { id: number; wasActive: boolean }): void;
+  (e: 'logout'): void;
+  (e: 'collapse'): void;
+  (e: 'open-profile'): void;
+}>();
+
+const authStore = useAuthStore();
+const conversationStore = useConversationStore();
+
+const searchOpen = ref(false);
+const searchQuery = ref('');
+const searchInputRef = ref<HTMLInputElement | null>(null);
+
+const deleteDialogRef = ref<HTMLDialogElement | null>(null);
+const pendingDeleteConv = ref<Conversation | null>(null);
+const deleteError = ref<string | null>(null);
+let backdropPressedOutside = false;
+
+const userInitial = computed(() =>
+  (authStore.user?.username?.[0] ?? 'U').toUpperCase(),
+);
+
+const isDeleting = computed(
+  () =>
+    pendingDeleteConv.value !== null &&
+    conversationStore.deletingId === pendingDeleteConv.value.id,
+);
+
+async function toggleSearch(): Promise<void> {
+  searchOpen.value = !searchOpen.value;
+  if (searchOpen.value) {
+    await nextTick();
+    searchInputRef.value?.focus();
+  } else {
+    searchQuery.value = '';
+  }
+}
+
+function openDeleteDialog(conv: Conversation): void {
+  pendingDeleteConv.value = conv;
+  deleteError.value = null;
+  const dialog = deleteDialogRef.value;
+  if (dialog && typeof dialog.showModal === 'function' && !dialog.open) {
+    dialog.showModal();
+  }
+}
+
+function closeDeleteDialog(): void {
+  const dialog = deleteDialogRef.value;
+  if (dialog && dialog.open && typeof dialog.close === 'function') {
+    dialog.close('cancel');
+  } else {
+    pendingDeleteConv.value = null;
+    deleteError.value = null;
+  }
+}
+
+function handleDialogClose(): void {
+  const dialog = deleteDialogRef.value;
+  if (dialog) {
+    dialog.returnValue = '';
+  }
+  pendingDeleteConv.value = null;
+  deleteError.value = null;
+}
+
+function isPointerOutsideDialog(event: PointerEvent, dialog: HTMLDialogElement): boolean {
+  const rect = dialog.getBoundingClientRect();
+  return (
+    event.clientX < rect.left ||
+    event.clientX > rect.right ||
+    event.clientY < rect.top ||
+    event.clientY > rect.bottom
+  );
+}
+
+function handleDialogPointerDown(event: PointerEvent): void {
+  const dialog = deleteDialogRef.value;
+  if (!dialog || 'closedBy' in HTMLDialogElement.prototype) return;
+  backdropPressedOutside = isPointerOutsideDialog(event, dialog);
+}
+
+function handleDialogPointerUp(event: PointerEvent): void {
+  const dialog = deleteDialogRef.value;
+  if (!dialog || 'closedBy' in HTMLDialogElement.prototype) return;
+  if (backdropPressedOutside && isPointerOutsideDialog(event, dialog) && !isDeleting.value) {
+    closeDeleteDialog();
+  }
+  backdropPressedOutside = false;
+}
+
+async function confirmDeleteConversation(): Promise<void> {
+  const target = pendingDeleteConv.value;
+  if (!target || isDeleting.value) return;
+
+  deleteError.value = null;
+  const wasActive = conversationStore.activeConversationId === target.id;
+  const ok = await conversationStore.deleteConversation(target.id);
+  if (ok) {
+    closeDeleteDialog();
+    emit('deleted-conversation', { id: target.id, wasActive });
+  } else {
+    deleteError.value = conversationStore.error || '删除会话失败，请稍后重试';
+  }
+}
+
+function getBucketLabel(conv: Conversation, now: Date): string {
+  const raw = conv.lastMessageAt || conv.updatedAt || conv.createdAt;
+  if (!raw) return '更早';
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return '更早';
+
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfDate = new Date(
+    parsed.getFullYear(),
+    parsed.getMonth(),
+    parsed.getDate(),
+  ).getTime();
+  const diffDays = Math.floor((startOfToday - startOfDate) / 86_400_000);
+
+  if (diffDays <= 0) return '今天';
+  if (diffDays === 1) return '昨天';
+  if (diffDays <= 7) return '7 天内';
+  if (diffDays <= 30) return '30 天内';
+  return '更早';
+}
+
+const groupedConversations = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase();
+  const filtered = q
+    ? conversationStore.conversations.filter((c) => c.title.toLowerCase().includes(q))
+    : conversationStore.conversations;
+
+  const order = ['今天', '昨天', '7 天内', '30 天内', '更早'];
+  const map = new Map<string, Conversation[]>();
+  const now = new Date();
+
+  for (const conv of filtered) {
+    const label = getBucketLabel(conv, now);
+    const list = map.get(label) ?? [];
+    list.push(conv);
+    map.set(label, list);
+  }
+
+  return order
+    .filter((label) => (map.get(label)?.length ?? 0) > 0)
+    .map((label) => ({
+      label,
+      items: map.get(label)!,
+    }));
+});
+
+function modeIcon(mode: AgentMode) {
+  switch (mode) {
+    case 'web_app':
+      return AppWindow;
+    case 'ppt':
+      return Presentation;
+    case 'deep_research':
+      return Compass;
+    default:
+      return MessageSquare;
+  }
+}
+</script>
+
+<template>
+  <aside
+    data-testid="sidebar"
+    aria-label="会话导航侧边栏"
+    class="flex h-full w-68 shrink-0 flex-col border-r wa-sidebar-bg"
+  >
+    <!-- DeepSeek-style Clean Brand + Search + Collapse Header -->
+    <div class="flex h-13 items-center justify-between px-4">
+      <div class="flex items-center gap-2">
+        <div
+          class="flex h-7 w-7 items-center justify-center rounded-lg text-white shadow-2xs"
+          style="background-color: var(--wa-brand)"
+        >
+          <Sparkles class="h-4 w-4" aria-hidden="true" />
+        </div>
+        <span
+          class="text-[16px] font-bold tracking-tight"
+          style="color: var(--wa-text-primary)"
+        >
+          Web-Agent
+        </span>
+      </div>
+
+      <div class="flex items-center gap-0.5">
+        <button
+          type="button"
+          data-testid="sidebar-search-toggle"
+          :aria-label="searchOpen ? '关闭会话搜索' : '搜索历史会话'"
+          :aria-pressed="searchOpen"
+          class="inline-flex min-h-8 min-w-8 items-center justify-center rounded-lg p-1.5 transition hover:bg-black/[0.05] dark:hover:bg-white/[0.06]"
+          style="color: var(--wa-text-muted)"
+          @click="toggleSearch"
+        >
+          <Search class="h-4 w-4" aria-hidden="true" />
+        </button>
+
+        <button
+          type="button"
+          aria-label="收起侧边栏"
+          class="inline-flex min-h-8 min-w-8 items-center justify-center rounded-lg p-1.5 transition hover:bg-black/[0.05] dark:hover:bg-white/[0.06]"
+          style="color: var(--wa-text-muted)"
+          @click="emit('collapse')"
+        >
+          <PanelLeftClose class="h-4 w-4" aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+
+    <!-- Inline Search Input (toggled on demand) -->
+    <div v-if="searchOpen" class="px-3 pb-2 wa-enter">
+      <div
+        class="flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs wa-surface"
+      >
+        <Search class="h-3.5 w-3.5 shrink-0" style="color: var(--wa-text-muted)" aria-hidden="true" />
+        <label for="sidebar-conv-search" class="visually-hidden">搜索历史会话</label>
+        <input
+          id="sidebar-conv-search"
+          ref="searchInputRef"
+          v-model="searchQuery"
+          data-testid="sidebar-search-input"
+          type="search"
+          placeholder="搜索会话标题…"
+          class="min-w-0 flex-1 bg-transparent text-xs outline-none"
+          style="color: var(--wa-text-primary)"
+        />
+        <button
+          v-if="searchQuery"
+          type="button"
+          aria-label="清空搜索"
+          class="rounded-full p-0.5 hover:bg-black/[0.05] dark:hover:bg-white/[0.06]"
+          style="color: var(--wa-text-muted)"
+          @click="searchQuery = ''"
+        >
+          <X class="h-3 w-3" aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+
+    <!-- Single Clean Full-Width New Chat Pill (mode chosen inside chat composer) -->
+    <div class="px-3 pt-1 pb-2.5">
+      <button
+        type="button"
+        data-testid="new-chat-btn"
+        class="flex min-h-9.5 w-full items-center justify-center gap-1.5 rounded-full border px-3.5 py-2 text-[13px] font-medium shadow-2xs transition hover:border-blue-500/35 hover:shadow-xs wa-elevated"
+        style="color: var(--wa-text-primary)"
+        @click="emit('new-draft', 'chat')"
+      >
+        <MessageSquarePlus class="h-4 w-4" style="color: var(--wa-brand)" aria-hidden="true" />
+        <span>开启新对话</span>
+      </button>
+    </div>
+
+    <!-- Time-Grouped Conversation History -->
+    <nav
+      aria-label="历史会话"
+      class="mt-0.5 flex-1 overflow-y-auto px-2.5 pb-3"
+    >
+      <div
+        v-if="conversationStore.loadingList && conversationStore.conversations.length === 0"
+        class="space-y-2 px-1 py-2"
+      >
+        <div class="h-9 animate-pulse rounded-xl wa-subtle" />
+        <div class="h-9 animate-pulse rounded-xl wa-subtle" />
+        <div class="h-9 animate-pulse rounded-xl wa-subtle" />
+      </div>
+
+      <div
+        v-else-if="conversationStore.conversations.length === 0"
+        class="mx-1 mt-4 rounded-xl border border-dashed px-3 py-6 text-center text-xs"
+        style="border-color: var(--wa-border); color: var(--wa-text-muted)"
+      >
+        暂无历史会话，开始一个新对话吧
+      </div>
+
+      <div
+        v-else-if="groupedConversations.length === 0"
+        class="mx-1 mt-4 rounded-xl px-3 py-6 text-center text-xs"
+        style="color: var(--wa-text-muted)"
+      >
+        未找到匹配的会话
+      </div>
+
+      <div v-else class="space-y-4">
+        <section v-for="group in groupedConversations" :key="group.label">
+          <h2
+            class="mb-1 px-2.5 text-[11px] font-medium"
+            style="color: var(--wa-text-muted)"
+          >
+            {{ group.label }}
+          </h2>
+
+          <ul role="list" class="space-y-0.5">
+            <li
+              v-for="conv in group.items"
+              :key="conv.id"
+              class="wa-msg-group group/row relative flex items-center rounded-xl transition"
+              :class="
+                conv.id === conversationStore.activeConversationId
+                  ? ''
+                  : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
+              "
+              :style="
+                conv.id === conversationStore.activeConversationId
+                  ? 'background-color: var(--wa-brand-soft)'
+                  : undefined
+              "
+            >
+              <button
+                type="button"
+                :data-testid="`conv-item-${conv.id}`"
+                :aria-current="
+                  conv.id === conversationStore.activeConversationId ? 'page' : undefined
+                "
+                class="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-xl py-2 pr-1 pl-2.5 text-left text-[13px]"
+                :class="
+                  conv.id === conversationStore.activeConversationId ? 'font-medium' : ''
+                "
+                :style="
+                  conv.id === conversationStore.activeConversationId
+                    ? 'color: var(--wa-brand-text)'
+                    : 'color: var(--wa-text-primary)'
+                "
+                @click="emit('select-conversation', conv.id)"
+              >
+                <component
+                  :is="modeIcon(conv.mode)"
+                  class="h-3.5 w-3.5 shrink-0"
+                  :class="conv.mode === 'web_app' ? 'text-emerald-500' : 'opacity-65'"
+                  aria-hidden="true"
+                />
+                <span class="min-w-0 flex-1 truncate">{{ conv.title }}</span>
+                <GitFork
+                  v-if="conv.parentConversationId != null"
+                  class="h-3 w-3 shrink-0 opacity-60"
+                  aria-hidden="true"
+                />
+              </button>
+
+              <button
+                type="button"
+                :data-testid="`delete-conv-btn-${conv.id}`"
+                :aria-label="`删除会话：${conv.title}`"
+                title="删除会话"
+                class="wa-msg-hover-actions mr-1 inline-flex min-h-7 min-w-7 shrink-0 items-center justify-center rounded-lg p-1 transition hover:bg-red-500/12 hover:text-red-500"
+                style="color: var(--wa-text-muted)"
+                @click.stop="openDeleteDialog(conv)"
+              >
+                <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </li>
+          </ul>
+        </section>
+      </div>
+    </nav>
+
+    <!-- Clean Borderless User Footer -->
+    <div class="border-t px-2.5 py-2.5" style="border-color: var(--wa-border)">
+      <div class="flex items-center justify-between gap-1.5">
+        <button
+          type="button"
+          data-testid="profile-entry-btn"
+          aria-label="打开个人主页"
+          title="个人主页"
+          class="flex min-h-9 min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2 py-1 text-left transition hover:bg-black/[0.04] dark:hover:bg-white/[0.05]"
+          @click="emit('open-profile')"
+        >
+          <span
+            class="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full text-xs font-bold text-white"
+            style="background-color: var(--wa-brand)"
+            aria-hidden="true"
+          >
+            <img
+              v-if="authStore.user?.avatarUrl"
+              :src="authStore.user.avatarUrl"
+              alt=""
+              class="h-full w-full object-cover"
+            />
+            <template v-else>{{ userInitial }}</template>
+          </span>
+          <span class="truncate text-[13px] font-medium" style="color: var(--wa-text-primary)">
+            {{ authStore.user?.username ?? '未登录' }}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="logout-btn"
+          aria-label="退出登录"
+          title="退出登录"
+          class="inline-flex min-h-8 min-w-8 items-center justify-center rounded-lg px-2 py-1 text-xs font-medium transition hover:bg-red-500/10 hover:text-red-500"
+          style="color: var(--wa-text-muted)"
+          @click="emit('logout')"
+        >
+          <LogOut class="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+
+    <!-- Native Modal Confirmation Dialog for Conversation Deletion -->
+    <dialog
+      ref="deleteDialogRef"
+      data-testid="delete-conv-dialog"
+      aria-labelledby="delete-conv-title"
+      closedby="any"
+      class="m-auto w-[min(92vw,24rem)] rounded-2xl border p-0 shadow-2xl wa-elevated"
+      @close="handleDialogClose"
+      @pointerdown="handleDialogPointerDown"
+      @pointerup="handleDialogPointerUp"
+    >
+      <div v-if="pendingDeleteConv" class="space-y-4 p-5">
+        <div class="space-y-1.5">
+          <h1
+            id="delete-conv-title"
+            class="text-base font-semibold"
+            style="color: var(--wa-text-primary)"
+          >
+            删除该会话？
+          </h1>
+          <p class="text-xs leading-relaxed" style="color: var(--wa-text-secondary)">
+            将删除「<span class="font-medium" style="color: var(--wa-text-primary)">{{ pendingDeleteConv.title }}</span>」，删除后该会话将不再出现在左侧历史列表中。
+          </p>
+        </div>
+
+        <p
+          v-if="deleteError"
+          role="alert"
+          data-testid="delete-conv-error"
+          class="rounded-xl bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-400"
+        >
+          {{ deleteError }}
+        </p>
+
+        <div class="flex items-center justify-end gap-2 pt-1">
+          <button
+            type="button"
+            autofocus
+            data-testid="delete-conv-cancel-btn"
+            :disabled="isDeleting"
+            class="inline-flex min-h-9 items-center justify-center rounded-xl border px-4 py-1.5 text-xs font-medium transition hover:bg-black/[0.04] disabled:opacity-50 dark:hover:bg-white/[0.05] wa-surface"
+            style="color: var(--wa-text-primary)"
+            @click="closeDeleteDialog"
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            data-testid="delete-conv-confirm-btn"
+            :disabled="isDeleting"
+            class="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl bg-red-600 px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-red-700 disabled:opacity-50"
+            @click="confirmDeleteConversation"
+          >
+            <Loader2 v-if="isDeleting" class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            <span>确认删除</span>
+          </button>
+        </div>
+      </div>
+    </dialog>
+  </aside>
+</template>

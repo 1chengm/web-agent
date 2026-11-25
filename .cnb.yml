@@ -1,0 +1,151 @@
+# ============================================
+# web-agent CNB 流水线
+#
+#   任意分支 push（main / master / feature/xxx / hotfix/xxx …）
+#       → 构建 + 推送 backend / frontend / builder 三镜像（不部署），
+#         镜像 tag = 分支名最后一段归一化结果
+#   tag push（v*）
+#       → 构建 + 推送三镜像 + SSH 部署到 118.24.57.135（端口 80），
+#         镜像 tag = tag 名本身（v1.0.0 → v1.0.0）
+#
+# 依赖：密钥仓库 1chengm/my-secrets/web-agent.yml（仅部署阶段用；未配置 DEPLOY_HOST 时自动跳过部署）
+#
+# 沿用 im-service 踩坑经验：
+#   1) 触发过滤只靠顶层 glob key（CNB 无 pipeline 级 if）。
+#   2) 镜像 tag 归一化逻辑内联在各 stage，不依赖外部脚本文件。
+#   3) latest 仅由 main / master 与 v* tag 维护，feature 分支不覆盖 latest。
+#   4) "v*" 下同时声明 push，避免以 v 开头的分支命中 glob 后漏构建。
+# ============================================
+
+# ---------- 可复用 stage ----------
+.login_stage: &login_stage
+  name: Login to CNB Registry
+  script: |
+    set -e
+    echo "$CNB_TOKEN" | docker login docker.cnb.cool -u cnb --password-stdin
+
+.backend_stage: &backend_stage
+  name: Build & Push Backend
+  script: |
+    set -e
+    IMAGE="docker.cnb.cool/$CNB_REPO_SLUG_LOWERCASE/backend"
+    TAG="${CNB_BRANCH##*/}"
+    TAG=$(printf '%s' "$TAG" | tr '[:upper:]' '[:lower:]' | sed -e 's#[^a-z0-9_.-]#-#g' -e 's#^[.-]*##' -e 's#[-.]*$##' | cut -c1-128)
+    [ -n "$TAG" ] || TAG="${CNB_COMMIT_SHORT:-unknown}"
+    echo "构建后端镜像: $IMAGE:$TAG"
+    docker build -t "$IMAGE:$TAG" -f ./Dockerfile .
+    docker push "$IMAGE:$TAG"
+    if [ "${CNB_IS_TAG:-false}" = "true" ] || [ "$CNB_BRANCH" = "master" ] || [ "$CNB_BRANCH" = "main" ]; then
+      docker tag "$IMAGE:$TAG" "$IMAGE:latest"
+      docker push "$IMAGE:latest"
+    fi
+
+.frontend_stage: &frontend_stage
+  name: Build & Push Frontend
+  script: |
+    set -e
+    IMAGE="docker.cnb.cool/$CNB_REPO_SLUG_LOWERCASE/frontend"
+    TAG="${CNB_BRANCH##*/}"
+    TAG=$(printf '%s' "$TAG" | tr '[:upper:]' '[:lower:]' | sed -e 's#[^a-z0-9_.-]#-#g' -e 's#^[.-]*##' -e 's#[-.]*$##' | cut -c1-128)
+    [ -n "$TAG" ] || TAG="${CNB_COMMIT_SHORT:-unknown}"
+    echo "构建前端镜像: $IMAGE:$TAG"
+    docker build -t "$IMAGE:$TAG" -f ./frontend/Dockerfile ./frontend
+    docker push "$IMAGE:$TAG"
+    if [ "${CNB_IS_TAG:-false}" = "true" ] || [ "$CNB_BRANCH" = "master" ] || [ "$CNB_BRANCH" = "main" ]; then
+      docker tag "$IMAGE:$TAG" "$IMAGE:latest"
+      docker push "$IMAGE:latest"
+    fi
+
+.builder_stage: &builder_stage
+  name: Build & Push Sandbox Builder
+  script: |
+    set -e
+    IMAGE="docker.cnb.cool/$CNB_REPO_SLUG_LOWERCASE/builder"
+    TAG="${CNB_BRANCH##*/}"
+    TAG=$(printf '%s' "$TAG" | tr '[:upper:]' '[:lower:]' | sed -e 's#[^a-z0-9_.-]#-#g' -e 's#^[.-]*##' -e 's#[-.]*$##' | cut -c1-128)
+    [ -n "$TAG" ] || TAG="${CNB_COMMIT_SHORT:-unknown}"
+    echo "构建沙箱镜像: $IMAGE:$TAG"
+    docker build -t "$IMAGE:$TAG" -f ./builder-image/Dockerfile ./builder-image
+    docker push "$IMAGE:$TAG"
+    if [ "${CNB_IS_TAG:-false}" = "true" ] || [ "$CNB_BRANCH" = "master" ] || [ "$CNB_BRANCH" = "main" ]; then
+      docker tag "$IMAGE:$TAG" "$IMAGE:latest"
+      docker push "$IMAGE:latest"
+    fi
+
+.deploy_stage: &deploy_stage
+  name: Deploy via SSH
+  image: alpine:3.20
+  script: |
+    set -e
+    if [ -z "${DEPLOY_HOST:-}" ]; then
+      echo 'DEPLOY_HOST 未配置，跳过部署（本次仅构建并推送镜像）'
+      exit 0
+    fi
+    DEPLOY_USER="${DEPLOY_USER:-root}"
+    DEPLOY_PORT="${DEPLOY_PORT:-22}"
+    DEPLOY_PATH="${DEPLOY_PATH:-/root/web-agent}"
+
+    apk add --no-cache openssh-client
+    mkdir -p ~/.ssh
+    # 必须用 printf 并去 CR：避免多行私钥尾行丢失或 Windows CRLF 触发 invalid format
+    printf '%s\n' "$DEPLOY_SSH_KEY" | tr -d '\r' > ~/.ssh/id_rsa
+    chmod 600 ~/.ssh/id_rsa
+    ssh-keyscan -p "$DEPLOY_PORT" "$DEPLOY_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+
+    # 1) 远程登录 CNB 镜像仓库（优先用密钥仓长效只读令牌 CNB_DEPLOY_TOKEN，未配则回退流水线 CNB_TOKEN）
+    REG_TOKEN="${CNB_DEPLOY_TOKEN:-$CNB_TOKEN}"
+    printf '%s\n' "$REG_TOKEN" | ssh -o StrictHostKeyChecking=accept-new -p "$DEPLOY_PORT" \
+      "$DEPLOY_USER@$DEPLOY_HOST" "docker login docker.cnb.cool -u cnb --password-stdin"
+
+    # 2) 确保目标目录存在并同步 docker-compose.prod.yml 与部署脚本
+    ssh -o StrictHostKeyChecking=accept-new -p "$DEPLOY_PORT" \
+      "$DEPLOY_USER@$DEPLOY_HOST" "mkdir -p '$DEPLOY_PATH/data/sites' '$DEPLOY_PATH/logs'"
+
+    scp -P "$DEPLOY_PORT" -o StrictHostKeyChecking=accept-new \
+      docker-compose.prod.yml "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/docker-compose.prod.yml"
+    scp -P "$DEPLOY_PORT" -o StrictHostKeyChecking=accept-new \
+      deploy/remote-deploy.sh "$DEPLOY_USER@$DEPLOY_HOST:/tmp/web-agent-remote-deploy.sh"
+
+    # 3) 计算与推送镜像完全一致的归一化 tag 并执行远程部署
+    TAG="${CNB_BRANCH##*/}"
+    TAG=$(printf '%s' "$TAG" | tr '[:upper:]' '[:lower:]' | sed -e 's#[^a-z0-9_.-]#-#g' -e 's#^[.-]*##' -e 's#[-.]*$##' | cut -c1-128)
+    [ -n "$TAG" ] || TAG="${CNB_COMMIT_SHORT:-unknown}"
+    ssh -o StrictHostKeyChecking=accept-new -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
+      "sed -i 's/\r$//' /tmp/web-agent-remote-deploy.sh && bash /tmp/web-agent-remote-deploy.sh '$TAG' '$CNB_REPO_SLUG_LOWERCASE' '$DEPLOY_PATH'"
+
+# ---------- 流水线 ----------
+.build_pipeline: &build_pipeline
+  name: build
+  services:
+    - docker
+  runner:
+    tags: cnb:arch:amd64
+    cpus: 4
+  stages:
+    - *login_stage
+    - *backend_stage
+    - *frontend_stage
+    - *builder_stage
+
+"v*":
+  push:
+    - *build_pipeline
+  tag_push:
+    - name: build-deploy
+      imports:
+        - https://cnb.cool/1chengm/my-secrets/-/blob/main/web-agent.yml
+      services:
+        - docker
+      runner:
+        tags: cnb:arch:amd64
+        cpus: 4
+      stages:
+        - *login_stage
+        - *backend_stage
+        - *frontend_stage
+        - *builder_stage
+        - *deploy_stage
+
+$:
+  push:
+    - *build_pipeline

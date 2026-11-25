@@ -1,0 +1,43 @@
+# web-agent 生产编排：只 pull CNB 镜像运行，不构建
+# 服务器目录结构（118.24.57.135）：
+#   /root/web-agent/
+#   ├── docker-compose.prod.yml   # CI 每次部署自动同步最新版本
+#   ├── .env                      # 首次部署手工创建，之后 CI 只更新版本号（见 deploy/.env.example）
+#   ├── data/                     # 持久化站点预览/发布静态产物（挂载到 backend:/data 与 frontend:/data:ro）
+#   └── logs/                     # 应用日志
+name: web-agent
+
+services:
+  backend:
+    image: docker.cnb.cool/${IMAGE_NAMESPACE:-1chengm/web-agent}/backend:${APP_VERSION:-latest}
+    container_name: web_agent_backend
+    env_file:
+      - .env
+    environment:
+      TZ: Asia/Shanghai
+      WEBAGENT_SITE_ROOT_DIR: /data
+      WEBAGENT_SITE_DEV_STATIC_SERVING: "false"
+      # 默认使用同版本构建沙箱镜像（由 CI 一并构建推送，remote-deploy.sh 自动拉取到宿主机）
+      WEBAGENT_SANDBOX_IMAGE: ${WEBAGENT_SANDBOX_IMAGE:-docker.cnb.cool/${IMAGE_NAMESPACE:-1chengm/web-agent}/builder:${APP_VERSION:-latest}}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./data:/data
+      - ./logs:/app/logs
+      # 挂载宿主机 Docker socket，用于 backend 启动/执行/销毁隔离的 Vue 构建沙箱容器
+      - /var/run/docker.sock:/var/run/docker.sock
+    ports:
+      - "127.0.0.1:8080:8080"
+    restart: unless-stopped
+
+  frontend:
+    image: docker.cnb.cool/${IMAGE_NAMESPACE:-1chengm/web-agent}/frontend:${APP_VERSION:-latest}
+    container_name: web_agent_frontend
+    depends_on:
+      - backend
+    volumes:
+      # 与 backend 共享站点静态目录，Nginx 经 /_authz 鉴权后直出 /sites/ 与 /sites-preview/
+      - ./data:/data:ro
+    ports:
+      - "80:80"
+    restart: unless-stopped

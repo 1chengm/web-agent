@@ -1,0 +1,23 @@
+{
+  "name": "web-agent-e2e-tests",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Opaque-box 4-tier Playwright E2E test suite for web-agent MVP (M0-M3)",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "list": "playwright test --list",
+    "test": "playwright test",
+    "test:tier1": "playwright test --grep @tier1",
+    "test:tier2": "playwright test --grep @tier2",
+    "test:tier3": "playwright test --grep @tier3",
+    "test:tier4": "playwright test --grep @tier4",
+    "report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "~1.58.0",
+    "@types/node": "^24.0.0",
+    "dotenv": "^16.4.7",
+    "typescript": "^5.7.0"
+  }
+}

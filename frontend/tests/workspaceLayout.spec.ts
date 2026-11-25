@@ -1,0 +1,208 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mount } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
+import { createMemoryHistory } from 'vue-router';
+import Composer from '@/components/Composer.vue';
+import Sidebar from '@/components/Sidebar.vue';
+import WorkspaceView from '@/views/WorkspaceView.vue';
+import { createAppRouter } from '@/router';
+import { useAuthStore } from '@/stores/auth';
+import { useConversationStore } from '@/stores/conversation';
+import { useSiteStore } from '@/stores/site';
+import { useTurnStore } from '@/stores/turn';
+
+describe('Sidebar, Composer & WorkspaceView Layout (Features #27–#28)', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response('<html><body>preview</body></html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html' },
+        }),
+      ),
+    );
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('Sidebar renders clean single new-chat pill, conversation list with delete action, and triggers logout', async () => {
+    const authStore = useAuthStore();
+    authStore.user = { id: 7, username: 'alice' };
+    authStore.hydrated = true;
+    const logoutSpy = vi.spyOn(authStore, 'logout').mockResolvedValue();
+
+    const convStore = useConversationStore();
+    convStore.conversations = [
+      {
+        id: 1,
+        mode: 'chat',
+        parentConversationId: null,
+        seedContext: null,
+        title: '普通问答',
+        sessionId: 'chat-1',
+        lastMessageAt: '2026-01-01T00:00:00Z',
+        messageCount: 2,
+      },
+      {
+        id: 2,
+        mode: 'web_app',
+        parentConversationId: 1,
+        seedContext: 'seed',
+        title: '咖啡馆官网',
+        sessionId: 'chat-2',
+        lastMessageAt: '2026-01-01T00:00:00Z',
+        messageCount: 1,
+      },
+    ];
+
+    const wrapper = mount(Sidebar);
+    expect(wrapper.find('[data-testid="conv-item-1"]').text()).toContain('普通问答');
+    expect(wrapper.find('[data-testid="conv-item-2"]').text()).toContain('咖啡馆官网');
+    // Sidebar no longer exposes separate '应用' or M4 placeholders (moved to composer pills)
+    expect(wrapper.find('[data-testid="new-webapp-btn"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="future-mode-ppt"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="future-mode-research"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="delete-conv-btn-1"]').exists()).toBe(true);
+
+    await wrapper.find('[data-testid="logout-btn"]').trigger('click');
+    expect(wrapper.emitted('logout')).toBeTruthy();
+    expect(logoutSpy).not.toHaveBeenCalled(); // Sidebar emits logout to WorkspaceView
+  });
+
+  it('WorkspaceView uses centered full-width layout in chat mode and split layout when WebAppCanvas is open', async () => {
+    const authStore = useAuthStore();
+    authStore.user = { id: 7, username: 'alice' };
+    authStore.hydrated = true;
+
+    const convStore = useConversationStore();
+    vi.spyOn(convStore, 'loadConversations').mockResolvedValue([]);
+
+    const siteStore = useSiteStore();
+    const router = createAppRouter(createMemoryHistory());
+    await router.push('/');
+    await router.isReady();
+
+    const wrapper = mount(WorkspaceView, {
+      global: { plugins: [router] },
+    });
+
+    const chatPane = wrapper.find('[data-testid="chat-pane"]');
+    expect(chatPane.classes()).toContain('flex-1');
+    expect(wrapper.find('[data-testid="webapp-canvas"]').exists()).toBe(false);
+
+    siteStore.site = {
+      id: 15,
+      userId: 7,
+      title: 'Demo Site',
+      currentVersion: null,
+      previewVersion: 1,
+      status: 'READY',
+    };
+    siteStore.activePreviewVersion = 1;
+    siteStore.activePreviewUrl = '/sites-preview/7/15/v1/';
+    siteStore.isCanvasOpen = true;
+    await wrapper.vm.$nextTick();
+
+    expect(wrapper.find('[data-testid="webapp-canvas"]').exists()).toBe(true);
+    expect(chatPane.classes()).toContain('lg:w-[44%]');
+  });
+
+  it('Composer toggles draft mode capsules, invokes fork in chat mode, swaps Send/Stop, guards IME, and preserves input on 409', async () => {
+    const authStore = useAuthStore();
+    authStore.user = { id: 7, username: 'alice' };
+    authStore.hydrated = true;
+
+    const convStore = useConversationStore();
+    const turnStore = useTurnStore();
+    const router = createAppRouter(createMemoryHistory());
+    await router.push('/');
+    await router.isReady();
+
+    const wrapper = mount(Composer, {
+      global: { plugins: [router] },
+    });
+
+    // Draft capsules
+    await wrapper.find('[data-testid="mode-capsule-web_app"]').trigger('click');
+    expect(convStore.selectedDraftMode).toBe('web_app');
+    expect(
+      (wrapper.find('[data-testid="mode-capsule-ppt"]').element as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+
+    // IME composition Enter guard
+    const textarea = wrapper.find('[data-testid="composer-input"]');
+    await textarea.setValue('你好');
+    const submitSpy = vi.spyOn(turnStore, 'submitTurn').mockResolvedValue(false);
+    vi.spyOn(convStore, 'ensureConversationForSubmit').mockResolvedValue({
+      id: 10,
+      mode: 'web_app',
+      parentConversationId: null,
+      seedContext: null,
+      title: '你好',
+      sessionId: 'chat-10',
+      lastMessageAt: '2026-01-01T00:00:00Z',
+      messageCount: 0,
+    });
+
+    await textarea.trigger('compositionstart');
+    await textarea.trigger('keydown', { key: 'Enter' });
+    expect(submitSpy).not.toHaveBeenCalled();
+
+    // 409 / failure preserves draft input
+    await textarea.trigger('compositionend');
+    turnStore.errorMessage = 'Active turn conflict (409)';
+    await wrapper.find('[data-testid="composer-send-btn"]').trigger('click');
+    await wrapper.vm.$nextTick();
+    expect((textarea.element as HTMLTextAreaElement).value).toBe('你好');
+    expect(wrapper.find('[data-testid="turn-error-banner"]').text()).toContain('409');
+
+    // Stop button during RUNNING
+    turnStore.turnStatus = 'RUNNING';
+    turnStore.activeTurnId = 88;
+    const stopSpy = vi.spyOn(turnStore, 'stopActiveTurn').mockResolvedValue();
+    await wrapper.vm.$nextTick();
+
+    const stopBtn = wrapper.find('[data-testid="composer-stop-btn"]');
+    expect(stopBtn.exists()).toBe(true);
+    await stopBtn.trigger('click');
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+
+    // Fork button in active chat conversation
+    turnStore.turnStatus = 'IDLE';
+    convStore.activeConversation = {
+      id: 10,
+      mode: 'chat',
+      parentConversationId: null,
+      seedContext: null,
+      title: 'Chat',
+      sessionId: 'chat-10',
+      lastMessageAt: '2026-01-01T00:00:00Z',
+      messageCount: 1,
+    };
+    convStore.messages = [
+      {
+        id: 1,
+        conversationId: 10,
+        turnId: 1,
+        role: 'user',
+        blocks: [{ type: 'text', text: 'hello' }],
+        createdAt: '2026-01-01T00:00:00Z',
+      },
+    ];
+    const forkSpy = vi
+      .spyOn(convStore, 'forkActiveConversation')
+      .mockResolvedValue(null);
+    await wrapper.vm.$nextTick();
+
+    const forkBtn = wrapper.find('[data-testid="fork-to-webapp-btn"]');
+    expect(forkBtn.exists()).toBe(true);
+    await forkBtn.trigger('click');
+    expect(forkSpy).toHaveBeenCalledWith('web_app');
+  });
+});

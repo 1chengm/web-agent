@@ -1,0 +1,54 @@
+HELP.md
+target/
+.mvn/wrapper/maven-wrapper.jar
+!**/src/main/**/target/
+!**/src/test/**/target/
+
+### STS ###
+.apt_generated
+.classpath
+.factorypath
+.project
+.settings
+.springBeans
+.sts4-cache
+
+### IntelliJ IDEA ###
+.idea
+*.iws
+*.iml
+*.ipr
+
+### NetBeans ###
+/nbproject/private/
+/nbbuild/
+/dist/
+/nbdist/
+/.nb-gradle/
+build/
+!**/src/main/**/build/
+!**/src/test/**/build/
+
+### VS Code ###
+.vscode/
+
+### Local Env & Secret Profiles ###
+.env
+.env.*
+!.env.example
+application-local*
+application-dev*
+
+### Node / Frontend / Sandbox Runtime ###
+node_modules/
+frontend/dist/
+builder-image/template/dist/
+playwright-report/
+test-results/
+logs/
+data/
+*.log
+*.class
+/io/
+/META-INF/
+.DS_Store

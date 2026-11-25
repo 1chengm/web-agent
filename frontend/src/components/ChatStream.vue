@@ -1,0 +1,557 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
+import {
+  AlertTriangle,
+  AppWindow,
+  ArrowDown,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  GitFork,
+  Loader2,
+  Pencil,
+  RefreshCw,
+  Sparkles,
+  Square,
+} from 'lucide-vue-next';
+import { useAuthStore } from '@/stores/auth';
+import { useConversationStore } from '@/stores/conversation';
+import { useSiteStore } from '@/stores/site';
+import { useTurnStore } from '@/stores/turn';
+import type { ArtifactBlock, ChatMessage } from '@/types/message';
+import type { UsagePayload } from '@/types/sse';
+import { buildCopyAnnouncement, copyTextToClipboard } from '@/utils/clipboard';
+import MessageBlockList from './MessageBlockList.vue';
+
+const emit = defineEmits<{
+  (e: 'use-prompt', text: string): void;
+}>();
+
+const authStore = useAuthStore();
+const conversationStore = useConversationStore();
+const turnStore = useTurnStore();
+const siteStore = useSiteStore();
+
+const scrollContainer = ref<HTMLElement | null>(null);
+const forkBannerExpanded = ref(false);
+const showScrollBottom = ref(false);
+
+const copyState = reactive<Record<string, 'copied' | 'failed' | undefined>>({});
+const copyAnnouncement = reactive<Record<string, string>>({});
+const copyTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+onBeforeUnmount(() => {
+  for (const timer of copyTimers.values()) {
+    clearTimeout(timer);
+  }
+  copyTimers.clear();
+});
+
+const starterPrompts = computed(() => {
+  if (conversationStore.currentMode === 'web_app') {
+    return [
+      {
+        tag: '品牌官网',
+        text: '做一个精品手冲咖啡馆官网，包含菜单卡片和门店预约表单',
+      },
+      {
+        tag: '效率工具',
+        text: '构建一个简洁美观的番茄钟与待办事项管理面板',
+      },
+      {
+        tag: '作品展示',
+        text: '创建一个个人摄影作品集网页，支持分类筛选与灯箱预览',
+      },
+    ];
+  }
+  return [
+    {
+      tag: '架构设计',
+      text: '帮我梳理一个前后端分离项目的鉴权与 SSE 流式架构方案',
+    },
+    {
+      tag: '原理解析',
+      text: '用通俗易懂的语言解释 Vite 与 Webpack 的构建差异',
+    },
+    {
+      tag: '产品共创',
+      text: '我们一起来头脑风暴一个独立开发者的 SaaS 产品点子',
+    },
+  ];
+});
+
+const showLiveTurn = computed(
+  () =>
+    turnStore.isRunning ||
+    turnStore.streamingBlocks.length > 0 ||
+    turnStore.liveStatus !== null ||
+    turnStore.connectionState === 'reconnecting' ||
+    turnStore.connectionState === 'error',
+);
+
+function getMessagePlainText(msg: ChatMessage): string {
+  const fromBlocks = msg.blocks
+    .filter((b) => b.type === 'text')
+    .map((b) => (b as { text: string }).text)
+    .join('\n');
+  return fromBlocks || msg.textPreview || '';
+}
+
+async function handleCopyMessage(key: string, text: string): Promise<void> {
+  if (!text) return;
+  const existing = copyTimers.get(key);
+  if (existing) clearTimeout(existing);
+
+  const ok = await copyTextToClipboard(text);
+  copyState[key] = ok ? 'copied' : 'failed';
+  copyAnnouncement[key] = '';
+  await nextTick();
+  copyAnnouncement[key] = buildCopyAnnouncement(ok);
+
+  const timer = setTimeout(() => {
+    delete copyState[key];
+    copyAnnouncement[key] = '';
+    copyTimers.delete(key);
+  }, 2000);
+  copyTimers.set(key, timer);
+}
+
+function formatUsageSummary(usage: UsagePayload): string {
+  const total = usage.promptTokens + usage.completionTokens;
+  const secs = (usage.elapsedMs / 1000).toFixed(1);
+  if (!usage.detail) {
+    return `${total.toLocaleString()} tokens · ${secs}s`;
+  }
+  const slots = Object.entries(usage.detail)
+    .map(([slot, stat]) => `${slot} ${stat.prompt + stat.completion}`)
+    .join(' / ');
+  return slots ? `${total.toLocaleString()} tokens (${slots}) · ${secs}s` : `${total.toLocaleString()} tokens · ${secs}s`;
+}
+
+function handlePreviewArtifact(block: ArtifactBlock): void {
+  if (block.version == null) return;
+  siteStore.selectPreviewVersion(
+    block.version,
+    block.previewUrl,
+    authStore.user?.id ?? null,
+    true,
+  );
+}
+
+function handleScroll(): void {
+  const el = scrollContainer.value;
+  if (!el) return;
+  const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+  showScrollBottom.value = distanceFromBottom > 180;
+}
+
+async function scrollToBottom(): Promise<void> {
+  await nextTick();
+  if (scrollContainer.value) {
+    scrollContainer.value.scrollTop = scrollContainer.value.scrollHeight;
+    showScrollBottom.value = false;
+  }
+}
+
+watch(
+  () => [
+    conversationStore.messages.length,
+    turnStore.streamingBlocks.length,
+    turnStore.liveStatus?.text,
+  ],
+  () => {
+    if (!showScrollBottom.value) {
+      void scrollToBottom();
+    }
+  },
+);
+</script>
+
+<template>
+  <div
+    ref="scrollContainer"
+    data-testid="chat-stream"
+    class="relative flex-1 overflow-y-auto overflow-x-hidden px-4 py-6 sm:px-6 wa-canvas-bg"
+    @scroll.passive="handleScroll"
+  >
+    <div class="mx-auto flex w-full max-w-3xl min-w-0 flex-col space-y-6 pb-4">
+      <!-- Forked Seed Context Banner -->
+      <div
+        v-if="conversationStore.activeConversation?.seedContext"
+        data-testid="fork-context-banner"
+        class="rounded-2xl border text-xs wa-enter"
+        style="
+          background-color: var(--wa-brand-soft);
+          border-color: color-mix(in oklab, var(--wa-brand) 22%, transparent);
+          color: var(--wa-brand-text);
+        "
+      >
+        <button
+          type="button"
+          :aria-expanded="forkBannerExpanded"
+          class="flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left font-medium"
+          @click="forkBannerExpanded = !forkBannerExpanded"
+        >
+          <span class="flex items-center gap-2">
+            <GitFork class="h-3.5 w-3.5" aria-hidden="true" />
+            <span>已注入派生上下文</span>
+            <span
+              v-if="conversationStore.activeConversation.parentConversationId != null"
+              class="rounded-full px-2 py-0.5 font-mono text-[11px] wa-surface"
+              style="color: var(--wa-text-secondary)"
+            >
+              来源会话 #{{ conversationStore.activeConversation.parentConversationId }}
+            </span>
+          </span>
+          <ChevronDown v-if="forkBannerExpanded" class="h-3.5 w-3.5" aria-hidden="true" />
+          <ChevronRight v-else class="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+        <div
+          v-if="forkBannerExpanded"
+          class="border-t px-4 py-3 whitespace-pre-wrap leading-relaxed"
+          style="border-color: var(--wa-border); color: var(--wa-text-primary)"
+        >
+          {{ conversationStore.activeConversation.seedContext }}
+        </div>
+      </div>
+
+      <!-- Load Older Messages -->
+      <div v-if="conversationStore.hasMoreMessages" class="flex justify-center">
+        <button
+          type="button"
+          :disabled="conversationStore.loadingMoreMessages"
+          class="rounded-full border px-4 py-1.5 text-xs font-medium transition hover:shadow-2xs disabled:opacity-50 wa-surface"
+          style="color: var(--wa-text-secondary)"
+          @click="conversationStore.loadOlderMessages()"
+        >
+          {{ conversationStore.loadingMoreMessages ? '加载中...' : '加载更多历史消息' }}
+        </button>
+      </div>
+
+      <!-- Loading Detail Skeleton -->
+      <div
+        v-if="conversationStore.loadingDetail && conversationStore.messages.length === 0"
+        class="space-y-5 py-6"
+      >
+        <div class="ml-auto h-11 w-1/2 animate-pulse rounded-2xl wa-subtle" />
+        <div class="h-24 w-3/4 animate-pulse rounded-2xl wa-subtle" />
+      </div>
+
+      <!-- Empty / Welcome State (DeepSeek Minimalist Centered Greeting) -->
+      <div
+        v-else-if="
+          !conversationStore.activeConversation &&
+          conversationStore.messages.length === 0 &&
+          !showLiveTurn
+        "
+        data-testid="welcome-empty-state"
+        class="flex flex-col items-center justify-center py-14 text-center wa-enter"
+      >
+        <div class="mb-4 flex items-center gap-3">
+          <div
+            class="flex h-11 w-11 items-center justify-center rounded-2xl text-white shadow-sm"
+            :style="
+              conversationStore.currentMode === 'web_app'
+                ? 'background: linear-gradient(135deg, #10b981, #0d9488)'
+                : 'background-color: var(--wa-brand)'
+            "
+          >
+            <AppWindow
+              v-if="conversationStore.currentMode === 'web_app'"
+              class="h-5 w-5"
+              aria-hidden="true"
+            />
+            <Sparkles v-else class="h-5 w-5" aria-hidden="true" />
+          </div>
+          <h2
+            class="text-2xl font-semibold tracking-tight sm:text-[26px]"
+            style="color: var(--wa-text-primary)"
+          >
+            {{
+              conversationStore.currentMode === 'web_app'
+                ? '今天想构建什么网页应用？'
+                : '今天有什么可以帮到你？'
+            }}
+          </h2>
+        </div>
+
+        <p class="max-w-lg text-sm leading-relaxed" style="color: var(--wa-text-muted)">
+          {{
+            conversationStore.currentMode === 'web_app'
+              ? '主 Agent 会自动激活 Web 构建器 Sub-Agent，在独立沙箱中编写并打包 Vue 3 应用，生成实时预览。'
+              : '支持深度思考、工具调用链路追踪与跨会话长期记忆，也可一键派生进入应用构建。'
+          }}
+        </p>
+
+        <div class="mt-8 grid w-full max-w-xl gap-2.5">
+          <button
+            v-for="item in starterPrompts"
+            :key="item.text"
+            type="button"
+            class="group flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-left text-[13.5px] transition hover:border-blue-500/35 hover:shadow-xs wa-elevated"
+            @click="emit('use-prompt', item.text)"
+          >
+            <span class="min-w-0 font-normal" style="color: var(--wa-text-primary)">
+              {{ item.text }}
+            </span>
+            <span
+              class="shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium wa-subtle"
+              style="color: var(--wa-text-muted)"
+            >
+              {{ item.tag }}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Message History -->
+      <template v-for="msg in conversationStore.messages" :key="msg.id">
+        <!-- User Bubble (DeepSeek Soft Blue Pill + Compact Action Icons Below) -->
+        <div
+          v-if="msg.role === 'user'"
+          class="wa-msg-group flex flex-col items-end gap-1.5 wa-enter"
+        >
+          <div
+            class="max-w-[85%] rounded-2xl px-4 py-3 text-[14.5px] leading-relaxed whitespace-pre-wrap break-words"
+            style="background-color: var(--wa-user-bubble); color: var(--wa-text-primary)"
+          >
+            {{ getMessagePlainText(msg) }}
+          </div>
+
+          <div class="wa-msg-hover-actions flex items-center gap-1 pr-1">
+            <span class="relative inline-flex items-center">
+              <button
+                type="button"
+                :aria-label="
+                  copyState[`user-${msg.id}`] === 'copied'
+                    ? '已复制用户消息'
+                    : '复制这条用户消息'
+                "
+                :data-copied="copyState[`user-${msg.id}`] === 'copied' ? '' : undefined"
+                :data-failed="copyState[`user-${msg.id}`] === 'failed' ? '' : undefined"
+                title="复制"
+                class="inline-flex min-h-7 min-w-7 items-center justify-center rounded-lg p-1.5 transition hover:bg-black/[0.05] dark:hover:bg-white/[0.06]"
+                style="color: var(--wa-text-muted)"
+                @click="handleCopyMessage(`user-${msg.id}`, getMessagePlainText(msg))"
+              >
+                <Check
+                  v-if="copyState[`user-${msg.id}`] === 'copied'"
+                  class="h-3.5 w-3.5 text-emerald-500"
+                  aria-hidden="true"
+                />
+                <Copy v-else class="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+              <span
+                role="status"
+                class="pointer-events-none text-[11px] transition-opacity duration-150"
+                :class="
+                  copyAnnouncement[`user-${msg.id}`] ? 'ml-0.5 opacity-100' : 'w-0 overflow-hidden opacity-0'
+                "
+                :style="
+                  copyState[`user-${msg.id}`] === 'failed'
+                    ? 'color: #ef4444'
+                    : 'color: var(--wa-text-muted)'
+                "
+              >
+                {{ copyAnnouncement[`user-${msg.id}`] }}
+              </span>
+            </span>
+
+            <button
+              type="button"
+              aria-label="重新编辑到输入框"
+              title="带入输入框重新编辑"
+              class="inline-flex min-h-7 min-w-7 items-center justify-center rounded-lg p-1.5 transition hover:bg-black/[0.05] dark:hover:bg-white/[0.06]"
+              style="color: var(--wa-text-muted)"
+              @click="emit('use-prompt', getMessagePlainText(msg))"
+            >
+              <Pencil class="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+
+        <!-- Assistant / Tool Message (Clean Borderless DeepSeek Flow) -->
+        <article v-else class="wa-msg-group flex flex-col gap-2.5 wa-enter">
+          <MessageBlockList
+            :blocks="msg.blocks"
+            :active-version="siteStore.activePreviewVersion"
+            :published-version="siteStore.site?.currentVersion"
+            :elapsed-ms="msg.usage?.elapsedMs ?? null"
+            @preview-artifact="handlePreviewArtifact"
+          />
+
+          <!-- Clean Assistant Action & Meta Footer -->
+          <div
+            class="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-xs"
+            style="color: var(--wa-text-muted)"
+          >
+            <div class="flex items-center gap-1.5">
+              <span
+                v-if="getMessagePlainText(msg)"
+                class="relative inline-flex items-center"
+              >
+                <button
+                  type="button"
+                  :aria-label="
+                    copyState[`assistant-${msg.id}`] === 'copied'
+                      ? '已复制助手回复'
+                      : '复制这条助手回复'
+                  "
+                  :data-copied="copyState[`assistant-${msg.id}`] === 'copied' ? '' : undefined"
+                  :data-failed="copyState[`assistant-${msg.id}`] === 'failed' ? '' : undefined"
+                  title="复制回复"
+                  class="inline-flex min-h-7 min-w-7 items-center justify-center rounded-lg p-1.5 transition hover:bg-black/[0.05] dark:hover:bg-white/[0.06]"
+                  style="color: var(--wa-text-muted)"
+                  @click="handleCopyMessage(`assistant-${msg.id}`, getMessagePlainText(msg))"
+                >
+                  <Check
+                    v-if="copyState[`assistant-${msg.id}`] === 'copied'"
+                    class="h-3.5 w-3.5 text-emerald-500"
+                    aria-hidden="true"
+                  />
+                  <Copy v-else class="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+                <span
+                  role="status"
+                  class="pointer-events-none text-[11px] transition-opacity duration-150"
+                  :class="
+                    copyAnnouncement[`assistant-${msg.id}`]
+                      ? 'ml-0.5 opacity-100'
+                      : 'w-0 overflow-hidden opacity-0'
+                  "
+                  :style="
+                    copyState[`assistant-${msg.id}`] === 'failed'
+                      ? 'color: #ef4444'
+                      : 'color: var(--wa-text-muted)'
+                  "
+                >
+                  {{ copyAnnouncement[`assistant-${msg.id}`] }}
+                </span>
+              </span>
+
+              <span
+                v-if="msg.finishReason === 'interrupted'"
+                class="rounded-full bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400"
+              >
+                已中断生成
+              </span>
+              <span
+                v-else-if="msg.finishReason === 'error'"
+                class="rounded-full bg-red-500/12 px-2 py-0.5 text-[11px] font-medium text-red-600 dark:text-red-400"
+              >
+                生成异常结束
+              </span>
+            </div>
+
+            <span v-if="msg.usage" class="font-mono text-[11px] opacity-80">
+              {{ formatUsageSummary(msg.usage) }}
+            </span>
+          </div>
+        </article>
+      </template>
+
+      <!-- Live Streaming Turn (Seamless Borderless Flow Matching Finalized Reply) -->
+      <div
+        v-if="showLiveTurn"
+        data-testid="live-turn-panel"
+        class="flex flex-col gap-3 wa-enter"
+      >
+        <div class="flex items-center justify-between gap-2">
+          <div
+            v-if="turnStore.streamingBlocks.length === 0"
+            class="inline-flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-[13px] font-medium wa-subtle"
+            style="color: var(--wa-text-primary)"
+          >
+            <Loader2
+              v-if="turnStore.isRunning"
+              class="h-3.5 w-3.5 animate-spin"
+              style="color: var(--wa-brand)"
+              aria-hidden="true"
+            />
+            <span>{{ turnStore.liveStatus?.text || '正在思考与准备中…' }}</span>
+          </div>
+          <span v-else />
+
+          <button
+            v-if="turnStore.isRunning"
+            type="button"
+            data-testid="stream-stop-btn"
+            aria-label="停止生成"
+            :disabled="turnStore.turnStatus === 'STOPPING'"
+            class="inline-flex min-h-7 items-center gap-1.5 rounded-full border border-red-500/30 bg-red-500/10 px-3 py-1 text-xs font-medium text-red-600 transition hover:bg-red-500/15 disabled:opacity-50 dark:text-red-300"
+            @click="turnStore.stopActiveTurn()"
+          >
+            <Square class="h-3 w-3 fill-current" aria-hidden="true" />
+            <span>停止</span>
+          </button>
+        </div>
+
+        <MessageBlockList
+          v-if="turnStore.streamingBlocks.length > 0"
+          :blocks="turnStore.streamingBlocks"
+          :active-version="siteStore.activePreviewVersion"
+          :published-version="siteStore.site?.currentVersion"
+          :live-status-text="turnStore.liveStatus?.text ?? null"
+          streaming
+          @preview-artifact="handlePreviewArtifact"
+        />
+
+        <!-- SSE Reconnect / Error Banner -->
+        <div
+          v-if="turnStore.connectionState === 'reconnecting'"
+          role="status"
+          aria-live="polite"
+          class="flex items-center gap-2 rounded-xl bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300"
+        >
+          <Loader2 class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+          <span>连接波动，正在尝试断线重连 (seq={{ turnStore.lastSeq }})…</span>
+        </div>
+
+        <div
+          v-else-if="turnStore.connectionState === 'error'"
+          role="alert"
+          class="flex items-center justify-between gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-300"
+        >
+          <span class="flex items-center gap-1.5">
+            <AlertTriangle class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>{{ turnStore.errorMessage || '实时流连接断开' }}</span>
+          </span>
+          <button
+            type="button"
+            class="inline-flex items-center gap-1 rounded-lg border border-red-500/30 px-2 py-1 font-medium hover:bg-red-500/15 wa-surface"
+            @click="turnStore.retryStream()"
+          >
+            <RefreshCw class="h-3 w-3" aria-hidden="true" />
+            <span>重试</span>
+          </button>
+        </div>
+
+        <div
+          v-if="turnStore.streamingUsage"
+          class="text-right font-mono text-[11px]"
+          style="color: var(--wa-text-muted)"
+        >
+          {{ formatUsageSummary(turnStore.streamingUsage) }}
+        </div>
+      </div>
+    </div>
+
+    <!-- Floating Circular Scroll-to-Bottom Button (aligned right so it never covers center text) -->
+    <div
+      v-if="showScrollBottom"
+      class="pointer-events-none sticky bottom-3 flex justify-end pr-1"
+    >
+      <button
+        type="button"
+        aria-label="滚动到最新消息"
+        title="回到底部"
+        class="pointer-events-auto inline-flex h-8 w-8 items-center justify-center rounded-full border shadow-sm transition hover:shadow-md wa-elevated wa-enter"
+        style="color: var(--wa-text-secondary)"
+        @click="scrollToBottom"
+      >
+        <ArrowDown class="h-3.5 w-3.5" aria-hidden="true" />
+      </button>
+    </div>
+  </div>
+</template>

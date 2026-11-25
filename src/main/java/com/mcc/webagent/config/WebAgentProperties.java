@@ -1,0 +1,177 @@
+package com.mcc.webagent.config;
+
+import lombok.Data;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * Web-Agent 统一业务配置属性绑定类（前缀 {@code webagent}）。
+ *
+ * @author web-agent
+ * @since 2026-11-24
+ */
+@Data
+@ConfigurationProperties(prefix = "webagent")
+public class WebAgentProperties {
+
+    /**
+     * DashScope 默认配置（兼容兜底）。
+     */
+    private DashScope dashscope = new DashScope();
+
+    /**
+     * 多槽位大模型配置（chat / builder / memory）。
+     */
+    private Models models = new Models();
+
+    /**
+     * MinIO 对象存储配置。
+     */
+    private Minio minio = new Minio();
+
+    /**
+     * JWT 令牌与认证 Cookie 配置。
+     */
+    private Jwt jwt = new Jwt();
+
+    /**
+     * 静态站点构建产物与托管配置。
+     */
+    private Site site = new Site();
+
+    /**
+     * Docker 沙箱运行参数与资源限额配置。
+     */
+    private Sandbox sandbox = new Sandbox();
+
+    /**
+     * 跨会话长期记忆开关配置。
+     */
+    private Memory memory = new Memory();
+
+    /**
+     * 对话轮次 SSE 流与输入限长配置。
+     */
+    private Turn turn = new Turn();
+
+    /**
+     * DashScope 平台全局配置项。
+     */
+    @Data
+    public static class DashScope {
+        private String apiKey = "";
+        private String baseUrl = "";
+    }
+
+    /**
+     * 多槽位模型路由配置容器。
+     */
+    @Data
+    public static class Models {
+        private Map<String, ModelSlot> slots = new LinkedHashMap<>();
+    }
+
+    /**
+     * 单个模型槽位连接参数。
+     */
+    @Data
+    public static class ModelSlot {
+        private String provider = "dashscope";
+        private String model = "";
+        private String baseUrl = "";
+        private String apiKey = "";
+    }
+
+    /**
+     * MinIO 连接配置。
+     */
+    @Data
+    public static class Minio {
+        private String endpoint = "http://localhost:9000";
+        private String accessKey = "";
+        private String secretKey = "";
+        private String bucket = "web-agent";
+        /**
+         * 上传文件的完整公网访问前缀（如 {@code http://8.156.40.181}），
+         * 为空时回退为 {@code endpoint + "/" + bucket}。
+         */
+        private String publicBaseUrl = "";
+
+        /**
+         * 上传文件的对外访问前缀，指向本服务的公开读接口（如 {@code http://8.156.40.181}）；
+         * 配置后上传返回 {@code {publicBaseUrl}/api/files/view/{objectKey}}，无需直接暴露 MinIO。
+         */
+        private String serveBaseUrl = "";
+    }
+
+    /**
+     * JWT 签发与 Cookie 配置。
+     */
+    @Data
+    public static class Jwt {
+        private String secret = "";
+        private long ttlSeconds = 604800L;
+        private String cookieName = "access_token";
+    }
+
+    /**
+     * 站点目录、URL 与校验阈值配置。
+     */
+    @Data
+    public static class Site {
+        private String rootDir = "/data";
+        private String previewBaseUrl = "";
+        private String publishBaseUrl = "";
+        private int maxLocalVersions = 10;
+        private int maxFiles = 500;
+        private long maxTotalBytes = 50L * 1024 * 1024;
+        private boolean devStaticServing = false;
+    }
+
+    /**
+     * 沙箱镜像、配额与并发锁配置。
+     */
+    @Data
+    public static class Sandbox {
+        private String image = "webagent/builder:node20";
+        private String workspaceRoot = "/workspace";
+        private String network = "";
+        private long cpuCount = 2L;
+        private long memorySizeBytes = 3L << 30;
+        private int maxIters = 80;
+        private int execTimeoutSeconds = 180;
+
+        /**
+         * 单次构建工具调用的最长等待时间（秒，默认 20 分钟）。
+         * 覆盖 pnpm install + 多轮文件读写 + pnpm build 的完整耗时。
+         */
+        private int buildToolTimeoutSeconds = 1200;
+        private int maxConcurrentPerUser = 1;
+        private int lockWaitSeconds = 180;
+        private int lockTtlSeconds = 600;
+        private Map<String, String> env = new LinkedHashMap<>(Map.of("CI", "1"));
+    }
+
+    /**
+     * 长期记忆提取/整理开关配置。
+     */
+    @Data
+    public static class Memory {
+        private boolean flushEnabled = true;
+        private boolean consolidationEnabled = false;
+        private boolean compactionEnabled = false;
+    }
+
+    /**
+     * 对话轮次 SSE 事件流与心跳配置。
+     */
+    @Data
+    public static class Turn {
+        private long streamMaxLen = 5000L;
+        private long streamTtlSeconds = 3600L;
+        private long heartbeatIntervalSeconds = 15L;
+        private int maxContentLength = 100_000;
+    }
+}

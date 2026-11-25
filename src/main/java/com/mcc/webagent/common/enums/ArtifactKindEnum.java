@@ -1,0 +1,60 @@
+package com.mcc.webagent.common.enums;
+
+/**
+ * 产物类型枚举，覆盖数据库字段 {@code artifact.kind} 与前端画布 SSE 协议。
+ *
+ * @author web-agent
+ * @since 2026-11-24
+ */
+public enum ArtifactKindEnum {
+
+    /**
+     * 画布协议类型：交互式 Vue Web 应用。
+     */
+    WEB_APP("web_app"),
+
+    /**
+     * MinIO 归档包：静态站点构建产物 {@code dist.tar.gz}。
+     */
+    SITE_DIST("site_dist"),
+
+    /**
+     * MinIO 归档包：站点源代码归档 {@code src.tar.gz}。
+     */
+    SITE_SRC("site_src"),
+
+    /**
+     * M4 预留类型：生成的 PPT 文件。
+     */
+    PPT_FILE("ppt_file"),
+
+    /**
+     * M4 预留类型：PPT 幻灯片预览。
+     */
+    PPT_PREVIEW("ppt_preview"),
+
+    /**
+     * M4 预留类型：深度研究报告产物。
+     */
+    RESEARCH_REPORT("research_report"),
+
+    /**
+     * M4 预留类型：用户上传附件。
+     */
+    UPLOAD("upload"),
+
+    /**
+     * 大体积工具输出转存产物。
+     */
+    TOOL_OFFLOAD("tool_offload");
+
+    private final String code;
+
+    ArtifactKindEnum(String code) {
+        this.code = code;
+    }
+
+    public String getCode() {
+        return code;
+    }
+}

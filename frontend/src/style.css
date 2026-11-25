@@ -1,0 +1,435 @@
+@import "tailwindcss";
+
+:root {
+  /* Raw light & dark palette primitives (DeepSeek-inspired clean aesthetic) */
+  --wa-canvas-light: #ffffff;
+  --wa-canvas-dark: #14161b;
+  --wa-sidebar-light: #f9fafb;
+  --wa-sidebar-dark: #1a1d24;
+  --wa-surface-light: #ffffff;
+  --wa-surface-dark: #1c2028;
+  --wa-elevated-light: #ffffff;
+  --wa-elevated-dark: #20242e;
+  --wa-subtle-light: #f3f4f6;
+  --wa-subtle-dark: #262b36;
+  --wa-hover-light: #eef1f6;
+  --wa-hover-dark: #2c3240;
+
+  --wa-border-light: rgba(15, 23, 42, 0.08);
+  --wa-border-dark: rgba(148, 163, 184, 0.14);
+  --wa-border-strong-light: rgba(15, 23, 42, 0.18);
+  --wa-border-strong-dark: rgba(148, 163, 184, 0.28);
+
+  --wa-text-primary-light: #111827;
+  --wa-text-primary-dark: #f1f5f9;
+  --wa-text-secondary-light: #4b5563;
+  --wa-text-secondary-dark: #a1acc0;
+  --wa-text-muted-light: #6b7280;
+  --wa-text-muted-dark: #7d899f;
+
+  --wa-brand-light: #4d6bfe;
+  --wa-brand-dark: #5c7cfa;
+  --wa-brand-fg-light: #ffffff;
+  --wa-brand-fg-dark: #ffffff;
+  --wa-brand-soft-light: #eef4ff;
+  --wa-brand-soft-dark: rgba(92, 124, 250, 0.18);
+  --wa-brand-text-light: #2b4de6;
+  --wa-brand-text-dark: #93b0ff;
+
+  --wa-user-bubble-light: #eff6ff;
+  --wa-user-bubble-dark: #252d3e;
+
+  --wa-rail-light: #e2e8f0;
+  --wa-rail-dark: #2f3748;
+
+  --wa-emerald-soft-light: rgba(16, 185, 129, 0.1);
+  --wa-emerald-soft-dark: rgba(16, 185, 129, 0.16);
+  --wa-emerald-text-light: #047857;
+  --wa-emerald-text-dark: #34d399;
+
+  --wa-indigo-soft-light: rgba(77, 107, 254, 0.1);
+  --wa-indigo-soft-dark: rgba(92, 124, 250, 0.18);
+  --wa-indigo-text-light: #2b4de6;
+  --wa-indigo-text-dark: #93b0ff;
+
+  --wa-focus-light: #4d6bfe;
+  --wa-focus-dark: #748ffc;
+
+  --wa-scrollbar-thumb-light: #c8d0dc;
+  --wa-scrollbar-thumb-dark: #4b5568;
+  --wa-scrollbar-track-light: transparent;
+  --wa-scrollbar-track-dark: transparent;
+
+  /* Baseline fallback before @supports (color: light-dark(...)) */
+  --wa-bg-canvas: var(--wa-canvas-light);
+  --wa-bg-sidebar: var(--wa-sidebar-light);
+  --wa-bg-surface: var(--wa-surface-light);
+  --wa-bg-elevated: var(--wa-elevated-light);
+  --wa-bg-subtle: var(--wa-subtle-light);
+  --wa-bg-hover: var(--wa-hover-light);
+  --wa-border: var(--wa-border-light);
+  --wa-border-strong: var(--wa-border-strong-light);
+  --wa-text-primary: var(--wa-text-primary-light);
+  --wa-text-secondary: var(--wa-text-secondary-light);
+  --wa-text-muted: var(--wa-text-muted-light);
+  --wa-brand: var(--wa-brand-light);
+  --wa-brand-fg: var(--wa-brand-fg-light);
+  --wa-brand-soft: var(--wa-brand-soft-light);
+  --wa-brand-text: var(--wa-brand-text-light);
+  --wa-user-bubble: var(--wa-user-bubble-light);
+  --wa-rail: var(--wa-rail-light);
+  --wa-emerald-soft: var(--wa-emerald-soft-light);
+  --wa-emerald-text: var(--wa-emerald-text-light);
+  --wa-indigo-soft: var(--wa-indigo-soft-light);
+  --wa-indigo-text: var(--wa-indigo-text-light);
+  --wa-focus-ring: var(--wa-focus-light);
+  --wa-scrollbar-thumb: var(--wa-scrollbar-thumb-light);
+  --wa-scrollbar-track: var(--wa-scrollbar-track-light);
+
+  @media (prefers-color-scheme: dark) {
+    --wa-bg-canvas: var(--wa-canvas-dark);
+    --wa-bg-sidebar: var(--wa-sidebar-dark);
+    --wa-bg-surface: var(--wa-surface-dark);
+    --wa-bg-elevated: var(--wa-elevated-dark);
+    --wa-bg-subtle: var(--wa-subtle-dark);
+    --wa-bg-hover: var(--wa-hover-dark);
+    --wa-border: var(--wa-border-dark);
+    --wa-border-strong: var(--wa-border-strong-dark);
+    --wa-text-primary: var(--wa-text-primary-dark);
+    --wa-text-secondary: var(--wa-text-secondary-dark);
+    --wa-text-muted: var(--wa-text-muted-dark);
+    --wa-brand: var(--wa-brand-dark);
+    --wa-brand-fg: var(--wa-brand-fg-dark);
+    --wa-brand-soft: var(--wa-brand-soft-dark);
+    --wa-brand-text: var(--wa-brand-text-dark);
+    --wa-user-bubble: var(--wa-user-bubble-dark);
+    --wa-rail: var(--wa-rail-dark);
+    --wa-emerald-soft: var(--wa-emerald-soft-dark);
+    --wa-emerald-text: var(--wa-emerald-text-dark);
+    --wa-indigo-soft: var(--wa-indigo-soft-dark);
+    --wa-indigo-text: var(--wa-indigo-text-dark);
+    --wa-focus-ring: var(--wa-focus-dark);
+    --wa-scrollbar-thumb: var(--wa-scrollbar-thumb-dark);
+    --wa-scrollbar-track: var(--wa-scrollbar-track-dark);
+  }
+
+  @supports (color: light-dark(white, black)) {
+    --wa-bg-canvas: light-dark(var(--wa-canvas-light), var(--wa-canvas-dark));
+    --wa-bg-sidebar: light-dark(var(--wa-sidebar-light), var(--wa-sidebar-dark));
+    --wa-bg-surface: light-dark(var(--wa-surface-light), var(--wa-surface-dark));
+    --wa-bg-elevated: light-dark(var(--wa-elevated-light), var(--wa-elevated-dark));
+    --wa-bg-subtle: light-dark(var(--wa-subtle-light), var(--wa-subtle-dark));
+    --wa-bg-hover: light-dark(var(--wa-hover-light), var(--wa-hover-dark));
+    --wa-border: light-dark(var(--wa-border-light), var(--wa-border-dark));
+    --wa-border-strong: light-dark(var(--wa-border-strong-light), var(--wa-border-strong-dark));
+    --wa-text-primary: light-dark(var(--wa-text-primary-light), var(--wa-text-primary-dark));
+    --wa-text-secondary: light-dark(var(--wa-text-secondary-light), var(--wa-text-secondary-dark));
+    --wa-text-muted: light-dark(var(--wa-text-muted-light), var(--wa-text-muted-dark));
+    --wa-brand: light-dark(var(--wa-brand-light), var(--wa-brand-dark));
+    --wa-brand-fg: light-dark(var(--wa-brand-fg-light), var(--wa-brand-fg-dark));
+    --wa-brand-soft: light-dark(var(--wa-brand-soft-light), var(--wa-brand-soft-dark));
+    --wa-brand-text: light-dark(var(--wa-brand-text-light), var(--wa-brand-text-dark));
+    --wa-user-bubble: light-dark(var(--wa-user-bubble-light), var(--wa-user-bubble-dark));
+    --wa-rail: light-dark(var(--wa-rail-light), var(--wa-rail-dark));
+    --wa-emerald-soft: light-dark(var(--wa-emerald-soft-light), var(--wa-emerald-soft-dark));
+    --wa-emerald-text: light-dark(var(--wa-emerald-text-light), var(--wa-emerald-text-dark));
+    --wa-indigo-soft: light-dark(var(--wa-indigo-soft-light), var(--wa-indigo-soft-dark));
+    --wa-indigo-text: light-dark(var(--wa-indigo-text-light), var(--wa-indigo-text-dark));
+    --wa-focus-ring: light-dark(var(--wa-focus-light), var(--wa-focus-dark));
+    --wa-scrollbar-thumb: light-dark(var(--wa-scrollbar-thumb-light), var(--wa-scrollbar-thumb-dark));
+    --wa-scrollbar-track: light-dark(var(--wa-scrollbar-track-light), var(--wa-scrollbar-track-dark));
+  }
+
+  /* Viewport-wide native UI theming + <meta name="color-scheme"> override reflection */
+  color-scheme: light dark;
+  accent-color: var(--wa-focus-ring);
+  scrollbar-color: var(--wa-scrollbar-thumb) var(--wa-scrollbar-track);
+
+  &:has(> head > meta[name="color-scheme"][content="dark"]),
+  &[data-color-scheme="dark"] {
+    color-scheme: dark;
+  }
+
+  &:has(> head > meta[name="color-scheme"][content="light"]),
+  &[data-color-scheme="light"] {
+    color-scheme: light;
+  }
+}
+
+@media (forced-colors: active) {
+  :root {
+    --wa-border: CanvasText;
+    --wa-border-strong: CanvasText;
+    --wa-rail: CanvasText;
+    --wa-focus-ring: Highlight;
+  }
+}
+
+@layer base {
+  html,
+  body,
+  #app {
+    height: 100%;
+  }
+
+  .wa-app-body {
+    background-color: var(--wa-bg-canvas);
+    color: var(--wa-text-primary);
+    font-family:
+      'Inter',
+      'SF Pro Display',
+      -apple-system,
+      BlinkMacSystemFont,
+      'Segoe UI',
+      'PingFang SC',
+      'Hiragino Sans GB',
+      'Microsoft YaHei',
+      sans-serif;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+    -webkit-font-smoothing: antialiased;
+  }
+
+  ::selection {
+    background-color: rgba(77, 107, 254, 0.22);
+    color: var(--wa-text-primary);
+  }
+}
+
+/* Accessible focus indicator & natural tactile press feedback */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--wa-focus-ring);
+  outline-offset: 2px;
+}
+
+:where(button:not(:disabled)) {
+  transition:
+    background-color 150ms ease-out,
+    border-color 150ms ease-out,
+    color 150ms ease-out,
+    box-shadow 150ms ease-out,
+    opacity 150ms ease-out,
+    scale 120ms ease-out;
+}
+
+button:not(:disabled):active {
+  scale: 0.98;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button:not(:disabled):active {
+    scale: none;
+  }
+}
+
+/* Visually hidden utility (accessible to screen readers, visible when focused as skip link) */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+.skip-link:focus-visible {
+  position: fixed;
+  top: 0.75rem;
+  left: 0.75rem;
+  z-index: 100;
+  border-radius: 0.625rem;
+  background-color: var(--wa-brand);
+  color: var(--wa-brand-fg);
+  padding: 0.5rem 0.875rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.25);
+}
+
+/* Progressive auto-growing composer textarea */
+.wa-autogrow-textarea {
+  field-sizing: content;
+  height: auto;
+  width: 100%;
+  min-block-size: 2.5rem;
+  max-block-size: 11.5rem;
+  resize: vertical;
+}
+
+@supports (field-sizing: content) {
+  .wa-autogrow-textarea {
+    resize: none;
+  }
+}
+
+/* Native <details>/<summary> disclosure styling (searchable via Find in page) */
+.wa-details > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.wa-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.wa-details > summary .wa-chevron {
+  transition: transform 160ms ease-out;
+}
+
+.wa-details[open] > summary .wa-chevron {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wa-details > summary .wa-chevron {
+    transition: none;
+  }
+}
+
+/* Repeated message action bar: visible on touch, revealed on hover/focus-within/copy-state */
+.wa-msg-actions {
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  .wa-msg-hover-actions {
+    opacity: 0;
+    transition: opacity 150ms ease-out;
+  }
+
+  .wa-msg-group:hover .wa-msg-hover-actions,
+  .wa-msg-group:focus-within .wa-msg-hover-actions,
+  .wa-msg-hover-actions:has([data-copied]),
+  .wa-msg-hover-actions:has([data-failed]) {
+    opacity: 1;
+  }
+}
+
+/* Component-specific forced dark code surface (re-specifies inherited <color> tokens) */
+.wa-code-surface {
+  color-scheme: dark;
+  background-color: #0d1117;
+  color: #e6edf3;
+  accent-color: #60a5fa;
+  scrollbar-color: #475569 #0d1117;
+}
+
+/* Semantic theme surfaces & borders */
+.wa-canvas-bg {
+  background-color: var(--wa-bg-canvas);
+  color: var(--wa-text-primary);
+}
+
+.wa-sidebar-bg {
+  background-color: var(--wa-bg-sidebar);
+  border-color: var(--wa-border);
+  color: var(--wa-text-primary);
+}
+
+.wa-surface {
+  background-color: var(--wa-bg-surface);
+  border-color: var(--wa-border);
+  color: var(--wa-text-primary);
+}
+
+.wa-elevated {
+  background-color: var(--wa-bg-elevated);
+  border-color: var(--wa-border);
+  color: var(--wa-text-primary);
+}
+
+.wa-subtle {
+  background-color: var(--wa-bg-subtle);
+  border-color: var(--wa-border);
+}
+
+.wa-glass-header {
+  background-color: color-mix(in oklab, var(--wa-bg-canvas) 88%, transparent);
+  backdrop-filter: blur(12px);
+  border-color: var(--wa-border);
+}
+
+.wa-composer-card {
+  background-color: var(--wa-bg-elevated);
+  border-color: var(--wa-border-strong);
+  box-shadow:
+    0 2px 10px -2px rgba(15, 23, 42, 0.06),
+    0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+.wa-composer-card:focus-within {
+  border-color: color-mix(in oklab, var(--wa-brand) 65%, transparent);
+  box-shadow:
+    0 4px 18px -4px color-mix(in oklab, var(--wa-brand) 18%, transparent),
+    0 1px 3px rgba(15, 23, 42, 0.05);
+}
+
+/* Declarative entry animations via @starting-style */
+@media (prefers-reduced-motion: no-preference) {
+  .wa-enter {
+    opacity: 1;
+    translate: 0 0;
+    transition:
+      opacity 180ms ease-out,
+      translate 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  @starting-style {
+    .wa-enter {
+      opacity: 0;
+      translate: 0 5px;
+    }
+  }
+
+  .wa-dropdown-enter {
+    opacity: 1;
+    scale: 1;
+    translate: 0 0;
+    transform-origin: top right;
+    transition:
+      opacity 140ms ease-out,
+      scale 160ms cubic-bezier(0.16, 1, 0.3, 1),
+      translate 160ms ease-out,
+      display 140ms;
+    transition-behavior: allow-discrete;
+  }
+
+  @starting-style {
+    .wa-dropdown-enter {
+      opacity: 0;
+      scale: 0.96;
+      translate: 0 -4px;
+    }
+  }
+}
+
+/* Native modal <dialog> scroll containment & backdrop styling */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background-color: rgba(15, 23, 42, 0.42);
+  backdrop-filter: blur(2px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Legacy scrollbar fallback ONLY for engines without standard scrollbar-color */
+@supports not (scrollbar-color: auto) {
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: var(--wa-scrollbar-track);
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--wa-scrollbar-thumb);
+    border-radius: 9999px;
+  }
+}
