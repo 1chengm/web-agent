@@ -65,13 +65,13 @@ describe('src/api/client.ts', () => {
     fetchMock.mockResolvedValueOnce(
       makeJsonResponse(200, { code: 0, message: 'ok', data: { id: 7, username: 'alice' } }),
     );
-    const wrapped = await apiRequest<{ id: number; username: string }>('/api/auth/me');
+    const wrapped = await apiRequest<{ id: number; username: string }>('/api/users/profile');
     expect(wrapped).toEqual({ id: 7, username: 'alice' });
 
     fetchMock.mockResolvedValueOnce(
       makeJsonResponse(200, { id: 8, username: 'bob' }),
     );
-    const rawDto = await apiRequest<{ id: number; username: string }>('/api/auth/me');
+    const rawDto = await apiRequest<{ id: number; username: string }>('/api/users/profile');
     expect(rawDto).toEqual({ id: 8, username: 'bob' });
   });
 
@@ -121,7 +121,7 @@ describe('src/api/client.ts', () => {
       makeJsonResponse(401, { message: 'Bad credentials' }),
     );
     await expect(
-      apiRequest('/api/auth/login', { method: 'POST', skipAuthRedirect: true }),
+      apiRequest('/api/users/login', { method: 'POST', skipAuthRedirect: true }),
     ).rejects.toThrow(ApiError);
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
   });

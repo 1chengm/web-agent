@@ -177,7 +177,7 @@ describe('useConversationStore & conversation API normalizers', () => {
     expect(siteStore.isCanvasOpen).toBe(false);
   });
 
-  it('deleteConversation() calls DELETE API, removes item, resets active draft, and surfaces 409 conflict', async () => {
+  it('deleteConversation() calls POST delete API, removes item, resets active draft, and surfaces 409 conflict', async () => {
     const convStore = useConversationStore();
     const siteStore = useSiteStore();
     convStore.conversations = [
@@ -211,8 +211,8 @@ describe('useConversationStore & conversation API normalizers', () => {
 
     expect(ok).toBe(true);
     expect(fetchMock).toHaveBeenCalledWith(
-      '/api/chat/conversations/10',
-      expect.objectContaining({ method: 'DELETE' }),
+      '/api/chat/conversations/10/delete',
+      expect.objectContaining({ method: 'POST' }),
     );
     expect(convStore.conversations.map((c) => c.id)).toEqual([11]);
     expect(convStore.activeConversationId).toBeNull();

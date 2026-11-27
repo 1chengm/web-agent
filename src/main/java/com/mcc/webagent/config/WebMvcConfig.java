@@ -1,0 +1,31 @@
+package com.mcc.webagent.config;
+
+import lombok.RequiredArgsConstructor;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
+
+/**
+ * Spring MVC 拦截器注册配置类。
+ * 对所有 {@code /api/**} 接口启用无状态 JWT 鉴权拦截器，并显式放行用户认证公开接口及公开文件只读接口。
+ *
+ * @author web-agent
+ * @since 2026-11-27
+ */
+@Configuration
+@RequiredArgsConstructor
+public class WebMvcConfig implements WebMvcConfigurer {
+
+    private final AuthTokenInterceptor authTokenInterceptor;
+
+    @Override
+    public void addInterceptors(InterceptorRegistry registry) {
+        registry.addInterceptor(authTokenInterceptor)
+                .addPathPatterns("/api/**")
+                .excludePathPatterns(
+                        "/api/users/register",
+                        "/api/users/login",
+                        "/api/users/logout",
+                        "/api/files/view/**");
+    }
+}

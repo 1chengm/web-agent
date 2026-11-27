@@ -62,7 +62,7 @@ describe('useAuthStore', () => {
     expect(authStore.error).toBe('用户名已存在');
   });
 
-  it('hydrateSession() deduplicates concurrent /api/auth/me calls and clears on 401', async () => {
+  it('hydrateSession() deduplicates concurrent /api/users/profile calls and clears on 401', async () => {
     fetchMock.mockResolvedValueOnce(jsonRes(200, { id: 5, username: 'carol' }));
 
     const authStore = useAuthStore();
@@ -84,7 +84,7 @@ describe('useAuthStore', () => {
     expect(authStore.token).toBeNull();
   });
 
-  it('logout() calls /api/auth/logout and resets dependent conversation/turn/site stores', async () => {
+  it('logout() calls /api/users/logout and resets dependent conversation/turn/site stores', async () => {
     const authStore = useAuthStore();
     const convStore = useConversationStore();
     const turnStore = useTurnStore();

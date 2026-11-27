@@ -2,7 +2,7 @@ package com.mcc.webagent.agent.event;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.mcc.webagent.common.constant.ChatConsts;
+import com.mcc.webagent.common.constant.ChatConstant;
 import com.mcc.webagent.common.enums.ArtifactKindEnum;
 import com.mcc.webagent.common.enums.ArtifactStatusEnum;
 import com.mcc.webagent.common.enums.EventSourceEnum;
@@ -349,8 +349,8 @@ public class AgentEventMapper {
 
     public String textPreview() {
         String s = mainTextPreview.toString().trim();
-        if (s.length() > ChatConsts.MAX_TEXT_PREVIEW_LENGTH) {
-            return s.substring(0, ChatConsts.MAX_TEXT_PREVIEW_LENGTH);
+        if (s.length() > ChatConstant.MAX_TEXT_PREVIEW_LENGTH) {
+            return s.substring(0, ChatConstant.MAX_TEXT_PREVIEW_LENGTH);
         }
         return s;
     }

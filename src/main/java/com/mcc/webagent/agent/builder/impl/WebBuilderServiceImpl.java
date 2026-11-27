@@ -13,13 +13,16 @@ import com.mcc.webagent.agent.sandbox.SandboxSpecFactory;
 import com.mcc.webagent.agent.sandbox.UserSandboxLock;
 import com.mcc.webagent.common.enums.ArtifactKindEnum;
 import com.mcc.webagent.common.enums.ArtifactStatusEnum;
+import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.enums.EventSourceEnum;
 import com.mcc.webagent.common.enums.ModelSlotEnum;
 import com.mcc.webagent.common.enums.SandboxProfileEnum;
+import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.config.WebAgentProperties;
-import com.mcc.webagent.site.DistValidationException;
-import com.mcc.webagent.site.DistValidator;
-import com.mcc.webagent.site.PublishService;
+import com.mcc.webagent.model.dto.DistValidationDTO;
+import com.mcc.webagent.model.dto.StagePreviewDTO;
+import com.mcc.webagent.model.dto.StagePreviewResultDTO;
+import com.mcc.webagent.service.PublishService;
 import io.agentscope.core.agent.AgentRun;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
@@ -89,7 +92,6 @@ public class WebBuilderServiceImpl implements WebBuilderService {
     private final SandboxSpecFactory sandboxSpecFactory;
     private final UserSandboxLock userSandboxLock;
     private final VueTemplateInitializer templateInitializer;
-    private final DistValidator distValidator;
     private final PublishService publishService;
     private final DistributedStore distributedStore;
     private final ObjectMapper jackson2;
@@ -107,7 +109,6 @@ public class WebBuilderServiceImpl implements WebBuilderService {
             SandboxSpecFactory sandboxSpecFactory,
             UserSandboxLock userSandboxLock,
             VueTemplateInitializer templateInitializer,
-            DistValidator distValidator,
             PublishService publishService,
             ObjectProvider<DistributedStore> distributedStoreProvider,
             @Qualifier("jackson2ObjectMapper") ObjectMapper jackson2) {
@@ -117,7 +118,6 @@ public class WebBuilderServiceImpl implements WebBuilderService {
                 sandboxSpecFactory,
                 userSandboxLock,
                 templateInitializer,
-                distValidator,
                 publishService,
                 distributedStoreProvider.getIfAvailable(),
                 jackson2);
@@ -129,7 +129,6 @@ public class WebBuilderServiceImpl implements WebBuilderService {
             SandboxSpecFactory sandboxSpecFactory,
             UserSandboxLock userSandboxLock,
             VueTemplateInitializer templateInitializer,
-            DistValidator distValidator,
             PublishService publishService,
             DistributedStore distributedStore,
             ObjectMapper jackson2) {
@@ -138,7 +137,6 @@ public class WebBuilderServiceImpl implements WebBuilderService {
         this.sandboxSpecFactory = sandboxSpecFactory;
         this.userSandboxLock = userSandboxLock;
         this.templateInitializer = templateInitializer;
-        this.distValidator = distValidator;
         this.publishService = publishService;
         this.distributedStore = distributedStore;
         this.jackson2 = jackson2;
@@ -160,12 +158,17 @@ public class WebBuilderServiceImpl implements WebBuilderService {
             return toJson(Map.of(
                     "success", Boolean.FALSE,
                     "error", "构建被中断（可能是工具执行超时或用户停止），请重试"));
-        } catch (DistValidationException dve) {
-            emitFailedArtifact(ctx, title, dve.getMessage());
+        } catch (BusinessException be) {
+            emitFailedArtifact(ctx, title, be.getMessage());
+            if (be.getErrorCode() == ErrorCodeEnum.SITE_DIST_INVALID && !be.getDetails().isEmpty()) {
+                return toJson(Map.of(
+                        "success", Boolean.FALSE,
+                        "error", be.getMessage(),
+                        "validationErrors", be.getDetails()));
+            }
             return toJson(Map.of(
                     "success", Boolean.FALSE,
-                    "error", dve.getMessage(),
-                    "validationErrors", dve.getErrors()));
+                    "error", be.getMessage() != null ? be.getMessage() : "Build failed"));
         } catch (Exception e) {
             logger.error("构建沙箱执行失败，siteId={}, turnId={}, error={}",
                     ctx.getSiteId(), ctx.getTurnId(), e.getMessage(), e);
@@ -231,12 +234,12 @@ public class WebBuilderServiceImpl implements WebBuilderService {
 
             ensureDistBuilt(pinnedFs, builderCtx);
             ArchivedOutput archived = packageAndDownload(pinnedFs, builderCtx);
-            DistValidator.ValidationResult validation = distValidator.validate(archived.distTarGz());
+            DistValidationDTO validation = publishService.validateDistArchive(archived.distTarGz());
 
             // 校验不通过时在同一容器内自动自修复 1 轮，避免二次冷启
-            if (!validation.valid() && !ctx.isStopRequested()) {
+            if (!validation.isValid() && !ctx.isStopRequested()) {
                 mapper.emitStatus(EventSourceEnum.WEB_BUILDER, "产物安全/路径校验未通过，正在自动修复…");
-                builderSummary = executeBuilderPass(builderAgent, builderCtx, ctx, buildFixPrompt(validation.errors()));
+                builderSummary = executeBuilderPass(builderAgent, builderCtx, ctx, buildFixPrompt(validation.getErrors()));
                 if (!ctx.isStopRequested()) {
                     ensureDistBuilt(pinnedFs, builderCtx);
                     archived = packageAndDownload(pinnedFs, builderCtx);
@@ -299,41 +302,43 @@ public class WebBuilderServiceImpl implements WebBuilderService {
 
         AgentEventMapper mapper = ctx.getEventMapper();
         mapper.emitStatus(EventSourceEnum.WEB_BUILDER, "正在校验产物并生成不可变预览版本…");
-        PublishService.StagePreviewResult staged = publishService.stagePreview(
-                ctx.getUserId(),
-                ctx.getSiteId(),
-                ctx.getConversationId(),
-                ctx.getTurnId(),
-                title,
-                archived.distTarGz(),
-                archived.srcTarGz());
+        StagePreviewDTO previewDTO = StagePreviewDTO.builder()
+                .userId(ctx.getUserId())
+                .siteId(ctx.getSiteId())
+                .conversationId(ctx.getConversationId())
+                .turnId(ctx.getTurnId())
+                .title(title)
+                .distTarGz(archived.distTarGz())
+                .srcTarGz(archived.srcTarGz())
+                .build();
+        StagePreviewResultDTO staged = publishService.stagePreview(previewDTO);
 
         Map<String, Object> meta = new LinkedHashMap<>(4);
-        meta.put("siteId", staged.siteId());
+        meta.put("siteId", staged.getSiteId());
         meta.put("canPublish", Boolean.TRUE);
-        meta.put("fileCount", staged.fileCount());
+        meta.put("fileCount", staged.getFileCount());
 
         mapper.emitArtifactUpdate(
-                staged.artifactId(),
+                staged.getArtifactId(),
                 ArtifactKindEnum.WEB_APP,
                 ArtifactStatusEnum.READY,
-                staged.title(),
-                staged.siteId(),
-                staged.version(),
-                staged.previewUrl(),
+                staged.getTitle(),
+                staged.getSiteId(),
+                staged.getVersion(),
+                staged.getPreviewUrl(),
                 null,
                 meta);
 
         Map<String, Object> result = new LinkedHashMap<>(8);
         result.put("success", Boolean.TRUE);
-        result.put("siteId", staged.siteId());
-        result.put("version", staged.version());
-        result.put("artifactId", staged.artifactId());
-        result.put("previewUrl", staged.previewUrl());
-        result.put("title", staged.title());
+        result.put("siteId", staged.getSiteId());
+        result.put("version", staged.getVersion());
+        result.put("artifactId", staged.getArtifactId());
+        result.put("previewUrl", staged.getPreviewUrl());
+        result.put("title", staged.getTitle());
         result.put("summary", builderSummary != null && !builderSummary.isBlank()
                 ? builderSummary
-                : "应用已构建完成并生成预览版本 v" + staged.version());
+                : "应用已构建完成并生成预览版本 v" + staged.getVersion());
         return toJson(result);
     }
 

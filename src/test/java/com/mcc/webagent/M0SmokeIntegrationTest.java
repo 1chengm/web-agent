@@ -1,7 +1,7 @@
 package com.mcc.webagent;
 
 import com.mcc.webagent.agent.SharedUserMemoryStore;
-import com.mcc.webagent.site.ObjectStoragePort;
+import com.mcc.webagent.manager.ObjectStorageManager;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.message.ContentBlock;
 import io.agentscope.core.message.Msg;
@@ -64,7 +64,7 @@ class M0SmokeIntegrationTest {
     private StringRedisTemplate redisTemplate;
 
     @Autowired
-    private ObjectStoragePort objectStoragePort;
+    private ObjectStorageManager objectStorageManager;
 
     @Value("${webagent.dashscope.api-key}")
     private String dashscopeApiKey;
@@ -202,9 +202,9 @@ class M0SmokeIntegrationTest {
         String objectKey = "smoke/m0-" + UUID.randomUUID() + ".bin";
 
         CompletableFuture<byte[]> minioFuture = CompletableFuture.supplyAsync(() -> {
-            objectStoragePort.ensureBucket(minioBucket);
-            objectStoragePort.putBytes(minioBucket, objectKey, payload, "application/octet-stream");
-            try (InputStream in = objectStoragePort.getObject(minioBucket, objectKey)) {
+            objectStorageManager.ensureBucket(minioBucket);
+            objectStorageManager.putBytes(minioBucket, objectKey, payload, "application/octet-stream");
+            try (InputStream in = objectStorageManager.getObject(minioBucket, objectKey)) {
                 return in.readAllBytes();
             } catch (Exception e) {
                 throw new RuntimeException(e);
@@ -239,7 +239,7 @@ class M0SmokeIntegrationTest {
             assertThat(dashScopeFuture.get()).isNotBlank();
         } finally {
             try {
-                objectStoragePort.deleteObject(minioBucket, objectKey);
+                objectStorageManager.deleteObject(minioBucket, objectKey);
             } catch (Exception ignored) {
                 // Best-effort cleanup if upload failed before completion
             }

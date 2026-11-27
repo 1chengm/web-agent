@@ -15,18 +15,18 @@ export interface FileUploadResult {
 
 /** 查询当前登录用户资料。 */
 export async function fetchProfile(): Promise<User> {
-  return apiRequest<User>('/api/users/me', { method: 'GET' });
+  return apiRequest<User>('/api/users/profile', { method: 'GET' });
 }
 
 /** 修改当前登录用户的账号字段（用户名、头像 URL）。 */
 export async function updateProfile(payload: UpdateUserRequest): Promise<User> {
-  return apiRequest<User>('/api/users/me', { method: 'PUT', body: payload });
+  return apiRequest<User>('/api/users/profile/update', { method: 'POST', body: payload });
 }
 
 /** 注销当前登录账号（需二次校验密码）。 */
 export async function deleteAccount(password: string): Promise<{ userId: number; deleted: boolean }> {
-  return apiRequest<{ userId: number; deleted: boolean }>('/api/users/me', {
-    method: 'DELETE',
+  return apiRequest<{ userId: number; deleted: boolean }>('/api/users/delete', {
+    method: 'POST',
     body: { password },
   });
 }

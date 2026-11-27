@@ -1,6 +1,6 @@
 package com.mcc.webagent.agent.sandbox;
 
-import com.mcc.webagent.common.constant.RedisKeyConsts;
+import com.mcc.webagent.common.constant.RedisKeyConstant;
 import com.mcc.webagent.config.WebAgentProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -92,7 +92,7 @@ public class UserSandboxLock {
             return acquireLocal(userId, deadlineMs, cancelled);
         }
 
-        String key = RedisKeyConsts.buildUserSandboxLockKey(userId);
+        String key = RedisKeyConstant.buildUserSandboxLockKey(userId);
         String token = UUID.randomUUID().toString();
         Duration ttl = Duration.ofSeconds(ttlSeconds);
 

@@ -1,6 +1,6 @@
 package com.mcc.webagent.config;
 
-import com.mcc.webagent.site.ObjectStoragePort;
+import com.mcc.webagent.manager.ObjectStorageManager;
 import io.minio.MinioClient;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -21,14 +21,14 @@ class MinioConfigTest {
     void skipsBeansWhenCredentialsMissingOrPartial() {
         contextRunner.run(ctx -> {
             assertThat(ctx).doesNotHaveBean(MinioClient.class);
-            assertThat(ctx).doesNotHaveBean(ObjectStoragePort.class);
+            assertThat(ctx).doesNotHaveBean(ObjectStorageManager.class);
         });
 
         contextRunner
                 .withPropertyValues("webagent.minio.access-key=admin", "webagent.minio.secret-key=   ")
                 .run(ctx -> {
                     assertThat(ctx).doesNotHaveBean(MinioClient.class);
-                    assertThat(ctx).doesNotHaveBean(ObjectStoragePort.class);
+                    assertThat(ctx).doesNotHaveBean(ObjectStorageManager.class);
                 });
     }
 
@@ -41,7 +41,7 @@ class MinioConfigTest {
                         "webagent.minio.secret-key=sec'ret")
                 .run(ctx -> {
                     assertThat(ctx).hasSingleBean(MinioClient.class);
-                    assertThat(ctx).hasSingleBean(ObjectStoragePort.class);
+                    assertThat(ctx).hasSingleBean(ObjectStorageManager.class);
                 });
     }
 }

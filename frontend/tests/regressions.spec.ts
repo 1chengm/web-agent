@@ -197,8 +197,8 @@ describe('Iteration 1 Challenger & Reviewer Regression Suite', () => {
 
     fetchMock.mockImplementation((input) => {
       const url = String(input);
-      if (url.endsWith('/api/auth/me')) return meDeferred.promise;
-      if (url.endsWith('/api/auth/login')) {
+      if (url.endsWith('/api/users/profile')) return meDeferred.promise;
+      if (url.endsWith('/api/users/login')) {
         return Promise.resolve(
           jsonRes(200, { token: 'fresh-jwt', user: { id: 99, username: 'freshUser' } }),
         );

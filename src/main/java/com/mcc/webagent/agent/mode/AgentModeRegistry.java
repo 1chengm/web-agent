@@ -1,7 +1,7 @@
 package com.mcc.webagent.agent.mode;
 
-import com.mcc.webagent.common.ApiException;
 import com.mcc.webagent.common.enums.AgentModeEnum;
+import com.mcc.webagent.common.exception.BusinessException;
 import org.springframework.stereotype.Component;
 
 import java.util.EnumMap;
@@ -37,7 +37,7 @@ public class AgentModeRegistry {
     public AgentModeHandler requireHandler(AgentModeEnum mode) {
         AgentModeHandler handler = handlers.get(mode);
         if (handler == null) {
-            throw ApiException.notImplemented("该模式暂未实现：" + mode.getCode());
+            throw BusinessException.notImplemented("该模式暂未实现：" + mode.getCode());
         }
         return handler;
     }

@@ -166,7 +166,7 @@ export async function forkConversation(
 }
 
 export async function deleteConversation(id: number): Promise<void> {
-  await apiRequest<void>(`/api/chat/conversations/${id}`, {
-    method: 'DELETE',
+  await apiRequest<void>(`/api/chat/conversations/${id}/delete`, {
+    method: 'POST',
   });
 }

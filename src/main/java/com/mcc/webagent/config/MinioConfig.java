@@ -1,7 +1,7 @@
 package com.mcc.webagent.config;
 
-import com.mcc.webagent.site.MinioObjectStorageAdapter;
-import com.mcc.webagent.site.ObjectStoragePort;
+import com.mcc.webagent.manager.MinioObjectStorageManager;
+import com.mcc.webagent.manager.ObjectStorageManager;
 import io.minio.MinioClient;
 import org.springframework.boot.autoconfigure.condition.ConditionOutcome;
 import org.springframework.boot.autoconfigure.condition.SpringBootCondition;
@@ -12,6 +12,12 @@ import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.type.AnnotatedTypeMetadata;
 
+/**
+ * MinIO 对象存储客户端与 {@link ObjectStorageManager} 条件装配配置类。
+ *
+ * @author web-agent
+ * @since 2026-11-24
+ */
 @Configuration
 @Conditional(MinioConfig.MinioCredentialsCondition.class)
 public class MinioConfig {
@@ -26,8 +32,8 @@ public class MinioConfig {
     }
 
     @Bean
-    public ObjectStoragePort objectStoragePort(MinioClient minioClient) {
-        return new MinioObjectStorageAdapter(minioClient);
+    public ObjectStorageManager objectStorageManager(MinioClient minioClient) {
+        return new MinioObjectStorageManager(minioClient);
     }
 
     static class MinioCredentialsCondition extends SpringBootCondition {

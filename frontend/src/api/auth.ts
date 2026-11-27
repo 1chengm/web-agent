@@ -22,7 +22,7 @@ function normalizeUser(raw: unknown): User | null {
 }
 
 export async function login(payload: LoginRequest): Promise<AuthResponse> {
-  const raw = await apiRequest<Record<string, unknown>>('/api/auth/login', {
+  const raw = await apiRequest<Record<string, unknown>>('/api/users/login', {
     method: 'POST',
     body: payload,
     skipAuthRedirect: true,
@@ -38,7 +38,7 @@ export async function login(payload: LoginRequest): Promise<AuthResponse> {
 export async function register(
   payload: RegisterRequest,
 ): Promise<{ user: User; token: string | null }> {
-  const raw = await apiRequest<Record<string, unknown>>('/api/auth/register', {
+  const raw = await apiRequest<Record<string, unknown>>('/api/users/register', {
     method: 'POST',
     body: payload,
     skipAuthRedirect: true,
@@ -52,14 +52,14 @@ export async function register(
 }
 
 export async function logout(): Promise<void> {
-  await apiRequest<void>('/api/auth/logout', {
+  await apiRequest<void>('/api/users/logout', {
     method: 'POST',
     skipAuthRedirect: true,
   });
 }
 
 export async function fetchCurrentUser(): Promise<User> {
-  const raw = await apiRequest<Record<string, unknown>>('/api/auth/me', {
+  const raw = await apiRequest<Record<string, unknown>>('/api/users/profile', {
     method: 'GET',
     skipAuthRedirect: true,
   });
