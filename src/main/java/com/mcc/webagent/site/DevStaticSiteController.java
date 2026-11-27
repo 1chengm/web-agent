@@ -1,8 +1,5 @@
 package com.mcc.webagent.site;
 
-import com.mcc.webagent.auth.AuthenticatedUser;
-import com.mcc.webagent.auth.JwtAuthenticationFilter;
-import com.mcc.webagent.auth.JwtService;
 import com.mcc.webagent.auth.SiteAuthzController;
 import com.mcc.webagent.common.constant.HttpHeaderConsts;
 import com.mcc.webagent.common.constant.SiteConsts;
@@ -21,8 +18,6 @@ import org.springframework.web.bind.annotation.RestController;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Objects;
-import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -42,11 +37,11 @@ public class DevStaticSiteController {
     private static final Pattern PREVIEW_NO_SLASH = Pattern.compile("^/sites-preview/([0-9]+)/([0-9]+)/v([0-9]+)$");
     private static final Pattern PREVIEW_PATH = Pattern.compile("^/sites-preview/([0-9]+)/([0-9]+)/v([0-9]+)(/.*)$");
 
-    private final JwtService jwtService;
+    private final SiteAuthzController siteAuthzController;
     private final SiteUrlBuilder urlBuilder;
 
-    public DevStaticSiteController(JwtService jwtService, SiteUrlBuilder urlBuilder) {
-        this.jwtService = jwtService;
+    public DevStaticSiteController(SiteAuthzController siteAuthzController, SiteUrlBuilder urlBuilder) {
+        this.siteAuthzController = siteAuthzController;
         this.urlBuilder = urlBuilder;
     }
 
@@ -59,13 +54,7 @@ public class DevStaticSiteController {
                     .build();
         }
 
-        Optional<Long> authorizedUserId = SiteAuthzController.extractAuthorizedPathUserId(uri);
-        if (authorizedUserId.isEmpty()) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-        }
-        String cookieToken = JwtAuthenticationFilter.extractCookieToken(request, jwtService.getCookieName());
-        Optional<AuthenticatedUser> currentUser = jwtService.verifyAndLoadSession(cookieToken);
-        if (currentUser.isEmpty() || !Objects.equals(authorizedUserId.get(), currentUser.get().id())) {
+        if (!siteAuthzController.isAuthorized(request, uri)) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
