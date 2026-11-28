@@ -239,6 +239,27 @@ export function normalizeMessageBlocks(
           items: validItems as unknown as import('@/types/selection').VisualSelectionTarget[],
         });
       }
+      continue;
+    }
+
+    if (rawType === 'attachment' && Array.isArray(item.items)) {
+      const validAttachments = item.items
+        .filter((entry): entry is Record<string, unknown> => isRecord(entry))
+        .map((entry) => ({
+          artifactId: Number(entry.artifactId ?? entry.id ?? 0),
+          filename: typeof entry.filename === 'string' && entry.filename.trim()
+            ? entry.filename.trim()
+            : '参考文档',
+          contentType: typeof entry.contentType === 'string' ? entry.contentType : '',
+          sizeBytes: typeof entry.sizeBytes === 'number' ? entry.sizeBytes : 0,
+        }))
+        .filter((att) => att.artifactId > 0 || att.filename.length > 0);
+      if (validAttachments.length > 0) {
+        result.push({
+          type: 'attachment',
+          items: validAttachments,
+        });
+      }
     }
   }
 
@@ -542,6 +563,28 @@ export function describeToolCall(block: ToolCallBlock): ToolDisplayInfo {
       icon: 'memory',
       isSubAgentActivator: false,
       readableContent: cleaned || undefined,
+    };
+  }
+
+  if (lower === 'web_fetch') {
+    const url = readStringArg(args, ['url', 'href', 'link']);
+    return {
+      label: '抓取网页内容',
+      target: url ? truncateText(url, 56) : undefined,
+      files: [],
+      icon: 'search',
+      isSubAgentActivator: false,
+    };
+  }
+
+  if (lower === 'web_search') {
+    const q = readStringArg(args, ['query', 'q', 'keyword']);
+    return {
+      label: '联网搜索',
+      target: q ? truncateText(q, 48) : undefined,
+      files: [],
+      icon: 'search',
+      isSubAgentActivator: false,
     };
   }
 

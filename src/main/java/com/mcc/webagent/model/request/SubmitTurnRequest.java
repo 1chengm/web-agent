@@ -33,4 +33,14 @@ public class SubmitTurnRequest {
      * 可选可视化画布点选目标列表（WebApp 元素或 PPT 块，服务端最多保留 5 项）。
      */
     private List<VisualSelectionDTO> selections;
+
+    /**
+     * 是否开启模型深度思考（默认 {@code true}）。
+     */
+    private Boolean enableThinking;
+
+    /**
+     * 是否开启模型内置联网搜索与网页抓取（默认 {@code false}）。
+     */
+    private Boolean enableWebSearch;
 }

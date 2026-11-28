@@ -59,6 +59,7 @@ import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -722,7 +723,7 @@ public class PptServiceImpl implements PptService {
             return resolved;
         }
 
-        record ImageTask(PptSlideDTO slide, PptBlockDTO block, double widthPt, double heightPt) {
+        record ImageTask(PptSlideDTO slide, PptBlockDTO block, PptImageProvider.ImagePromptContext ctx, double widthPt, double heightPt) {
         }
 
         List<ImageTask> tasks = new ArrayList<>();
@@ -734,6 +735,7 @@ public class PptServiceImpl implements PptService {
                 continue;
             }
             Map<String, PptLayoutSolverManager.RectPt> rects = layoutSolver.solve(slide.getLayoutTree());
+            List<String> slideContextPoints = collectSlideKeyPoints(slide);
             for (PptBlockDTO block : slide.getBlocks()) {
                 if (block == null || !"image".equalsIgnoreCase(block.getType()) || block.getId() == null) {
                     continue;
@@ -748,11 +750,19 @@ public class PptServiceImpl implements PptService {
                         continue;
                     }
                 }
-                if (imageProvider != null && block.getImagePrompt() != null && !block.getImagePrompt().isBlank()) {
+                if (imageProvider != null
+                        && ((block.getImagePrompt() != null && !block.getImagePrompt().isBlank())
+                                || (block.getImageCaption() != null && !block.getImageCaption().isBlank()))) {
                     PptLayoutSolverManager.RectPt r = rects.get(block.getId());
                     double w = r != null ? r.width() : 420.0;
                     double h = r != null ? r.height() : 260.0;
-                    tasks.add(new ImageTask(slide, block, w, h));
+                    PptImageProvider.ImagePromptContext promptCtx = new PptImageProvider.ImagePromptContext(
+                            deck.getTitle(),
+                            slide.getTitle(),
+                            slideContextPoints,
+                            block.getImageCaption(),
+                            block.getImagePrompt());
+                    tasks.add(new ImageTask(slide, block, promptCtx, w, h));
                 }
             }
         }
@@ -787,7 +797,7 @@ public class PptServiceImpl implements PptService {
                             return;
                         }
                         Optional<PptImageProvider.ImageAsset> assetOpt = imageProvider.resolveImageBytes(
-                                task.block().getImagePrompt(), theme, task.widthPt(), task.heightPt());
+                                task.ctx(), theme, task.widthPt(), task.heightPt());
                         if (assetOpt.isEmpty()) {
                             return;
                         }
@@ -871,6 +881,103 @@ public class PptServiceImpl implements PptService {
             logger.debug("回读已缓存 PPT 配图失败，将重新生成：key={}, err={}", objectKey, e.getMessage());
             return Optional.empty();
         }
+    }
+
+    /**
+     * 提取单页非图片区块的精炼要点（最多 4 条），作为 {@code qwen-image} 生图上下文背景，
+     * 避免生图模型丢失当前页主题语义或画出空洞无关的线框图。
+     */
+    private static List<String> collectSlideKeyPoints(PptSlideDTO slide) {
+        if (slide == null || slide.getBlocks() == null || slide.getBlocks().isEmpty()) {
+            return List.of();
+        }
+        List<String> points = new ArrayList<>(4);
+        for (PptBlockDTO block : slide.getBlocks()) {
+            if (block == null || "image".equalsIgnoreCase(block.getType())) {
+                continue;
+            }
+            if (block.getItems() != null && !block.getItems().isEmpty()) {
+                for (String item : block.getItems()) {
+                    if (item != null && !item.isBlank()) {
+                        points.add(truncateContext(item.trim(), 40));
+                        if (points.size() >= 4) {
+                            return points;
+                        }
+                    }
+                }
+            }
+            if (block.getKpiValue() != null && !block.getKpiValue().isBlank()) {
+                String kpi = ((block.getKpiLabel() != null ? block.getKpiLabel().trim() + " " : "")
+                        + block.getKpiValue().trim()).trim();
+                points.add(truncateContext(kpi, 40));
+                if (points.size() >= 4) {
+                    return points;
+                }
+            }
+            if (block.getText() != null && !block.getText().isBlank()) {
+                points.add(truncateContext(block.getText().trim(), 40));
+                if (points.size() >= 4) {
+                    return points;
+                }
+            }
+            if (block.getTitle() != null && !block.getTitle().isBlank() && points.size() < 4) {
+                points.add(truncateContext(block.getTitle().trim(), 32));
+                if (points.size() >= 4) {
+                    return points;
+                }
+            }
+        }
+        return points;
+    }
+
+    /**
+     * 单页改稿后清理过期的 {@code imageUrl} 缓存：若图片块的 {@code imagePrompt}/{@code imageCaption} 发生变化，
+     * 或用户指令明确要求重画/更换/补充配图，则置空旧 URL，触发 {@code executeImagesStage} 重新调用生图模型。
+     */
+    private static void clearStaleImageUrlsOnEdit(PptSlideDTO before, PptSlideDTO after, String instruction) {
+        if (after == null || after.getBlocks() == null || after.getBlocks().isEmpty()) {
+            return;
+        }
+        Map<String, PptBlockDTO> prevImages = new LinkedHashMap<>();
+        if (before != null && before.getBlocks() != null) {
+            for (PptBlockDTO b : before.getBlocks()) {
+                if (b != null && b.getId() != null && "image".equalsIgnoreCase(b.getType())) {
+                    prevImages.put(b.getId(), b);
+                }
+            }
+        }
+        String lowerInstr = instruction != null ? instruction.toLowerCase(Locale.ROOT) : "";
+        boolean explicitImageRefresh = lowerInstr.contains("图")
+                || lowerInstr.contains("配图")
+                || lowerInstr.contains("插图")
+                || lowerInstr.contains("视觉")
+                || lowerInstr.contains("重画")
+                || lowerInstr.contains("重新生成")
+                || lowerInstr.contains("image");
+
+        for (PptBlockDTO block : after.getBlocks()) {
+            if (block == null || !"image".equalsIgnoreCase(block.getType())) {
+                continue;
+            }
+            PptBlockDTO prev = block.getId() != null ? prevImages.get(block.getId()) : null;
+            boolean promptChanged = prev == null
+                    || !Objects.equals(safeTrim(prev.getImagePrompt()), safeTrim(block.getImagePrompt()))
+                    || !Objects.equals(safeTrim(prev.getImageCaption()), safeTrim(block.getImageCaption()));
+            if (explicitImageRefresh || promptChanged) {
+                block.setImageUrl(null);
+            }
+        }
+    }
+
+    private static String safeTrim(String s) {
+        return s == null ? "" : s.trim();
+    }
+
+    private static String truncateContext(String s, int maxLen) {
+        if (s == null || s.length() <= maxLen) {
+            return s == null ? "" : s;
+        }
+        return s.substring(0, maxLen) + "…";
     }
 
     /**
@@ -1103,6 +1210,7 @@ public class PptServiceImpl implements PptService {
                 PptSlideDTO slide = normalizer.parseAndNormalizeSlide(lastRaw, existingSlide.getPageIndex());
                 lastIssues = layoutSolver.checkOverflow(slide);
                 if (lastIssues.isEmpty()) {
+                    clearStaleImageUrlsOnEdit(existingSlide, slide, instruction);
                     slide.setStatus(PptSlideStatusEnum.READY.getCode());
                     return slide;
                 }
@@ -1445,6 +1553,7 @@ public class PptServiceImpl implements PptService {
                 1. layoutTree 最大嵌套深度 <= 3，所有叶子 blockId 必须与 blocks[].id 精确对应。
                 2. 控制文字密度防止溢出：单页总字数 <= 220 字，单个 bullets 块 <= 5 条，每条 <= 32 字。
                 3. 仅在有真实数据对比时使用 chart（chartType 仅限 bar/column/line/pie）或 table。
+                4. 当包含 image 块时，imagePrompt 必须写 45~85 字的高质量中文视觉提示词：明确画面主体、构图层次、具体要展示的中文概念模块/节点名称（若是架构/原理/路线示意图）或生动意象（若是封面/概念插画），与当前页内容高度契合，禁止写笼统空泛的短词或“空框示意”。
                 """;
     }
 

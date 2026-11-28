@@ -8,6 +8,8 @@ import com.mcc.webagent.model.dto.PptThemeDTO;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.env.MockEnvironment;
 
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 class QwenImageProviderTest {
@@ -74,8 +76,29 @@ class QwenImageProviderTest {
         assertThat(QwenImageProvider.selectAdaptiveSize(480, 240)).isEqualTo("1280*720");
         assertThat(QwenImageProvider.selectAdaptiveSize(220, 380)).isEqualTo("720*1280");
         assertThat(QwenImageProvider.selectAdaptiveSize(300, 300)).isEqualTo("1024*1024");
-        assertThat(QwenImageProvider.buildThemeAwarePrompt("架构图", theme))
-                .contains("midnight navy")
-                .contains("no watermark");
+
+        String diagramPrompt = QwenImageProvider.buildContextualPrompt(
+                new PptImageProvider.ImagePromptContext(
+                        "Java 技术路线学习框架",
+                        "阶段二：JVM 原理与内存模型",
+                        List.of("运行时结构：堆、栈、元空间职责边界", "垃圾回收：G1/ZGC 与堆参数调优"),
+                        "JVM 运行时分区示意",
+                        "纵向展示堆、虚拟机栈、元空间、方法区与程序计数器五层关系"),
+                theme);
+        assertThat(diagramPrompt)
+                .contains("Java 技术路线学习框架")
+                .contains("阶段二：JVM 原理与内存模型")
+                .contains("深邃午夜蓝背景")
+                .contains("简体中文标签")
+                .contains("绝不留空线框")
+                .doesNotContain("no text");
+
+        PptThemeDTO editorial = new PptThemeDTO();
+        editorial.setId("editorial");
+        String coverPrompt = QwenImageProvider.buildThemeAwarePrompt("手冲咖啡与晨光桌面静物", editorial);
+        assertThat(coverPrompt)
+                .contains("暖米白杂志纸质背景")
+                .contains("2.5D")
+                .contains("无多余乱码与水印");
     }
 }

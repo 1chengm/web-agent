@@ -199,8 +199,18 @@ export function collectWebElementSelection(
   };
 }
 
+function isElementNode(node: unknown): node is Element {
+  return (
+    typeof node === 'object' &&
+    node !== null &&
+    'nodeType' in node &&
+    (node as { nodeType: unknown }).nodeType === 1 &&
+    typeof (node as { tagName?: unknown }).tagName === 'string'
+  );
+}
+
 function isInspectorOverlayNode(node: EventTarget | null): boolean {
-  if (!(node instanceof Element)) return false;
+  if (!isElementNode(node)) return false;
   return node.closest(`[${INSPECTOR_ROOT_ATTR}]`) !== null;
 }
 
@@ -404,8 +414,13 @@ export function createPreviewInspector(
 
   function handleMouseMove(event: MouseEvent): void {
     if (!inspectActive) return;
-    const target = event.target;
-    if (!(target instanceof Element) || isInspectorOverlayNode(target)) {
+    const rawTarget = event.target;
+    const target = isElementNode(rawTarget)
+      ? rawTarget
+      : rawTarget && typeof rawTarget === 'object' && 'parentElement' in rawTarget
+        ? (rawTarget as { parentElement?: Element | null }).parentElement ?? null
+        : null;
+    if (!target || isInspectorOverlayNode(target)) {
       return;
     }
     if (target.tagName.toLowerCase() === 'html' || target.tagName.toLowerCase() === 'body') {
@@ -423,8 +438,13 @@ export function createPreviewInspector(
 
   function handleClick(event: MouseEvent): void {
     if (!inspectActive) return;
-    const target = event.target;
-    if (!(target instanceof Element) || isInspectorOverlayNode(target)) {
+    const rawTarget = event.target;
+    const target = isElementNode(rawTarget)
+      ? rawTarget
+      : rawTarget && typeof rawTarget === 'object' && 'parentElement' in rawTarget
+        ? (rawTarget as { parentElement?: Element | null }).parentElement ?? null
+        : null;
+    if (!target || isInspectorOverlayNode(target)) {
       return;
     }
     event.preventDefault();

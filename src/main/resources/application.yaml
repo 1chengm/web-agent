@@ -97,7 +97,7 @@ webagent:
     heartbeat-interval-seconds: ${WEBAGENT_TURN_HEARTBEAT_SECONDS:15}
     max-content-length: ${WEBAGENT_TURN_MAX_CONTENT_LENGTH:100000}
   ppt:
-    slide-concurrency: ${WEBAGENT_PPT_SLIDE_CONCURRENCY:4}
+    slide-concurrency: ${WEBAGENT_PPT_SLIDE_CONCURRENCY:6}
     max-slide-repair-attempts: ${WEBAGENT_PPT_MAX_SLIDE_REPAIR_ATTEMPTS:1}
     default-theme-id: ${WEBAGENT_PPT_DEFAULT_THEME_ID:editorial}
     max-slides: ${WEBAGENT_PPT_MAX_SLIDES:20}
@@ -106,5 +106,5 @@ webagent:
       model: ${WEBAGENT_PPT_IMAGE_MODEL:qwen-image-3.0-pro}
       endpoint: ${WEBAGENT_PPT_IMAGE_ENDPOINT:}
       api-key: ${WEBAGENT_PPT_IMAGE_API_KEY:}
-      concurrency: ${WEBAGENT_PPT_IMAGE_CONCURRENCY:3}
+      concurrency: ${WEBAGENT_PPT_IMAGE_CONCURRENCY:4}
       timeout-seconds: ${WEBAGENT_PPT_IMAGE_TIMEOUT_SECONDS:60}

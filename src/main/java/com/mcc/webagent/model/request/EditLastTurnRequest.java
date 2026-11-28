@@ -25,4 +25,14 @@ public class EditLastTurnRequest {
      * 修改后的新提问文本内容。
      */
     private String content;
+
+    /**
+     * 是否开启模型深度思考（默认 {@code true}）。
+     */
+    private Boolean enableThinking;
+
+    /**
+     * 是否开启模型内置联网搜索与网页抓取（默认 {@code false}）。
+     */
+    private Boolean enableWebSearch;
 }

@@ -192,6 +192,7 @@ describe('Dual-Canvas Visual Selection (WebAppCanvas, CodeViewer, PptCanvas, Com
       blockType: 'bullets',
     });
     expect(wrapper.find('[data-testid="ppt-block-badge-blk_bullets"]').text()).toBe('#1');
+    expect(wrapper.text()).not.toContain('Epsilon Presentation Studio');
   });
 
   it('Composer renders removable selection chips, jumps to source/PPT on click, submits selections, and clears after send', async () => {
@@ -291,6 +292,17 @@ describe('Dual-Canvas Visual Selection (WebAppCanvas, CodeViewer, PptCanvas, Com
         role: 'user',
         blocks: [
           {
+            type: 'attachment',
+            items: [
+              {
+                artifactId: 88,
+                filename: '蒙程-个人简历.pdf',
+                contentType: 'application/pdf',
+                sizeBytes: 204800,
+              },
+            ],
+          },
+          {
             type: 'selection',
             items: [
               {
@@ -315,6 +327,11 @@ describe('Dual-Canvas Visual Selection (WebAppCanvas, CodeViewer, PptCanvas, Com
     ];
 
     const wrapper = mount(ChatStream);
+    const attBar = wrapper.find('[data-testid="user-attachment-chips"]');
+    expect(attBar.exists()).toBe(true);
+    expect(attBar.text()).toContain('蒙程-个人简历.pdf');
+    expect(attBar.text()).toContain('200.0 KB');
+
     const chipBar = wrapper.find('[data-testid="user-selection-chips"]');
     expect(chipBar.exists()).toBe(true);
     expect(chipBar.text()).toContain('PricingCard.vue:18');

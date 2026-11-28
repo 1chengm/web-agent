@@ -12,6 +12,7 @@ import { useAuthStore } from '@/stores/auth';
 import { type DraftMode, useConversationStore } from '@/stores/conversation';
 import { usePptStore } from '@/stores/ppt';
 import { useSiteStore } from '@/stores/site';
+import { useTurnStore } from '@/stores/turn';
 
 const route = useRoute();
 const router = useRouter();
@@ -19,6 +20,7 @@ const authStore = useAuthStore();
 const conversationStore = useConversationStore();
 const siteStore = useSiteStore();
 const pptStore = usePptStore();
+const turnStore = useTurnStore();
 
 const sidebarOpen = ref(true);
 const profileOpen = ref(false);
@@ -26,6 +28,17 @@ const composerRef = ref<InstanceType<typeof Composer> | null>(null);
 
 const isAnyCanvasOpen = computed(
   () => siteStore.isCanvasOpen || pptStore.isCanvasOpen,
+);
+
+const isEmptyCenteredLayout = computed(
+  () =>
+    !isAnyCanvasOpen.value &&
+    !conversationStore.activeConversation &&
+    conversationStore.messages.length === 0 &&
+    !turnStore.isRunning &&
+    turnStore.streamingBlocks.length === 0 &&
+    turnStore.liveStatus === null &&
+    turnStore.connectionState === 'idle',
 );
 
 const canShowCanvasToggle = computed(() => {
@@ -121,12 +134,6 @@ async function handleLogout(): Promise<void> {
   await router.replace({ name: 'login' });
 }
 
-async function handleAccountDeleted(): Promise<void> {
-  profileOpen.value = false;
-  authStore.clearSession();
-  await router.replace({ name: 'login', query: { deleted: '1' } });
-}
-
 function handleUsePrompt(prompt: string): void {
   composerRef.value?.setDraftText(prompt);
 }
@@ -158,7 +165,6 @@ function handleUsePrompt(prompt: string): void {
       :open="profileOpen"
       @close="profileOpen = false"
       @logout="handleLogout"
-      @deleted="handleAccountDeleted"
     />
 
     <!-- Main Workspace Area -->
@@ -233,14 +239,15 @@ function handleUsePrompt(prompt: string): void {
         <div
           data-testid="chat-pane"
           class="flex min-h-0 flex-col transition-all duration-200 wa-canvas-bg"
-          :class="
+          :class="[
             isAnyCanvasOpen
               ? 'hidden lg:flex lg:w-[44%] lg:min-w-[380px] lg:max-w-[580px] lg:border-r'
-              : 'flex-1'
-          "
+              : 'flex-1',
+            isEmptyCenteredLayout ? 'justify-center pb-14' : '',
+          ]"
           :style="isAnyCanvasOpen ? 'border-color: var(--wa-border)' : undefined"
         >
-          <ChatStream @use-prompt="handleUsePrompt" />
+          <ChatStream :centered-empty="isEmptyCenteredLayout" @use-prompt="handleUsePrompt" />
           <Composer ref="composerRef" />
         </div>
 

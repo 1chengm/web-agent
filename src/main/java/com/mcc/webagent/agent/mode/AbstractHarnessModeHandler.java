@@ -4,6 +4,7 @@ import com.mcc.webagent.agent.SharedUserMemoryStore;
 import com.mcc.webagent.agent.builder.BuilderCircuitBreakerMiddleware;
 import com.mcc.webagent.agent.config.ModelFactory;
 import com.mcc.webagent.agent.event.AgentEventMapper;
+import com.mcc.webagent.agent.tool.WebFetchAgentTool;
 import com.mcc.webagent.common.enums.EventSourceEnum;
 import com.mcc.webagent.common.enums.ModelSlotEnum;
 import com.mcc.webagent.config.WebAgentProperties;
@@ -108,6 +109,9 @@ public abstract class AbstractHarnessModeHandler implements AgentModeHandler {
                 .sessionId(ctx.sessionId())
                 .build();
         runtimeContext.put(AgentEventMapper.class, ctx.eventMapper());
+        runtimeContext.put(
+                TurnModelOptions.class,
+                new TurnModelOptions(ctx.enableThinking(), ctx.enableWebSearch()));
         if (contextCustomizer != null) {
             contextCustomizer.accept(runtimeContext);
         }
@@ -205,12 +209,15 @@ public abstract class AbstractHarnessModeHandler implements AgentModeHandler {
                     .toolExecutionConfig(ExecutionConfig.builder()
                             .timeout(Duration.ofSeconds(properties.getSandbox().getBuildToolTimeoutSeconds()))
                             .build())
+                    .middleware(new TurnOptionsMiddleware())
                     .middleware(new BuilderCircuitBreakerMiddleware(EventSourceEnum.MAIN, false));
 
             Toolkit toolkit = customToolkit();
-            if (toolkit != null) {
-                builder.toolkit(toolkit);
+            if (toolkit == null) {
+                toolkit = new Toolkit();
             }
+            toolkit.registerAgentTool(new WebFetchAgentTool());
+            builder.toolkit(toolkit);
             if (!properties.getMemory().isCompactionEnabled()) {
                 builder.disableCompaction();
             }

@@ -2,25 +2,29 @@
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import {
   AlertTriangle,
-  AppWindow,
   ArrowDown,
   Check,
   Copy,
   Crosshair,
+  FileText,
   GitFork,
   Loader2,
   Pencil,
-  Presentation,
   RefreshCw,
   Square,
 } from 'lucide-vue-next';
-import BrandLogo from '@/components/BrandLogo.vue';
 import { useAuthStore } from '@/stores/auth';
 import { useConversationStore } from '@/stores/conversation';
 import { usePptStore } from '@/stores/ppt';
 import { useSiteStore } from '@/stores/site';
 import { useTurnStore } from '@/stores/turn';
-import type { ArtifactBlock, ChatMessage, SelectionBlock } from '@/types/message';
+import type {
+  ArtifactBlock,
+  AttachmentBlock,
+  AttachmentItem,
+  ChatMessage,
+  SelectionBlock,
+} from '@/types/message';
 import {
   formatSelectionBadgeLocation,
   getSelectionKey,
@@ -29,6 +33,15 @@ import {
 import type { UsagePayload } from '@/types/sse';
 import { buildCopyAnnouncement, copyTextToClipboard } from '@/utils/clipboard';
 import MessageBlockList from './MessageBlockList.vue';
+
+const props = withDefaults(
+  defineProps<{
+    centeredEmpty?: boolean;
+  }>(),
+  {
+    centeredEmpty: false,
+  },
+);
 
 const emit = defineEmits<{
   (e: 'use-prompt', text: string): void;
@@ -166,6 +179,23 @@ function getMessageSelections(msg: ChatMessage): VisualSelectionTarget[] {
     }
   }
   return items;
+}
+
+function getMessageAttachments(msg: ChatMessage): AttachmentItem[] {
+  const items: AttachmentItem[] = [];
+  for (const blk of msg.blocks) {
+    if (blk.type === 'attachment') {
+      items.push(...(blk as AttachmentBlock).items);
+    }
+  }
+  return items;
+}
+
+function formatAttachmentBytes(bytes?: number): string {
+  if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function formatHistorySelectionSnippet(text: string): string {
@@ -327,10 +357,14 @@ watch(
   <div
     ref="scrollContainer"
     data-testid="chat-stream"
-    class="relative flex-1 overflow-y-auto overflow-x-hidden px-4 py-6 sm:px-6 wa-canvas-bg"
+    class="relative overflow-x-hidden px-4 sm:px-6 wa-canvas-bg"
+    :class="props.centeredEmpty ? 'shrink-0 pt-4 pb-3' : 'flex-1 overflow-y-auto py-6'"
     @scroll.passive="handleScroll"
   >
-    <div class="mx-auto flex w-full max-w-3xl min-w-0 flex-col space-y-6 pb-4">
+    <div
+      class="mx-auto flex w-full max-w-3xl min-w-0 flex-col"
+      :class="props.centeredEmpty ? 'space-y-3 pb-1' : 'space-y-6 pb-4'"
+    >
       <!-- Load Older Messages -->
       <div v-if="conversationStore.hasMoreMessages" class="flex justify-center">
         <button
@@ -353,7 +387,7 @@ watch(
         <div class="h-24 w-3/4 animate-pulse rounded-2xl wa-subtle" />
       </div>
 
-      <!-- Empty / Welcome State (DeepSeek Minimalist Centered Greeting) -->
+      <!-- Empty / Welcome State (DeepSeek Minimalist Centered Greeting with Epsilon Emblem) -->
       <div
         v-else-if="
           !conversationStore.activeConversation &&
@@ -361,24 +395,51 @@ watch(
           !showLiveTurn
         "
         data-testid="welcome-empty-state"
-        class="flex flex-col items-center justify-center py-14 text-center wa-enter"
+        class="flex flex-col items-center justify-center text-center wa-enter"
+        :class="props.centeredEmpty ? 'py-2' : 'py-14'"
       >
-        <div class="mb-4 flex items-center gap-3">
-          <div
-            v-if="conversationStore.currentMode === 'web_app'"
-            class="flex h-11 w-11 items-center justify-center rounded-2xl text-white shadow-sm"
-            style="background: linear-gradient(135deg, #10b981, #0d9488)"
+        <div class="flex items-center gap-3.5">
+          <!-- Pixel-Art Epsilon Emblem (exclusive to centered chat welcome) -->
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            viewBox="0 0 20 28"
+            shape-rendering="crispEdges"
+            aria-hidden="true"
+            data-testid="welcome-pixel-epsilon"
+            class="h-10 w-auto shrink-0"
           >
-            <AppWindow class="h-5 w-5" aria-hidden="true" />
-          </div>
-          <div
-            v-else-if="conversationStore.currentMode === 'ppt'"
-            class="flex h-11 w-11 items-center justify-center rounded-2xl text-white shadow-sm"
-            style="background: linear-gradient(135deg, #d97706, #b53e24)"
-          >
-            <Presentation class="h-5 w-5" aria-hidden="true" />
-          </div>
-          <BrandLogo v-else size-class="h-11 w-11 rounded-2xl shadow-sm" />
+            <g class="fill-[#163160] dark:fill-[#7FA7F8]">
+              <rect x="4" y="0" width="12" height="1" />
+              <rect x="3" y="1" width="14" height="1" />
+              <rect x="2" y="2" width="16" height="1" />
+              <rect x="1" y="3" width="18" height="1" />
+              <rect x="0" y="4" width="20" height="1" />
+              <rect x="0" y="5" width="7" height="1" />
+              <rect x="13" y="5" width="7" height="1" />
+              <rect x="0" y="6" width="6" height="1" />
+              <rect x="14" y="6" width="6" height="1" />
+              <rect x="0" y="7" width="5" height="2" />
+              <rect x="15" y="7" width="5" height="2" />
+              <rect x="0" y="9" width="5" height="1" />
+              <rect x="0" y="10" width="6" height="1" />
+              <rect x="0" y="11" width="7" height="1" />
+              <rect x="1" y="12" width="12" height="1" />
+              <rect x="2" y="13" width="11" height="2" />
+              <rect x="1" y="15" width="12" height="1" />
+              <rect x="0" y="16" width="7" height="1" />
+              <rect x="0" y="17" width="6" height="1" />
+              <rect x="0" y="18" width="5" height="3" />
+              <rect x="15" y="21" width="5" height="1" />
+              <rect x="0" y="21" width="5" height="1" />
+              <rect x="0" y="22" width="6" height="1" />
+              <rect x="14" y="22" width="6" height="1" />
+              <rect x="0" y="23" width="7" height="1" />
+              <rect x="13" y="23" width="7" height="1" />
+              <rect x="0" y="24" width="20" height="4" />
+            </g>
+            <!-- Signature gold pixel accent -->
+            <rect x="18" y="19" width="2" height="2" fill="#F2C91D" />
+          </svg>
           <h2
             class="text-2xl font-semibold tracking-tight sm:text-[26px]"
             style="color: var(--wa-text-primary)"
@@ -388,22 +449,29 @@ watch(
                 ? '今天想构建什么网页应用？'
                 : conversationStore.currentMode === 'ppt'
                   ? '今天想制作什么演示文稿？'
-                  : '今天有什么可以帮到你？'
+                  : '你好，我能帮什么忙吗？'
             }}
           </h2>
         </div>
 
-        <p class="max-w-lg text-sm leading-relaxed" style="color: var(--wa-text-muted)">
+        <p
+          v-if="!props.centeredEmpty"
+          class="mt-3 max-w-lg text-sm leading-relaxed"
+          style="color: var(--wa-text-muted)"
+        >
           {{
             conversationStore.currentMode === 'web_app'
               ? '主 Agent 会自动激活 Web 构建器 Sub-Agent，在独立沙箱中编写并打包 Vue 3 应用，生成实时预览。'
               : conversationStore.currentMode === 'ppt'
-                ? '输入主题或上传参考文档（PDF/DOCX/MD/TXT），先共创清晰大纲，再逐页流式生成、画布微调与导出可编辑 .pptx。'
-                : '支持深度思考、工具调用链路追踪与跨会话长期记忆，随时为你解答问题。'
+                ? '输入主题或上传参考文档（PDF/DOCX/MD/TXT），先共创清晰大纲，再逐页流式生成与导出可编辑 .pptx。'
+                : '支持深度思考、联网搜索、工具调用链路追踪与跨会话长期记忆，随时为你解答问题。'
           }}
         </p>
 
-        <div class="mt-8 grid w-full max-w-xl gap-2.5">
+        <div
+          v-if="!props.centeredEmpty"
+          class="mt-8 grid w-full max-w-xl gap-2.5"
+        >
           <button
             v-for="item in starterPrompts"
             :key="item.text"
@@ -435,8 +503,8 @@ watch(
           <div
             v-if="editingMessageId === msg.id"
             data-testid="edit-last-user-box"
-            class="w-full max-w-[88%] rounded-2xl border p-3 shadow-xs wa-elevated"
-            style="border-color: var(--wa-composer-focus-border)"
+            class="wa-inline-edit-box w-full max-w-[88%] rounded-2xl border p-3 shadow-xs wa-elevated"
+            style="border-color: var(--wa-border-strong)"
           >
             <label :for="`edit-user-msg-${msg.id}`" class="visually-hidden">编辑最后一条提问</label>
             <textarea
@@ -449,7 +517,7 @@ watch(
               v-model="editDraft"
               data-testid="edit-last-user-textarea"
               rows="3"
-              class="wa-autogrow-textarea w-full bg-transparent text-[14.5px] leading-relaxed outline-none"
+              class="wa-autogrow-textarea w-full border-0 bg-transparent text-[14.5px] leading-relaxed outline-none focus:outline-none focus:ring-0"
               style="color: var(--wa-text-primary)"
               @compositionstart="isEditComposing = true"
               @compositionend="handleEditCompositionEnd"
@@ -497,6 +565,31 @@ watch(
               class="max-w-[85%] rounded-2xl px-4 py-3 text-[14.5px] leading-relaxed whitespace-pre-wrap break-words"
               style="background-color: var(--wa-user-bubble); color: var(--wa-text-primary)"
             >
+              <!-- Read-only Uploaded Attachment Chips attached to this user turn -->
+              <div
+                v-if="getMessageAttachments(msg).length > 0"
+                data-testid="user-attachment-chips"
+                class="mb-2 flex flex-wrap items-center gap-1.5 whitespace-normal"
+              >
+                <span
+                  v-for="(att, aIdx) in getMessageAttachments(msg)"
+                  :key="`${msg.id}-att-${att.artifactId}-${aIdx}`"
+                  :data-testid="`history-attachment-chip-${aIdx + 1}`"
+                  class="inline-flex max-w-full items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs wa-surface"
+                  style="color: var(--wa-text-primary)"
+                >
+                  <FileText class="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                  <span class="max-w-[200px] truncate font-medium">{{ att.filename }}</span>
+                  <span
+                    v-if="formatAttachmentBytes(att.sizeBytes)"
+                    class="shrink-0 text-[10.5px]"
+                    style="color: var(--wa-text-muted)"
+                  >
+                    {{ formatAttachmentBytes(att.sizeBytes) }}
+                  </span>
+                </span>
+              </div>
+
               <!-- Read-only Selection Chips attached to this user turn -->
               <div
                 v-if="getMessageSelections(msg).length > 0"

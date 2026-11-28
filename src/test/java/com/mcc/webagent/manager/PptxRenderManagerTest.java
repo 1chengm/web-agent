@@ -21,8 +21,13 @@ import java.awt.Color;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -76,6 +81,37 @@ class PptxRenderManagerTest {
                     .count();
             assertThat(picCount).isEqualTo(1L);
         }
+
+        // OOXML 底层 XML 完整性校验：确保不会触发 Windows PowerPoint 弹窗修复
+        Pattern tcTxBodyPattern = Pattern.compile("<a:tc\\b[^>]*>.*?<a:txBody>(.*?)</a:txBody>", Pattern.DOTALL);
+        int inspectedTableCells = 0;
+        int inspectedCharts = 0;
+        try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(result.pptxBytes()))) {
+            ZipEntry entry;
+            while ((entry = zis.getNextEntry()) != null) {
+                String name = entry.getName();
+                assertThat(name).doesNotContain("notesSlide");
+                assertThat(name).doesNotEndWith(".xlsx");
+                if (name.startsWith("ppt/slides/slide") && name.endsWith(".xml")) {
+                    String xml = new String(zis.readAllBytes(), StandardCharsets.UTF_8);
+                    Matcher matcher = tcTxBodyPattern.matcher(xml);
+                    while (matcher.find()) {
+                        inspectedTableCells++;
+                        String txBody = matcher.group(1);
+                        assertThat(txBody).contains("<a:bodyPr");
+                        assertThat(txBody.indexOf("<a:bodyPr")).isLessThan(txBody.indexOf("<a:p"));
+                    }
+                } else if (name.startsWith("ppt/charts/chart") && name.endsWith(".xml")) {
+                    inspectedCharts++;
+                    String xml = new String(zis.readAllBytes(), StandardCharsets.UTF_8);
+                    assertThat(xml).doesNotContain("axId val=\"0\"");
+                    assertThat(xml).doesNotContain("crossAx val=\"0\"");
+                    assertThat(xml).doesNotContain("<c:externalData");
+                }
+            }
+        }
+        assertThat(inspectedTableCells).isEqualTo(6);
+        assertThat(inspectedCharts).isEqualTo(4);
     }
 
     private static byte[] createSamplePng(int w, int h) throws Exception {

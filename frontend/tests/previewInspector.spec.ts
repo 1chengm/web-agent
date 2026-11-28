@@ -157,6 +157,56 @@ describe('previewInspector (Same-Origin Iframe Dual-Layer Inspector)', () => {
     expect(doc.querySelector('[data-wa-inspector-root="true"]')).toBeNull();
   });
 
+  it('handles cross-realm iframe elements (where target instanceof host Element is false) and Text node targets', () => {
+    const { iframe, doc } = createMockIframe(`
+      <header>
+        <h1 id="hero-title" data-wa-loc="src/views/HomeView.vue:10:5">光影之间</h1>
+      </header>
+    `);
+    const heading = doc.getElementById('hero-title')!;
+    vi.spyOn(heading, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 40, 240, 48));
+
+    // Simulate cross-realm iframe Element constructor mismatch: host instanceof Element returns false
+    const originalHasInstance = Element[Symbol.hasInstance];
+    Object.defineProperty(Element, Symbol.hasInstance, {
+      configurable: true,
+      value: () => false,
+    });
+
+    try {
+      const selected: WebElementSelection[] = [];
+      const controller = createPreviewInspector(iframe, {
+        siteId: 14,
+        version: 1,
+        onSelect: (t) => selected.push(t),
+      });
+      expect(controller).not.toBeNull();
+      controller!.setInspectActive(true);
+
+      // Hover over the inner Text node
+      const textNode = heading.firstChild!;
+      textNode.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+      const hoverBox = doc.querySelector<HTMLElement>('[data-wa-inspector-hover="true"]')!;
+      expect(hoverBox.style.display).toBe('block');
+
+      // Click the heading even though instanceof Element === false
+      const clickEv = new MouseEvent('click', { bubbles: true, cancelable: true });
+      heading.dispatchEvent(clickEv);
+      expect(clickEv.defaultPrevented).toBe(true);
+      expect(selected).toHaveLength(1);
+      expect(selected[0].filePath).toBe('src/views/HomeView.vue');
+      expect(selected[0].line).toBe(10);
+      expect(selected[0].textSnippet).toBe('光影之间');
+
+      controller!.detach();
+    } finally {
+      Object.defineProperty(Element, Symbol.hasInstance, {
+        configurable: true,
+        value: originalHasInstance,
+      });
+    }
+  });
+
   it('catches SecurityError gracefully when iframe is cross-origin', () => {
     const iframe = document.createElement('iframe');
     Object.defineProperty(iframe, 'contentDocument', {

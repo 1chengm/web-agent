@@ -24,7 +24,9 @@ import org.apache.poi.xddf.usermodel.chart.AxisCrossBetween;
 import org.apache.poi.xddf.usermodel.chart.AxisCrosses;
 import org.apache.poi.xddf.usermodel.chart.AxisPosition;
 import org.apache.poi.xddf.usermodel.chart.BarDirection;
+import org.apache.poi.xddf.usermodel.chart.BarGrouping;
 import org.apache.poi.xddf.usermodel.chart.ChartTypes;
+import org.apache.poi.xddf.usermodel.chart.Grouping;
 import org.apache.poi.xddf.usermodel.chart.LegendPosition;
 import org.apache.poi.xddf.usermodel.chart.XDDFBarChartData;
 import org.apache.poi.xddf.usermodel.chart.XDDFCategoryAxis;
@@ -50,12 +52,21 @@ import org.apache.poi.xslf.usermodel.XSLFTextBox;
 import org.apache.poi.xslf.usermodel.XSLFTextParagraph;
 import org.apache.poi.xslf.usermodel.XSLFTextRun;
 import org.apache.poi.xslf.usermodel.XSLFTextShape;
+import org.openxmlformats.schemas.drawingml.x2006.chart.CTBarChart;
+import org.openxmlformats.schemas.drawingml.x2006.chart.CTCatAx;
 import org.openxmlformats.schemas.drawingml.x2006.chart.CTChartSpace;
+import org.openxmlformats.schemas.drawingml.x2006.chart.CTLineChart;
+import org.openxmlformats.schemas.drawingml.x2006.chart.CTPlotArea;
+import org.openxmlformats.schemas.drawingml.x2006.chart.CTUnsignedInt;
+import org.openxmlformats.schemas.drawingml.x2006.chart.CTValAx;
 import org.openxmlformats.schemas.drawingml.x2006.main.CTBlipFillProperties;
 import org.openxmlformats.schemas.drawingml.x2006.main.CTGeomGuide;
+import org.openxmlformats.schemas.drawingml.x2006.main.CTLineProperties;
 import org.openxmlformats.schemas.drawingml.x2006.main.CTPresetGeometry2D;
 import org.openxmlformats.schemas.drawingml.x2006.main.CTRelativeRect;
 import org.openxmlformats.schemas.drawingml.x2006.main.CTShapeProperties;
+import org.openxmlformats.schemas.drawingml.x2006.main.CTTableCell;
+import org.openxmlformats.schemas.drawingml.x2006.main.CTTextBody;
 import org.openxmlformats.schemas.presentationml.x2006.main.CTPicture;
 import org.openxmlformats.schemas.presentationml.x2006.main.CTShape;
 import org.springframework.stereotype.Component;
@@ -92,10 +103,8 @@ public class PptxRenderManager {
 
     private static final int PAGE_WIDTH_PT = (int) PptLayoutSolverManager.SLIDE_WIDTH_PT;
     private static final int PAGE_HEIGHT_PT = (int) PptLayoutSolverManager.SLIDE_HEIGHT_PT;
-    private static final String TRANSPARENT_CHART_SPPR =
-            "<c:spPr xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" "
-                    + "xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">"
-                    + "<a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>";
+    private static final long SAFE_CAT_AXIS_ID = 10001L;
+    private static final long SAFE_VAL_AXIS_ID = 10002L;
 
     private final PptLayoutSolverManager layoutSolver;
     private final PptImageProvider imageProvider;
@@ -200,16 +209,9 @@ public class PptxRenderManager {
                         if (rect == null || rect.width() <= 1.0 || rect.height() <= 1.0) {
                             continue;
                         }
-                        renderBlock(ppt, slide, slideDto.getPageIndex(), block, rect, theme, imageCache);
+                        renderBlock(ppt, slide, deckTitle, slideDto, block, rect, theme, imageCache);
                     }
                 }
-
-                // 左下角轻量品牌页脚（与前端 Epsilon Presentation Studio 对齐）
-                XSLFTextBox footerBox = createCleanTextBox(slide, 48.0, 512.0, 400.0, 18.0, new Insets2D(0, 0, 0, 0));
-                XSLFTextParagraph fp = footerBox.addNewTextParagraph();
-                XSLFTextRun fr = fp.addNewTextRun();
-                fr.setText("Epsilon Presentation Studio");
-                applyFont(fr, theme, false, 9.5, false, mutedColor);
             }
 
             ppt.write(out);
@@ -222,7 +224,8 @@ public class PptxRenderManager {
     private void renderBlock(
             XMLSlideShow ppt,
             XSLFSlide slide,
-            int pageIndex,
+            String deckTitle,
+            PptSlideDTO slideDto,
             PptBlockDTO block,
             PptLayoutSolverManager.RectPt rect,
             PptThemeDTO theme,
@@ -232,7 +235,7 @@ public class PptxRenderManager {
         switch (type) {
             case "table" -> renderTableBlock(slide, block, rect, theme);
             case "chart" -> renderChartBlock(ppt, slide, block, rect, theme);
-            case "image" -> renderImageBlock(ppt, slide, pageIndex, block, rect, theme, imageCache);
+            case "image" -> renderImageBlock(ppt, slide, deckTitle, slideDto, block, rect, theme, imageCache);
             case "kpi" -> renderKpiBlock(slide, block, rect, theme);
             case "timeline" -> renderTimelineBlock(slide, block, rect, theme);
             case "bullets" -> renderBulletsBlock(slide, block, rect, theme);
@@ -519,7 +522,6 @@ public class PptxRenderManager {
             table.setColumnWidth(c, colWidth);
         }
         table.setAnchor(new Rectangle2D.Double(rect.x() + pad, rect.y() + topOffset, tableW, tableH));
-        table.updateCellAnchor();
     }
 
     private void renderChartBlock(
@@ -570,13 +572,14 @@ public class PptxRenderManager {
 
         if ("pie".equals(chartType)) {
             XDDFPieChartData pieData = (XDDFPieChartData) chart.createData(ChartTypes.PIE, null, null);
+            pieData.setVaryColors(true);
             PptBlockDTO.ChartSeries first = seriesList.get(0);
             Double[] vals = toAlignedValues(first.getValues(), catArray.length);
             XDDFNumericalDataSource<Double> valData = XDDFDataSourcesFactory.fromArray(vals);
             XDDFChartData.Series s = pieData.addSeries(catData, valData);
             s.setTitle(safeSeriesName(first.getName(), "数据"), null);
             chart.plot(pieData);
-            clearChartChrome(chart);
+            sanitizeChartXmlForPowerPoint(ppt, chart);
             return;
         }
 
@@ -586,6 +589,8 @@ public class PptxRenderManager {
 
         if ("line".equals(chartType)) {
             XDDFLineChartData lineData = (XDDFLineChartData) chart.createData(ChartTypes.LINE, catAxis, valAxis);
+            lineData.setGrouping(Grouping.STANDARD);
+            lineData.setVaryColors(false);
             for (int i = 0; i < seriesList.size(); i++) {
                 PptBlockDTO.ChartSeries cs = seriesList.get(i);
                 XDDFNumericalDataSource<Double> valData =
@@ -599,6 +604,8 @@ public class PptxRenderManager {
             valAxis.setCrossBetween(AxisCrossBetween.BETWEEN);
             XDDFBarChartData barData = (XDDFBarChartData) chart.createData(ChartTypes.BAR, catAxis, valAxis);
             barData.setBarDirection("bar".equals(chartType) ? BarDirection.BAR : BarDirection.COL);
+            barData.setBarGrouping(BarGrouping.CLUSTERED);
+            barData.setVaryColors(false);
             for (int i = 0; i < seriesList.size(); i++) {
                 PptBlockDTO.ChartSeries cs = seriesList.get(i);
                 XDDFNumericalDataSource<Double> valData =
@@ -609,22 +616,26 @@ public class PptxRenderManager {
             }
             chart.plot(barData);
         }
-        clearChartChrome(chart);
+        sanitizeChartXmlForPowerPoint(ppt, chart);
     }
 
     private void renderImageBlock(
             XMLSlideShow ppt,
             XSLFSlide slide,
-            int pageIndex,
+            String deckTitle,
+            PptSlideDTO slideDto,
             PptBlockDTO block,
             PptLayoutSolverManager.RectPt rect,
             PptThemeDTO theme,
             Map<String, PptImageProvider.ImageAsset> imageCache) {
 
+        int pageIndex = slideDto.getPageIndex();
         String cacheKey = pageIndex + ":" + block.getId();
         Optional<PptImageProvider.ImageAsset> resolved = Optional.ofNullable(imageCache.get(cacheKey));
         if (resolved.isEmpty() && imageProvider != null) {
-            resolved = imageProvider.resolveImageBytes(block.getImagePrompt(), theme, rect.width(), rect.height());
+            PptImageProvider.ImagePromptContext ctx = new PptImageProvider.ImagePromptContext(
+                    deckTitle, slideDto.getTitle(), List.of(), block.getImageCaption(), block.getImagePrompt());
+            resolved = imageProvider.resolveImageBytes(ctx, theme, rect.width(), rect.height());
         }
 
         Color surfaceColor = parseHex(theme.getPalette().getSurface(), Color.WHITE);
@@ -812,6 +823,17 @@ public class PptxRenderManager {
         XSLFTextRun r = p.addNewTextRun();
         r.setText((text != null && !text.isEmpty()) ? text : " ");
         applyFont(r, theme, false, fontSizePt, bold, textColor);
+
+        // ECMA-376 强约束：<a:tc><a:txBody> 必须包含 <a:bodyPr/>（minOccurs=1），缺失会导致 PowerPoint 弹窗修复
+        if (cell.getXmlObject() instanceof CTTableCell ctCell && ctCell.isSetTxBody()) {
+            CTTextBody txBody = ctCell.getTxBody();
+            if (txBody.getBodyPr() == null) {
+                txBody.addNewBodyPr();
+            }
+            if (!txBody.isSetLstStyle()) {
+                txBody.addNewLstStyle();
+            }
+        }
     }
 
     /**
@@ -858,16 +880,85 @@ public class PptxRenderManager {
         series.setShapeProperties(props);
     }
 
-    private static void clearChartChrome(XSLFChart chart) {
-        try {
-            CTChartSpace space = chart.getCTChartSpace();
-            org.apache.xmlbeans.XmlObject spPr = org.apache.xmlbeans.XmlObject.Factory.parse(TRANSPARENT_CHART_SPPR);
-            if (space.getSpPr() != null) {
-                space.unsetSpPr();
+    /**
+     * 修正 Apache POI {@code XDDFChart} 产出的三项桌面版 PowerPoint 常见修复弹窗隐患：
+     * <ol>
+     *   <li>将 {@code axId="0"} / {@code crossAx="0"} 替换为严格正整数 ID（{@code 10001} / {@code 10002}）</li>
+     *   <li>使用字面量数组数据时移除指向空 Excel 的孤儿 {@code <c:externalData>} 引用</li>
+     *   <li>使用强类型公开 API 设置透明图表外框（无非法 XML 字符串强转）</li>
+     * </ol>
+     */
+    private static void sanitizeChartXmlForPowerPoint(XMLSlideShow ppt, XSLFChart chart) {
+        CTChartSpace space = chart.getCTChartSpace();
+        if (space == null) {
+            return;
+        }
+        // 1. 修正 0 值轴 ID
+        if (space.getChart() != null && space.getChart().getPlotArea() != null) {
+            CTPlotArea plotArea = space.getChart().getPlotArea();
+            for (CTCatAx catAx : plotArea.getCatAxList()) {
+                if (catAx.getAxId() != null && catAx.getAxId().getVal() == 0L) {
+                    catAx.getAxId().setVal(SAFE_CAT_AXIS_ID);
+                }
+                if (catAx.getCrossAx() != null && catAx.getCrossAx().getVal() == 1L) {
+                    catAx.getCrossAx().setVal(SAFE_VAL_AXIS_ID);
+                }
             }
-            space.setSpPr((CTShapeProperties) spPr);
-        } catch (Exception ignored) {
-            // 图表外框透明为非关键增强，忽略异常不影响导出
+            for (CTValAx valAx : plotArea.getValAxList()) {
+                if (valAx.getAxId() != null && valAx.getAxId().getVal() == 1L) {
+                    valAx.getAxId().setVal(SAFE_VAL_AXIS_ID);
+                }
+                if (valAx.getCrossAx() != null && valAx.getCrossAx().getVal() == 0L) {
+                    valAx.getCrossAx().setVal(SAFE_CAT_AXIS_ID);
+                }
+            }
+            for (CTBarChart bar : plotArea.getBarChartList()) {
+                rewriteAxisIdRefs(bar.getAxIdList());
+            }
+            for (CTLineChart line : plotArea.getLineChartList()) {
+                rewriteAxisIdRefs(line.getAxIdList());
+            }
+        }
+
+        // 2. 清空 POI 自动创建的空内存工作簿并移除指向空 xlsx 的 externalData 引用（字面量 strLit/numLit 无需外链工作簿）
+        chart.setWorkbook(null);
+        if (space.isSetExternalData()) {
+            space.unsetExternalData();
+        }
+        for (POIXMLDocumentPart.RelationPart rp : new ArrayList<>(chart.getRelationParts())) {
+            POIXMLDocumentPart rel = rp.getDocumentPart();
+            String partName = rel != null && rel.getPackagePart() != null
+                    ? rel.getPackagePart().getPartName().getName()
+                    : "";
+            if (partName.endsWith(".xlsx")) {
+                chart.getPackagePart().removeRelationship(rp.getRelationship().getId());
+                if (ppt != null && ppt.getPackage() != null) {
+                    ppt.getPackage().removePart(rel.getPackagePart());
+                }
+            }
+        }
+
+        // 3. 设置透明外框与无描边
+        CTShapeProperties spPr = space.isSetSpPr() ? space.getSpPr() : space.addNewSpPr();
+        if (!spPr.isSetNoFill()) {
+            spPr.addNewNoFill();
+        }
+        CTLineProperties ln = spPr.isSetLn() ? spPr.getLn() : spPr.addNewLn();
+        if (!ln.isSetNoFill()) {
+            ln.addNewNoFill();
+        }
+    }
+
+    private static void rewriteAxisIdRefs(List<CTUnsignedInt> refs) {
+        if (refs == null) {
+            return;
+        }
+        for (CTUnsignedInt ref : refs) {
+            if (ref.getVal() == 0L) {
+                ref.setVal(SAFE_CAT_AXIS_ID);
+            } else if (ref.getVal() == 1L) {
+                ref.setVal(SAFE_VAL_AXIS_ID);
+            }
         }
     }
 

@@ -42,6 +42,49 @@ export const useTurnStore = defineStore('turn', () => {
   const streamingUsage = ref<UsagePayload | null>(null);
   const errorMessage = ref<string | null>(null);
 
+  const THINKING_STORAGE_KEY = 'wa:enable-thinking';
+  const WEB_SEARCH_STORAGE_KEY = 'wa:enable-web-search';
+
+  function readStoredBool(key: string, fallback: boolean): boolean {
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw === 'true') return true;
+      if (raw === 'false') return false;
+    } catch {
+      // Ignore storage errors
+    }
+    return fallback;
+  }
+
+  function writeStoredBool(key: string, value: boolean): void {
+    try {
+      localStorage.setItem(key, value ? 'true' : 'false');
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  const enableThinking = ref<boolean>(readStoredBool(THINKING_STORAGE_KEY, true));
+  const enableWebSearch = ref<boolean>(readStoredBool(WEB_SEARCH_STORAGE_KEY, false));
+
+  function setEnableThinking(value: boolean): void {
+    enableThinking.value = value;
+    writeStoredBool(THINKING_STORAGE_KEY, value);
+  }
+
+  function toggleThinking(): void {
+    setEnableThinking(!enableThinking.value);
+  }
+
+  function setEnableWebSearch(value: boolean): void {
+    enableWebSearch.value = value;
+    writeStoredBool(WEB_SEARCH_STORAGE_KEY, value);
+  }
+
+  function toggleWebSearch(): void {
+    setEnableWebSearch(!enableWebSearch.value);
+  }
+
   let sseClient: TurnSseClient | null = null;
   let lastOptimisticId = 0;
   let streamEpoch = 0;
@@ -372,9 +415,18 @@ export const useTurnStore = defineStore('turn', () => {
     const attachmentIds = Array.isArray(attachmentIdsOrOptions)
       ? attachmentIdsOrOptions
       : attachmentIdsOrOptions?.attachmentIds;
+    const attachments = Array.isArray(attachmentIdsOrOptions)
+      ? undefined
+      : attachmentIdsOrOptions?.attachments;
     const selections = Array.isArray(attachmentIdsOrOptions)
       ? undefined
       : attachmentIdsOrOptions?.selections;
+    const reqThinking = Array.isArray(attachmentIdsOrOptions)
+      ? enableThinking.value
+      : (attachmentIdsOrOptions?.enableThinking ?? enableThinking.value);
+    const reqWebSearch = Array.isArray(attachmentIdsOrOptions)
+      ? enableWebSearch.value
+      : (attachmentIdsOrOptions?.enableWebSearch ?? enableWebSearch.value);
 
     streamEpoch += 1;
     const capturedEpoch = streamEpoch;
@@ -389,9 +441,17 @@ export const useTurnStore = defineStore('turn', () => {
       const res = await turnApi.startTurn(conversationId, content, {
         attachmentIds,
         selections,
+        enableThinking: reqThinking,
+        enableWebSearch: reqWebSearch,
       });
       if (streamEpoch !== capturedEpoch) return false;
       const userBlocks: MessageBlock[] = [];
+      if (attachments && attachments.length > 0) {
+        userBlocks.push({
+          type: 'attachment',
+          items: attachments.map((item) => ({ ...item })),
+        });
+      }
       if (selections && selections.length > 0) {
         userBlocks.push({
           type: 'selection',
@@ -450,10 +510,21 @@ export const useTurnStore = defineStore('turn', () => {
 
     try {
       const serverMessageId = messageId != null && messageId > 0 ? messageId : undefined;
-      const res = await turnApi.editLastTurn(conversationId, content, serverMessageId);
+      const convStore = useConversationStore();
+      const targetUserMsg =
+        messageId != null
+          ? convStore.messages.find((m) => m.id === messageId)
+          : [...convStore.messages].reverse().find((m) => m.role === 'user');
+      const preservedPrefixBlocks: MessageBlock[] = (targetUserMsg?.blocks ?? [])
+        .filter((b) => b.type === 'attachment' || b.type === 'selection')
+        .map((b) => ({ ...b }));
+
+      const res = await turnApi.editLastTurn(conversationId, content, serverMessageId, {
+        enableThinking: enableThinking.value,
+        enableWebSearch: enableWebSearch.value,
+      });
       if (streamEpoch !== capturedEpoch) return false;
 
-      const convStore = useConversationStore();
       if (messageId != null) {
         convStore.truncateMessagesFrom(messageId);
       } else {
@@ -470,7 +541,7 @@ export const useTurnStore = defineStore('turn', () => {
         conversationId,
         turnId: res.turnId,
         role: 'user',
-        blocks: [{ type: 'text', source: 'main', text: content }],
+        blocks: [...preservedPrefixBlocks, { type: 'text', source: 'main', text: content }],
         textPreview: content.slice(0, 500),
         inherited: false,
         createdAt: new Date().toISOString(),
@@ -564,6 +635,12 @@ export const useTurnStore = defineStore('turn', () => {
     streamingBlocks,
     streamingUsage,
     errorMessage,
+    enableThinking,
+    enableWebSearch,
+    setEnableThinking,
+    toggleThinking,
+    setEnableWebSearch,
+    toggleWebSearch,
     isRunning,
     submitTurn,
     editLastTurn,

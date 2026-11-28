@@ -185,7 +185,7 @@ public class WebAgentProperties {
      */
     @Data
     public static class Ppt {
-        private int slideConcurrency = 4;
+        private int slideConcurrency = 6;
         private int maxSlideRepairAttempts = 1;
         private String defaultThemeId = "editorial";
         private int maxSlides = 20;
@@ -201,7 +201,7 @@ public class WebAgentProperties {
             private String model = "qwen-image-3.0-pro";
             private String endpoint = "";
             private String apiKey = "";
-            private int concurrency = 3;
+            private int concurrency = 4;
             private int timeoutSeconds = 60;
         }
     }

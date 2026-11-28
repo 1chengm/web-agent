@@ -478,14 +478,14 @@ function modeIcon(mode: AgentMode) {
     class="flex h-full w-68 shrink-0 flex-col border-r wa-sidebar-bg"
   >
     <!-- DeepSeek-style Clean Brand + Search + Collapse Header -->
-    <div class="flex h-13 items-center justify-between px-4">
-      <div class="flex items-center gap-2">
-        <BrandLogo size-class="h-7 w-7 rounded-lg" />
+    <div class="flex h-14 items-center justify-between px-4">
+      <div class="flex items-center gap-2.5">
+        <BrandLogo size-class="h-8.5 w-8.5 rounded-xl" />
         <span
-          class="text-[16px] font-bold tracking-tight"
+          class="text-[19px] font-bold tracking-tight"
           style="color: var(--wa-text-primary)"
         >
-          Web-Agent
+          Epsilon
         </span>
       </div>
 
@@ -515,9 +515,9 @@ function modeIcon(mode: AgentMode) {
     </div>
 
     <!-- Inline Search Input (toggled on demand) -->
-    <div v-if="searchOpen" class="px-3 pb-2 wa-enter">
+    <div v-if="searchOpen" class="wa-sidebar-search px-3 pb-2 wa-enter">
       <div
-        class="flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs wa-surface"
+        class="flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs transition wa-surface focus-within:border-slate-400/50 dark:focus-within:border-slate-500/50"
       >
         <Search class="h-3.5 w-3.5 shrink-0" style="color: var(--wa-text-muted)" aria-hidden="true" />
         <label for="sidebar-conv-search" class="visually-hidden">搜索历史会话</label>

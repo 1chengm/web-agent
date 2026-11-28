@@ -41,7 +41,12 @@ public enum MessageBlockTypeEnum {
     /**
      * 用户在画布中可视化点选的元素/块定位胶囊集合（供历史展示与 {@code editLastTurn} 自动继承）。
      */
-    SELECTION("selection");
+    SELECTION("selection"),
+
+    /**
+     * 用户在本轮上传挂载的附件清单块（供历史对话气泡展示与 {@code editLastTurn} 自动继承）。
+     */
+    ATTACHMENT("attachment");
 
     private final String code;
 

@@ -451,9 +451,10 @@ function blockBoxStyle(rect: RectPt, block: PptBlock): Record<string, string> {
         </div>
       </div>
 
-      <!-- Subtle Footer Line -->
+      <!-- Fallback Notice Only (no brand watermark footer) -->
       <footer
-        class="absolute flex items-center justify-between text-[10px]"
+        v-if="slide.status === 'FALLBACK'"
+        class="absolute flex items-center justify-end text-[10px]"
         :style="{
           left: '40px',
           bottom: '12px',
@@ -461,8 +462,7 @@ function blockBoxStyle(rect: RectPt, block: PptBlock): Record<string, string> {
           color: theme.mutedColor,
         }"
       >
-        <span>Epsilon Presentation Studio</span>
-        <span v-if="slide.status === 'FALLBACK'">已启用安全精简版式</span>
+        <span>已启用安全精简版式</span>
       </footer>
     </div>
   </div>

@@ -419,7 +419,11 @@ button:not(:disabled):active {
 }
 
 .wa-composer-card textarea:focus,
-.wa-composer-card textarea:focus-visible {
+.wa-composer-card textarea:focus-visible,
+.wa-inline-edit-box textarea:focus,
+.wa-inline-edit-box textarea:focus-visible,
+.wa-sidebar-search input:focus,
+.wa-sidebar-search input:focus-visible {
   outline: none;
 }
 

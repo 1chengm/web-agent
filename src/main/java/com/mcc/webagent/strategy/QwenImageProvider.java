@@ -44,7 +44,7 @@ public class QwenImageProvider implements PptImageProvider {
             "/api/v1/services/aigc/multimodal-generation/generation";
     private static final String DEFAULT_DASHSCOPE_HOST = "https://dashscope.aliyuncs.com";
     private static final String DEFAULT_NEGATIVE_PROMPT =
-            "text, letters, watermark, logo, signature, blurry, distorted, low quality, cluttered";
+            "watermark, logo, signature, blurry, distorted, low quality, messy garbled text, typos, ugly empty wireframe boxes";
     private static final int MAX_IMAGE_BYTES = 12 * 1024 * 1024;
 
     private final WebAgentProperties properties;
@@ -73,12 +73,22 @@ public class QwenImageProvider implements PptImageProvider {
     @Override
     public Optional<ImageAsset> resolveImageBytes(
             String prompt, PptThemeDTO theme, double widthPt, double heightPt) {
+        ImagePromptContext ctx = new ImagePromptContext(null, null, List.of(), null, prompt);
+        return resolveImageBytes(ctx, theme, widthPt, heightPt);
+    }
+
+    @Override
+    public Optional<ImageAsset> resolveImageBytes(
+            ImagePromptContext ctx, PptThemeDTO theme, double widthPt, double heightPt) {
 
         WebAgentProperties.Ppt.Image cfg = properties.getPpt().getImage();
         if (cfg == null || !cfg.isEnabled()) {
             return Optional.empty();
         }
-        if (prompt == null || prompt.isBlank()) {
+        String rawPrompt = (ctx != null && ctx.imagePrompt() != null && !ctx.imagePrompt().isBlank())
+                ? ctx.imagePrompt().trim()
+                : (ctx != null && ctx.imageCaption() != null ? ctx.imageCaption().trim() : "");
+        if (rawPrompt.isBlank()) {
             return Optional.empty();
         }
 
@@ -93,7 +103,7 @@ public class QwenImageProvider implements PptImageProvider {
                 ? cfg.getModel().trim()
                 : "qwen-image-3.0-pro";
         String size = selectAdaptiveSize(widthPt, heightPt);
-        String enrichedPrompt = buildThemeAwarePrompt(prompt.trim(), theme);
+        String enrichedPrompt = buildContextualPrompt(ctx, theme);
         int timeoutSec = Math.max(15, cfg.getTimeoutSeconds());
 
         try {
@@ -119,7 +129,10 @@ public class QwenImageProvider implements PptImageProvider {
                 return Optional.empty();
             }
 
-            return downloadImageBytes(imageUrlOpt.get(), prompt.trim(), timeoutSec);
+            String caption = (ctx != null && ctx.imageCaption() != null && !ctx.imageCaption().isBlank())
+                    ? ctx.imageCaption().trim()
+                    : rawPrompt;
+            return downloadImageBytes(imageUrlOpt.get(), caption, timeoutSec);
         } catch (InterruptedException ie) {
             Thread.currentThread().interrupt();
             logger.warn("qwen-image 生图请求被中断");
@@ -240,16 +253,64 @@ public class QwenImageProvider implements PptImageProvider {
     }
 
     static String buildThemeAwarePrompt(String rawPrompt, PptThemeDTO theme) {
+        return buildContextualPrompt(new ImagePromptContext(null, null, List.of(), null, rawPrompt), theme);
+    }
+
+    /**
+     * 结合演示文稿总主题、本页标题、本页核心要点与当前视觉主题构造高完成度美术提示词：
+     * <ul>
+     *   <li>技术架构 / 流程 / 分区 / 路线图类：充分发挥 {@code qwen-image-3.0-pro} 精准中文排版能力，生成带清晰简体中文标签与箭头的专业扁平信息图</li>
+     *   <li>概念 / 场景 / 封面类：生成具备光影层次、构图饱满的高级商业杂志插画 / 2.5D 等距视觉图</li>
+     * </ul>
+     */
+    static String buildContextualPrompt(ImagePromptContext ctx, PptThemeDTO theme) {
+        String rawPrompt = (ctx != null && ctx.imagePrompt() != null) ? ctx.imagePrompt().trim() : "";
+        String caption = (ctx != null && ctx.imageCaption() != null) ? ctx.imageCaption().trim() : "";
+        String deckTitle = (ctx != null && ctx.deckTitle() != null) ? ctx.deckTitle().trim() : "";
+        String slideTitle = (ctx != null && ctx.slideTitle() != null) ? ctx.slideTitle().trim() : "";
+        List<String> points = (ctx != null && ctx.slideKeyPoints() != null) ? ctx.slideKeyPoints() : List.of();
+
         String themeId = (theme != null && theme.getId() != null)
                 ? theme.getId().toLowerCase(Locale.ROOT)
                 : "editorial";
-        String styleMood = switch (themeId) {
-            case "dark" -> "sleek futuristic dark midnight navy (#0E1520) tech visual with subtle cyan (#4FD1C5) lighting, clean minimalist presentation illustration";
-            case "corporate" -> "clean modern business isometric graphic on crisp light background (#F8FAFC) with cobalt blue (#1D4ED8) accents, executive presentation visual";
-            case "minimal" -> "ultra-clean minimalist architectural illustration on pure white background with subtle graphite lines, Swiss editorial style";
-            default -> "warm minimalist editorial illustration on soft ivory background (#FBFAF6) with subtle terracotta (#B4432B) and sage accents, refined presentation graphic";
+        String paletteGuide = switch (themeId) {
+            case "dark" -> "深邃午夜蓝背景(#0E1520)、卡片面(#16202E)、青碧荧光强调色(#4FD1C5)与柔白文字，现代深色科技发布会美学";
+            case "corporate" -> "清朗浅灰白背景(#F8FAFC)、纯白圆角卡片、深海钴蓝主色(#1D4ED8)与浅蓝点缀，麦肯锡商业咨询级视觉";
+            case "minimal" -> "纯净留白背景(#FFFFFF)、石墨黑主色(#111827)与精致细线条，瑞士极简平面设计风格";
+            default -> "暖米白杂志纸质背景(#FBFAF6)、纯白微阴影圆角卡片、陶土红强调色(#B4432B)与鼠尾草绿(#3F6B5E)点缀，高级编辑部视觉质感";
         };
-        return rawPrompt + ", " + styleMood + ", crisp vector-like studio quality, balanced negative space, strictly no text, no letters, no numbers, no watermark";
+
+        String combinedText = (rawPrompt + " " + caption + " " + slideTitle).toLowerCase(Locale.ROOT);
+        boolean isTechnicalDiagram = combinedText.matches(
+                ".*(架构|示意|分区|流程|路线|模型|台阶|拓扑|原理|层级|结构|框架|闭环|链路|对比|内存|jvm|diagram|architecture|flow|roadmap|pipeline).*");
+
+        StringBuilder sb = new StringBuilder(400);
+        sb.append("为专业中文 PPT 演示文稿设计一张高质量配图。");
+        if (!deckTitle.isBlank()) {
+            sb.append("整份演示主题：《").append(deckTitle).append("》。");
+        }
+        if (!slideTitle.isBlank()) {
+            sb.append("当前页主题：").append(slideTitle).append("。");
+        }
+        if (!points.isEmpty()) {
+            sb.append("页面核心内容参考：")
+                    .append(String.join("；", points.subList(0, Math.min(4, points.size()))))
+                    .append("。");
+        }
+        if (!caption.isBlank()) {
+            sb.append("配图标题/意图：").append(caption).append("。");
+        }
+        sb.append("具体画面要求：").append(rawPrompt).append("。");
+        sb.append("视觉主题与配色规范：").append(paletteGuide).append("。");
+
+        if (isTechnicalDiagram) {
+            sb.append("版式要求：设计为清晰精致的专业中文技术信息图/结构示意图，使用圆角卡片、清晰图标、有方向性的连接箭头和直观层级排布，")
+                    .append("每个核心模块必须标注简洁准确的简体中文标签（字迹锐利清晰、排版对齐、绝不留空线框），画面饱满平衡，无水印。");
+        } else {
+            sb.append("画面风格：高级商业编辑部插画或精致 2.5D 等距概念视觉，主体明确、细节丰富、柔和棚拍光影与景深层次，")
+                    .append("构图适配 PPT 卡片比例，视觉干净高级，无多余乱码与水印。");
+        }
+        return sb.toString();
     }
 
     private Optional<ImageAsset> downloadImageBytes(String url, String caption, int timeoutSec) {

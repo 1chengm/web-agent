@@ -122,7 +122,13 @@ describe('useTurnStore & src/utils/blocks.ts', () => {
       '/api/chat/turns/edit-last',
       expect.objectContaining({
         method: 'POST',
-        body: JSON.stringify({ conversationId: 12, content: 'Revised Second Q', messageId: 12 }),
+        body: JSON.stringify({
+          conversationId: 12,
+          content: 'Revised Second Q',
+          messageId: 12,
+          enableThinking: true,
+          enableWebSearch: false,
+        }),
       }),
     );
     expect(convStore.messages).toHaveLength(3);

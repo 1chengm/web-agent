@@ -118,7 +118,11 @@ public class TurnServiceImpl implements TurnService {
         List<VisualSelectionDTO> sanitizedSelections = visualSelectionContextManager != null
                 ? visualSelectionContextManager.sanitize(request.getSelections())
                 : Collections.emptyList();
-        return launchTurn(userId, convDTO, mode, handler, request.getContent(), boundAttachments, sanitizedSelections);
+        boolean enableThinking = request.getEnableThinking() == null || request.getEnableThinking();
+        boolean enableWebSearch = Boolean.TRUE.equals(request.getEnableWebSearch());
+        return launchTurn(
+                userId, convDTO, mode, handler, request.getContent(),
+                boundAttachments, sanitizedSelections, enableThinking, enableWebSearch);
     }
 
     @Override
@@ -149,6 +153,8 @@ public class TurnServiceImpl implements TurnService {
         List<VisualSelectionDTO> inheritedSelections = visualSelectionContextManager != null
                 ? visualSelectionContextManager.fromMessageBlocks(lastUserMsg.getBlocks())
                 : Collections.emptyList();
+        List<Long> inheritedAttachmentIds =
+                persistenceManager.extractAttachmentIdsFromBlocks(lastUserMsg.getBlocks());
 
         Integer beforeContextSize = null;
         if (lastUserMsg.getTurnId() != null) {
@@ -168,8 +174,11 @@ public class TurnServiceImpl implements TurnService {
         handler.evictStateCache(userId, convDTO.getSessionId());
         persistenceManager.rewindMessagesFrom(convDTO, lastUserMsg.getId());
 
+        boolean enableThinking = request.getEnableThinking() == null || request.getEnableThinking();
+        boolean enableWebSearch = Boolean.TRUE.equals(request.getEnableWebSearch());
         return launchTurn(
-                userId, convDTO, mode, handler, request.getContent(), Collections.emptyList(), inheritedSelections);
+                userId, convDTO, mode, handler, request.getContent(),
+                inheritedAttachmentIds, inheritedSelections, enableThinking, enableWebSearch);
     }
 
     @Override
@@ -214,7 +223,9 @@ public class TurnServiceImpl implements TurnService {
             AgentModeHandler handler,
             String content,
             List<Long> attachmentIds,
-            List<VisualSelectionDTO> selections) {
+            List<VisualSelectionDTO> selections,
+            boolean enableThinking,
+            boolean enableWebSearch) {
 
         OffsetDateTime now = OffsetDateTime.now();
         ModelSlotEnum preferredSlot = handler.primaryModelSlot() != null ? handler.primaryModelSlot() : ModelSlotEnum.CHAT;
@@ -225,11 +236,24 @@ public class TurnServiceImpl implements TurnService {
                 convDTO.getId(), userId, mode, modelId, beforeContextSize, now);
 
         Long siteId = resolveOrCreateSiteId(mode, userId, convDTO);
+        Map<String, Object> attachmentBlock = (attachmentIds != null && !attachmentIds.isEmpty())
+                ? persistenceManager.buildAttachmentBlock(attachmentIds)
+                : null;
+        if (attachmentBlock != null && attachmentBlock.isEmpty()) {
+            attachmentBlock = null;
+        }
         Map<String, Object> selectionBlock = (visualSelectionContextManager != null && selections != null && !selections.isEmpty())
                 ? visualSelectionContextManager.toMessageBlock(selections)
                 : null;
-        if (selectionBlock != null) {
-            persistenceManager.saveUserMessageAndTouchConversation(convDTO, turnPO.getId(), content, selectionBlock, now);
+        if (attachmentBlock != null && selectionBlock != null) {
+            persistenceManager.saveUserMessageAndTouchConversation(
+                    convDTO, turnPO.getId(), content, List.of(attachmentBlock, selectionBlock), now);
+        } else if (attachmentBlock != null) {
+            persistenceManager.saveUserMessageAndTouchConversation(
+                    convDTO, turnPO.getId(), content, List.of(attachmentBlock), now);
+        } else if (selectionBlock != null) {
+            persistenceManager.saveUserMessageAndTouchConversation(
+                    convDTO, turnPO.getId(), content, selectionBlock, now);
         } else {
             persistenceManager.saveUserMessageAndTouchConversation(convDTO, turnPO.getId(), content, now);
         }
@@ -242,7 +266,8 @@ public class TurnServiceImpl implements TurnService {
         List<Long> safeAttachments = attachmentIds != null ? List.copyOf(attachmentIds) : Collections.emptyList();
         List<VisualSelectionDTO> safeSelections = selections != null ? List.copyOf(selections) : Collections.emptyList();
         turnExecutor.submit(() -> runTurnAsync(
-                convDTO, turnPO, mode, handler, siteId, content, safeAttachments, safeSelections, state));
+                convDTO, turnPO, mode, handler, siteId, content, safeAttachments, safeSelections,
+                enableThinking, enableWebSearch, state));
 
         return new SubmitTurnVO(turnPO.getId(), TurnStatusEnum.RUNNING.getCode());
     }
@@ -292,6 +317,8 @@ public class TurnServiceImpl implements TurnService {
             String content,
             List<Long> attachmentIds,
             List<VisualSelectionDTO> selections,
+            boolean enableThinking,
+            boolean enableWebSearch,
             ActiveTurnState state) {
 
         long startMs = System.currentTimeMillis();
@@ -311,7 +338,8 @@ public class TurnServiceImpl implements TurnService {
         try {
             TurnExecutionContext execCtx = new TurnExecutionContext(
                     turnPO.getUserId(), convDTO.getId(), turnPO.getId(), convDTO.getSessionId(),
-                    mode, siteId, content, attachmentIds, selections, mapper, state.stopRequested);
+                    mode, siteId, content, attachmentIds, selections, enableThinking, enableWebSearch,
+                    mapper, state.stopRequested);
             handler.execute(execCtx, state::setHandle);
             if (state.stopRequested.get()) {
                 finalStatus = TurnStatusEnum.STOPPED;

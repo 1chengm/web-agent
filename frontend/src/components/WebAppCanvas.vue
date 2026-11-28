@@ -499,6 +499,27 @@ async function handleRollback(version: number): Promise<void> {
 
       <!-- Top-Right Action Controls -->
       <div class="flex flex-wrap items-center gap-2">
+        <!-- Visual Element Selection Toggle (Latest Version Only, alongside 下载源码 / 访问线上) -->
+        <button
+          v-if="siteStore.activeTab === 'preview' && siteStore.activePreviewUrl"
+          type="button"
+          data-testid="canvas-inspect-toggle"
+          :disabled="!canInspect || inspectorUnavailable"
+          :aria-pressed="selectionStore.inspectMode && canInspect"
+          :title="inspectDisabledTooltip"
+          class="inline-flex min-h-8 items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition hover:shadow-2xs disabled:cursor-not-allowed disabled:opacity-45"
+          :class="selectionStore.inspectMode && canInspect ? '' : 'wa-surface'"
+          :style="
+            selectionStore.inspectMode && canInspect
+              ? 'background-color: var(--wa-brand-soft); border-color: color-mix(in oklab, var(--wa-brand) 48%, transparent); color: var(--wa-brand-text)'
+              : 'color: var(--wa-text-primary)'
+          "
+          @click="selectionStore.toggleInspectMode()"
+        >
+          <MousePointerClick class="h-3.5 w-3.5" aria-hidden="true" />
+          <span>{{ selectionStore.inspectMode && canInspect ? '退出点选' : '选择元素' }}</span>
+        </button>
+
         <!-- Download Vue Project Source ZIP (left of 访问线上) -->
         <button
           v-if="siteStore.activePreviewVersion != null"
@@ -739,27 +760,6 @@ async function handleRollback(version: number): Promise<void> {
             <Smartphone class="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </div>
-
-        <!-- Visual Element Selection Toggle (Latest Version Only) -->
-        <button
-          v-if="siteStore.activeTab === 'preview' && siteStore.activePreviewUrl"
-          type="button"
-          data-testid="canvas-inspect-toggle"
-          :disabled="!canInspect || inspectorUnavailable"
-          :aria-pressed="selectionStore.inspectMode && canInspect"
-          :title="inspectDisabledTooltip"
-          class="inline-flex min-h-7.5 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition hover:shadow-2xs disabled:cursor-not-allowed disabled:opacity-45"
-          :class="selectionStore.inspectMode && canInspect ? '' : 'wa-surface'"
-          :style="
-            selectionStore.inspectMode && canInspect
-              ? 'background-color: var(--wa-brand-soft); border-color: color-mix(in oklab, var(--wa-brand) 48%, transparent); color: var(--wa-brand-text)'
-              : 'color: var(--wa-text-primary)'
-          "
-          @click="selectionStore.toggleInspectMode()"
-        >
-          <MousePointerClick class="h-3.5 w-3.5" aria-hidden="true" />
-          <span>{{ selectionStore.inspectMode && canInspect ? '退出点选' : '选择元素' }}</span>
-        </button>
       </div>
 
       <!-- URL Address Bar & Refresh / Open Actions -->

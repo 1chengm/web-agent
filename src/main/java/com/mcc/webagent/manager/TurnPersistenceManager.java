@@ -185,6 +185,79 @@ public class TurnPersistenceManager {
     }
 
     /**
+     * 基于已校验归属的附件产物 ID 列表构建用户消息中的 {@code attachment} 结构化块（供历史气泡展示与编辑重答继承）。
+     */
+    public Map<String, Object> buildAttachmentBlock(List<Long> boundAttachmentIds) {
+        if (boundAttachmentIds == null || boundAttachmentIds.isEmpty()) {
+            return null;
+        }
+        List<Map<String, Object>> items = new java.util.ArrayList<>(boundAttachmentIds.size());
+        for (Long id : boundAttachmentIds) {
+            if (id == null || id <= 0L) {
+                continue;
+            }
+            ArtifactPO artifact = artifactMapper.selectById(id);
+            if (artifact == null) {
+                continue;
+            }
+            Map<String, Object> item = new LinkedHashMap<>(4);
+            item.put("artifactId", artifact.getId());
+            item.put("filename", artifact.getFilename() != null && !artifact.getFilename().isBlank()
+                    ? artifact.getFilename()
+                    : (artifact.getTitle() != null ? artifact.getTitle() : "参考文档"));
+            item.put("contentType", artifact.getContentType() != null ? artifact.getContentType() : "");
+            item.put("sizeBytes", artifact.getSizeBytes() != null ? artifact.getSizeBytes() : 0L);
+            items.add(item);
+        }
+        if (items.isEmpty()) {
+            return null;
+        }
+        Map<String, Object> block = new LinkedHashMap<>(2);
+        block.put("type", MessageBlockTypeEnum.ATTACHMENT.getCode());
+        block.put("items", items);
+        return block;
+    }
+
+    /**
+     * 从历史用户消息 {@code blocks} 中提取附件产物 ID 列表（供 {@code editLastTurn} 继承附件上下文）。
+     */
+    public List<Long> extractAttachmentIdsFromBlocks(List<Map<String, Object>> blocks) {
+        if (blocks == null || blocks.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<Long> ids = new java.util.ArrayList<>();
+        for (Map<String, Object> block : blocks) {
+            if (block == null || !MessageBlockTypeEnum.ATTACHMENT.matches(block.get("type"))) {
+                continue;
+            }
+            Object rawItems = block.get("items");
+            if (!(rawItems instanceof List<?> list)) {
+                continue;
+            }
+            for (Object entry : list) {
+                if (!(entry instanceof Map<?, ?> map)) {
+                    continue;
+                }
+                Object rawId = map.get("artifactId");
+                long parsed = 0L;
+                if (rawId instanceof Number n) {
+                    parsed = n.longValue();
+                } else if (rawId != null) {
+                    try {
+                        parsed = Long.parseLong(String.valueOf(rawId).trim());
+                    } catch (NumberFormatException ignored) {
+                        parsed = 0L;
+                    }
+                }
+                if (parsed > 0L && !ids.contains(parsed)) {
+                    ids.add(parsed);
+                }
+            }
+        }
+        return ids;
+    }
+
+    /**
      * 判断指定会话是否存在运行中或等待人工确认的活跃轮次。
      *
      * @param conversationId 会话 ID
@@ -240,7 +313,7 @@ public class TurnPersistenceManager {
             Long turnId,
             String content,
             OffsetDateTime now) {
-        saveUserMessageAndTouchConversation(conv, turnId, content, null, now);
+        saveUserMessageAndTouchConversation(conv, turnId, content, Collections.emptyList(), now);
     }
 
     public void saveUserMessageAndTouchConversation(
@@ -249,15 +322,34 @@ public class TurnPersistenceManager {
             String content,
             Map<String, Object> selectionBlock,
             OffsetDateTime now) {
+        List<Map<String, Object>> prefix = selectionBlock != null
+                ? List.of(selectionBlock)
+                : Collections.emptyList();
+        saveUserMessageAndTouchConversation(conv, turnId, content, prefix, now);
+    }
+
+    public void saveUserMessageAndTouchConversation(
+            ConversationDTO conv,
+            Long turnId,
+            String content,
+            List<Map<String, Object>> prefixBlocks,
+            OffsetDateTime now) {
 
         Map<String, Object> userBlock = new LinkedHashMap<>(4);
         userBlock.put("type", MessageBlockTypeEnum.TEXT.getCode());
         userBlock.put("source", EventSourceEnum.MAIN.getCode());
         userBlock.put("text", content);
 
-        List<Map<String, Object>> messageBlocks = selectionBlock != null
-                ? List.of(selectionBlock, userBlock)
-                : List.of(userBlock);
+        List<Map<String, Object>> messageBlocks = new java.util.ArrayList<>(
+                (prefixBlocks != null ? prefixBlocks.size() : 0) + 1);
+        if (prefixBlocks != null) {
+            for (Map<String, Object> pb : prefixBlocks) {
+                if (pb != null && !pb.isEmpty()) {
+                    messageBlocks.add(pb);
+                }
+            }
+        }
+        messageBlocks.add(userBlock);
 
         ChatMessagePO userMessage = new ChatMessagePO();
         userMessage.setConversationId(conv.getId());

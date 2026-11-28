@@ -12,6 +12,18 @@ export interface SelectionBlock {
   items: VisualSelectionTarget[];
 }
 
+export interface AttachmentItem {
+  artifactId: number;
+  filename: string;
+  contentType?: string;
+  sizeBytes?: number;
+}
+
+export interface AttachmentBlock {
+  type: 'attachment';
+  items: AttachmentItem[];
+}
+
 export interface TextBlock {
   type: 'text';
   source?: EventSourceOrigin;
@@ -74,7 +86,8 @@ export type MessageBlock =
   | ToolCallBlock
   | ToolResultBlock
   | ArtifactBlock
-  | SelectionBlock;
+  | SelectionBlock
+  | AttachmentBlock;
 
 export interface ChatMessage {
   id: number;

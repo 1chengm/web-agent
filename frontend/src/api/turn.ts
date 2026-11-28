@@ -1,3 +1,4 @@
+import type { AttachmentItem } from '@/types/message';
 import type { VisualSelectionTarget } from '@/types/selection';
 import { apiRequest } from './client';
 
@@ -12,7 +13,10 @@ export interface StopTurnResponse {
 
 export interface StartTurnOptions {
   attachmentIds?: number[];
+  attachments?: AttachmentItem[];
   selections?: VisualSelectionTarget[];
+  enableThinking?: boolean;
+  enableWebSearch?: boolean;
 }
 
 export async function startTurn(
@@ -27,12 +31,24 @@ export async function startTurn(
   const selections = Array.isArray(attachmentIdsOrOptions)
     ? undefined
     : attachmentIdsOrOptions?.selections;
+  const enableThinking = Array.isArray(attachmentIdsOrOptions)
+    ? undefined
+    : attachmentIdsOrOptions?.enableThinking;
+  const enableWebSearch = Array.isArray(attachmentIdsOrOptions)
+    ? undefined
+    : attachmentIdsOrOptions?.enableWebSearch;
 
   if (attachmentIds && attachmentIds.length > 0) {
     body.attachmentIds = attachmentIds;
   }
   if (selections && selections.length > 0) {
     body.selections = selections;
+  }
+  if (typeof enableThinking === 'boolean') {
+    body.enableThinking = enableThinking;
+  }
+  if (typeof enableWebSearch === 'boolean') {
+    body.enableWebSearch = enableWebSearch;
   }
   const raw = await apiRequest<Record<string, unknown>>('/api/chat/turns', {
     method: 'POST',
@@ -47,10 +63,17 @@ export async function editLastTurn(
   conversationId: number,
   content: string,
   messageId?: number,
+  options?: { enableThinking?: boolean; enableWebSearch?: boolean },
 ): Promise<StartTurnResponse> {
   const body: Record<string, unknown> = { conversationId, content };
   if (messageId != null && messageId > 0) {
     body.messageId = messageId;
+  }
+  if (typeof options?.enableThinking === 'boolean') {
+    body.enableThinking = options.enableThinking;
+  }
+  if (typeof options?.enableWebSearch === 'boolean') {
+    body.enableWebSearch = options.enableWebSearch;
   }
   const raw = await apiRequest<Record<string, unknown>>('/api/chat/turns/edit-last', {
     method: 'POST',

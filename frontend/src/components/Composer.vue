@@ -3,9 +3,11 @@ import { computed, ref, watch } from 'vue';
 import {
   AlertCircle,
   ArrowUp,
+  Atom,
   Compass,
   Crosshair,
   FileText,
+  Globe,
   Hammer,
   Loader2,
   Paperclip,
@@ -87,7 +89,7 @@ const composerPlaceholder = computed(() => {
   if (conversationStore.currentMode === 'ppt') {
     return '输入演示主题或上传参考文档（PDF/DOCX/MD/TXT），先共创大纲再逐页生成…';
   }
-  return '尽管问，或选择上方能力开启专属创作任务…';
+  return '给 Epsilon 发送消息…';
 });
 
 function toggleDraftMode(target: Exclude<DraftMode, 'chat'>): void {
@@ -183,7 +185,13 @@ async function handleSubmit(): Promise<void> {
   const capturedSelectionNonce = conversationStore.selectionNonce;
   const wasDraft = conversationStore.activeConversation === null;
   const initialConvId = conversationStore.activeConversationId;
-  const attachmentIds = uploadedAttachments.value.map((a) => a.artifactId);
+  const attachmentsSnapshot = uploadedAttachments.value.map((a) => ({
+    artifactId: a.artifactId,
+    filename: a.filename,
+    contentType: a.contentType,
+    sizeBytes: a.sizeBytes,
+  }));
+  const attachmentIds = attachmentsSnapshot.map((a) => a.artifactId);
   const selectionsSnapshot = selectionStore.targets.map((t) => ({ ...t }));
   isSubmitting.value = true;
   try {
@@ -211,6 +219,7 @@ async function handleSubmit(): Promise<void> {
 
     const ok = await turnStore.submitTurn(conv.id, trimmed, {
       attachmentIds: attachmentIds.length > 0 ? attachmentIds : undefined,
+      attachments: attachmentsSnapshot.length > 0 ? attachmentsSnapshot : undefined,
       selections: selectionsSnapshot.length > 0 ? selectionsSnapshot : undefined,
     });
     if (ok) {
@@ -278,14 +287,14 @@ function handleEnter(event: KeyboardEvent): void {
         </button>
       </div>
 
-      <!-- Capability Pills Row Above Composer -->
+      <!-- Capability Pills Row Above Composer (New Draft Only) -->
       <div
+        v-if="!conversationStore.activeConversation"
         role="group"
         aria-label="能力模式选择"
         class="flex flex-wrap items-center gap-2 px-0.5"
       >
         <button
-          v-if="!conversationStore.activeConversation"
           type="button"
           data-testid="mode-capsule-web_app"
           :aria-pressed="isDraftWebApp"
@@ -302,7 +311,6 @@ function handleEnter(event: KeyboardEvent): void {
         </button>
 
         <button
-          v-if="!conversationStore.activeConversation"
           type="button"
           data-testid="mode-capsule-ppt"
           :aria-pressed="isDraftPpt"
@@ -468,17 +476,55 @@ function handleEnter(event: KeyboardEvent): void {
           @change="handleFileChange"
         />
 
-        <!-- Bottom Inline Controls Bar inside Card -->
+        <!-- Bottom Inline Controls Bar inside Card (DeepSeek-inspired pill layout) -->
         <div class="mt-2 flex flex-wrap items-center justify-between gap-2 pt-1">
-          <!-- Left: Active Special Mode Chip + PPT Reference Upload -->
+          <!-- Left: Deep Thinking + Web Search Toggles + Active Mode Badge -->
           <div class="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="toggle-thinking-btn"
+              :aria-pressed="turnStore.enableThinking"
+              :title="turnStore.enableThinking ? '深度思考已开启（点击关闭）' : '点击开启深度思考'"
+              class="inline-flex min-h-7.5 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition"
+              :style="
+                turnStore.enableThinking
+                  ? 'background-color: var(--wa-brand-soft); border-color: color-mix(in oklab, var(--wa-brand) 38%, transparent); color: var(--wa-brand-text)'
+                  : 'background-color: var(--wa-bg-surface); border-color: var(--wa-border); color: var(--wa-text-secondary)'
+              "
+              @click="turnStore.toggleThinking()"
+            >
+              <Atom class="h-3.5 w-3.5" aria-hidden="true" />
+              <span>深度思考</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="toggle-web-search-btn"
+              :aria-pressed="turnStore.enableWebSearch"
+              :title="
+                turnStore.enableWebSearch
+                  ? '智能联网搜索与网页抓取已开启（点击关闭）'
+                  : '点击开启模型内置联网搜索与网页抓取'
+              "
+              class="inline-flex min-h-7.5 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition"
+              :style="
+                turnStore.enableWebSearch
+                  ? 'background-color: var(--wa-brand-soft); border-color: color-mix(in oklab, var(--wa-brand) 38%, transparent); color: var(--wa-brand-text)'
+                  : 'background-color: var(--wa-bg-surface); border-color: var(--wa-border); color: var(--wa-text-secondary)'
+              "
+              @click="turnStore.toggleWebSearch()"
+            >
+              <Globe class="h-3.5 w-3.5" aria-hidden="true" />
+              <span>联网搜索</span>
+            </button>
+
             <button
               v-if="isDraftWebApp"
               type="button"
               data-testid="active-draft-mode-chip"
               aria-label="退出构建应用模式，返回普通对话"
               class="inline-flex min-h-7.5 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition hover:opacity-85"
-              style="background-color: var(--wa-brand-soft); color: var(--wa-brand-text)"
+              style="background-color: var(--wa-emerald-soft); color: var(--wa-emerald-text)"
               @click="conversationStore.selectedDraftMode = 'chat'"
             >
               <Hammer class="h-3.5 w-3.5" aria-hidden="true" />
@@ -503,7 +549,7 @@ function handleEnter(event: KeyboardEvent): void {
               v-else-if="conversationStore.activeConversation?.mode === 'web_app'"
               data-testid="locked-mode-badge"
               class="inline-flex min-h-7.5 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium"
-              style="background-color: var(--wa-brand-soft); color: var(--wa-brand-text)"
+              style="background-color: var(--wa-emerald-soft); color: var(--wa-emerald-text)"
             >
               <Hammer class="h-3.5 w-3.5" aria-hidden="true" />
               <span>构建应用</span>
@@ -517,26 +563,25 @@ function handleEnter(event: KeyboardEvent): void {
               <Presentation class="h-3.5 w-3.5" aria-hidden="true" />
               <span>PPT 生成</span>
             </span>
+          </div>
 
-            <!-- Reference Document Upload Button (PPT mode in draft OR active conversation) -->
+          <!-- Right: Attachment Paperclip + Circular Send / Stop Button -->
+          <div class="flex items-center gap-2">
             <button
               v-if="showPptUpload"
               type="button"
               data-testid="ppt-upload-btn"
               :disabled="uploadingFiles || turnStore.isRunning"
+              aria-label="上传参考文档（PDF/DOCX/MD/TXT）"
               title="上传参考文档（支持 PDF / DOCX / MD / TXT）"
-              class="inline-flex min-h-7.5 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition hover:shadow-2xs disabled:opacity-50 wa-surface"
+              class="inline-flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-full transition hover:bg-black/[0.06] disabled:opacity-50 dark:hover:bg-white/[0.08]"
               style="color: var(--wa-text-secondary)"
               @click="triggerFileSelect"
             >
-              <Loader2 v-if="uploadingFiles" class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-              <Paperclip v-else class="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{{ uploadingFiles ? '正在上传…' : '上传参考文档（PDF/DOCX/MD/TXT）' }}</span>
+              <Loader2 v-if="uploadingFiles" class="h-4 w-4 animate-spin" aria-hidden="true" />
+              <Paperclip v-else class="h-4 w-4" aria-hidden="true" />
             </button>
-          </div>
 
-          <!-- Right: Circular Send / Stop Button -->
-          <div class="flex items-center gap-2">
             <button
               v-if="turnStore.isRunning"
               type="button"
