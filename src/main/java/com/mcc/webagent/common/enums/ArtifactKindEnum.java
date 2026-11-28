@@ -24,7 +24,12 @@ public enum ArtifactKindEnum {
     SITE_SRC("site_src"),
 
     /**
-     * M4 预留类型：生成的 PPT 文件。
+     * 画布协议类型：交互式 PPT 演示文稿（与 {@code WEB_APP} 严格对称）。
+     */
+    PPT("ppt"),
+
+    /**
+     * MinIO 归档包：原生可编辑 {@code .pptx} 文件（与 {@code SITE_DIST} 严格对称）。
      */
     PPT_FILE("ppt_file"),
 

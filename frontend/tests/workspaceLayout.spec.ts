@@ -8,6 +8,7 @@ import WorkspaceView from '@/views/WorkspaceView.vue';
 import { createAppRouter } from '@/router';
 import { useAuthStore } from '@/stores/auth';
 import { useConversationStore } from '@/stores/conversation';
+import { usePptStore } from '@/stores/ppt';
 import { useSiteStore } from '@/stores/site';
 import { useTurnStore } from '@/stores/turn';
 
@@ -136,6 +137,33 @@ describe('Sidebar, Composer & WorkspaceView Layout (Features #27–#28)', () => 
 
     expect(wrapper.find('[data-testid="webapp-canvas"]').exists()).toBe(true);
     expect(chatPane.classes()).toContain('lg:w-[44%]');
+
+    // Polymorphic ArtifactCanvas switches cleanly to PptCanvas when in PPT mode
+    siteStore.resetCanvas();
+    convStore.selectedDraftMode = 'ppt';
+    const pptStore = usePptStore();
+    pptStore.deck = {
+      id: 300,
+      conversationId: 12,
+      artifactId: 91,
+      title: '演示文稿测试',
+      themeId: 'editorial',
+      status: 'OUTLINE_DRAFT',
+      stage: 'OUTLINE',
+      revision: 1,
+      outline: {
+        title: '演示文稿测试',
+        slides: [{ pageIndex: 1, title: '封面', keyPoints: ['要点一'] }],
+      },
+      slides: [],
+    };
+    pptStore.isCanvasOpen = true;
+    await wrapper.vm.$nextTick();
+
+    expect(wrapper.find('[data-testid="ppt-canvas"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="ppt-outline-editor"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="webapp-canvas"]').exists()).toBe(false);
+    expect(chatPane.classes()).toContain('lg:w-[44%]');
   });
 
   it('Composer toggles draft mode capsules, hides removed cross-mode fork buttons, swaps Send/Stop, guards IME, and preserves input on 409', async () => {
@@ -153,11 +181,19 @@ describe('Sidebar, Composer & WorkspaceView Layout (Features #27–#28)', () => 
       global: { plugins: [router] },
     });
 
-    // Draft capsules
+    // Draft capsules (web_app and PPT are both enabled; deep_research remains upcoming)
+    await wrapper.find('[data-testid="mode-capsule-web_app"]').trigger('click');
+    expect(convStore.selectedDraftMode).toBe('web_app');
+    const pptCapsule = wrapper.find('[data-testid="mode-capsule-ppt"]');
+    expect((pptCapsule.element as HTMLButtonElement).disabled).toBe(false);
+    await pptCapsule.trigger('click');
+    expect(convStore.selectedDraftMode).toBe('ppt');
+    expect(wrapper.find('[data-testid="ppt-upload-btn"]').exists()).toBe(true);
+    // Toggle back to web_app for remaining assertions
     await wrapper.find('[data-testid="mode-capsule-web_app"]').trigger('click');
     expect(convStore.selectedDraftMode).toBe('web_app');
     expect(
-      (wrapper.find('[data-testid="mode-capsule-ppt"]').element as HTMLButtonElement)
+      (wrapper.find('[data-testid="mode-capsule-deep_research"]').element as HTMLButtonElement)
         .disabled,
     ).toBe(true);
 

@@ -3,9 +3,15 @@ package com.mcc.webagent.agent.mode;
 import com.mcc.webagent.agent.SharedUserMemoryStore;
 import com.mcc.webagent.agent.builder.BuilderCircuitBreakerMiddleware;
 import com.mcc.webagent.agent.config.ModelFactory;
+import com.mcc.webagent.agent.event.AgentEventMapper;
 import com.mcc.webagent.common.enums.EventSourceEnum;
 import com.mcc.webagent.common.enums.ModelSlotEnum;
 import com.mcc.webagent.config.WebAgentProperties;
+import io.agentscope.core.agent.AgentRun;
+import io.agentscope.core.agent.RuntimeContext;
+import io.agentscope.core.event.AgentEvent;
+import io.agentscope.core.message.Msg;
+import io.agentscope.core.message.MsgRole;
 import io.agentscope.core.model.ExecutionConfig;
 import io.agentscope.core.permission.PermissionContextState;
 import io.agentscope.core.permission.PermissionMode;
@@ -21,6 +27,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 /**
  * 基于 AgentScope {@link HarnessAgent} 的模式处理器抽象基类，
@@ -75,6 +85,68 @@ public abstract class AbstractHarnessModeHandler implements AgentModeHandler {
     }
 
     /**
+     * 解析当前模式实际生效的主模型槽位：优先使用 {@link #primaryModelSlot()}，未配置时回退 {@link ModelSlotEnum#CHAT}。
+     */
+    protected ModelSlotEnum resolveEffectiveModelSlot() {
+        ModelSlotEnum preferred = primaryModelSlot() != null ? primaryModelSlot() : ModelSlotEnum.CHAT;
+        return modelFactory.hasSlot(preferred) ? preferred : ModelSlotEnum.CHAT;
+    }
+
+    /**
+     * 统一执行单轮 {@link HarnessAgent} 流式推理、运行时上下文注入与停止中断句柄注册模板方法。
+     */
+    protected void executeHarnessRun(
+            TurnExecutionContext ctx,
+            String effectiveUserInput,
+            Consumer<RuntimeContext> contextCustomizer,
+            Runnable extraInterruptHook,
+            Consumer<TurnExecutionHandle> onHandleReady) {
+
+        HarnessAgent agent = getOrCreateAgent();
+        RuntimeContext runtimeContext = RuntimeContext.builder()
+                .userId(String.valueOf(ctx.userId()))
+                .sessionId(ctx.sessionId())
+                .build();
+        runtimeContext.put(AgentEventMapper.class, ctx.eventMapper());
+        if (contextCustomizer != null) {
+            contextCustomizer.accept(runtimeContext);
+        }
+
+        String text = (effectiveUserInput != null && !effectiveUserInput.isBlank())
+                ? effectiveUserInput
+                : ctx.userContent();
+        Msg inputMsg = Msg.builder()
+                .role(MsgRole.USER)
+                .textContent(text)
+                .build();
+
+        AgentRun<AgentEvent> run = agent.prepareRun(List.of(inputMsg), runtimeContext);
+        if (onHandleReady != null) {
+            onHandleReady.accept(() -> {
+                ctx.stopRequested().set(true);
+                if (extraInterruptHook != null) {
+                    extraInterruptHook.run();
+                }
+                run.interrupt();
+                agent.interrupt(runtimeContext);
+                CompletableFuture.delayedExecutor(CANCEL_FALLBACK_DELAY_MS, TimeUnit.MILLISECONDS)
+                        .execute(run::cancel);
+            });
+        }
+
+        ModelSlotEnum usageSlot = resolveEffectiveModelSlot();
+        run.stream()
+                .doOnNext(event -> {
+                    if (ctx.stopRequested().get()) {
+                        run.interrupt();
+                        return;
+                    }
+                    ctx.eventMapper().handleAgentEvent(event, EventSourceEnum.MAIN, usageSlot);
+                })
+                .blockLast();
+    }
+
+    /**
      * 懒加载并缓存当前模式的单例 {@link HarnessAgent}（多租户按 slot 隔离线程安全）。
      *
      * @return HarnessAgent 实例
@@ -111,7 +183,7 @@ public abstract class AbstractHarnessModeHandler implements AgentModeHandler {
                     .agentId(agentId())
                     .name(agentId())
                     .workspace(workspaceDir)
-                    .model(modelFactory.getModel(ModelSlotEnum.CHAT))
+                    .model(modelFactory.getModel(resolveEffectiveModelSlot()))
                     .sysPrompt(systemPrompt())
                     .distributedStore(distributedStore)
                     .filesystem(new RemoteFilesystemSpec(sharedUserMemoryStore).isolationScope(IsolationScope.USER))

@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { AppWindow, PanelLeftOpen, PanelRight } from 'lucide-vue-next';
+import { AppWindow, PanelLeftOpen, PanelRight, Presentation } from 'lucide-vue-next';
+import ArtifactCanvas from '@/components/ArtifactCanvas.vue';
 import ChatStream from '@/components/ChatStream.vue';
 import Composer from '@/components/Composer.vue';
 import ProfileDialog from '@/components/ProfileDialog.vue';
 import Sidebar from '@/components/Sidebar.vue';
 import ThemeToggle from '@/components/ThemeToggle.vue';
-import WebAppCanvas from '@/components/WebAppCanvas.vue';
 import { useAuthStore } from '@/stores/auth';
-import { useConversationStore } from '@/stores/conversation';
+import { type DraftMode, useConversationStore } from '@/stores/conversation';
+import { usePptStore } from '@/stores/ppt';
 import { useSiteStore } from '@/stores/site';
 
 const route = useRoute();
@@ -17,19 +18,36 @@ const router = useRouter();
 const authStore = useAuthStore();
 const conversationStore = useConversationStore();
 const siteStore = useSiteStore();
+const pptStore = usePptStore();
 
 const sidebarOpen = ref(true);
 const profileOpen = ref(false);
 const composerRef = ref<InstanceType<typeof Composer> | null>(null);
 
-const canShowCanvasToggle = computed(
-  () =>
+const isAnyCanvasOpen = computed(
+  () => siteStore.isCanvasOpen || pptStore.isCanvasOpen,
+);
+
+const canShowCanvasToggle = computed(() => {
+  if (conversationStore.isPptMode) {
+    return pptStore.deck !== null;
+  }
+  return (
     conversationStore.isWebAppMode &&
     siteStore.site !== null &&
     (siteStore.activePreviewVersion !== null ||
       siteStore.site.previewVersion !== null ||
-      siteStore.versions.length > 0),
-);
+      siteStore.versions.length > 0)
+  );
+});
+
+function toggleActiveCanvas(): void {
+  if (conversationStore.isPptMode || (pptStore.deck !== null && !conversationStore.isWebAppMode)) {
+    pptStore.toggleCanvas();
+  } else {
+    siteStore.toggleCanvas();
+  }
+}
 
 async function syncConversationFromRoute(): Promise<void> {
   const rawParam = route.params.conversationId;
@@ -64,13 +82,13 @@ watch(
   () => conversationStore.activeConversation?.title,
   (title) => {
     if (typeof document !== 'undefined') {
-      document.title = title ? `${title} | Web-Agent` : '工作台 | Web-Agent';
+      document.title = title ? `${title} | Epsilon` : '工作台 | Epsilon';
     }
   },
   { immediate: true },
 );
 
-async function handleNewDraft(mode: 'chat' | 'web_app'): Promise<void> {
+async function handleNewDraft(mode: DraftMode): Promise<void> {
   conversationStore.startNewDraft(mode);
   if (route.name !== 'workspace') {
     await router.push({ name: 'workspace' });
@@ -145,7 +163,7 @@ function handleUsePrompt(prompt: string): void {
 
     <!-- Main Workspace Area -->
     <div class="flex min-w-0 flex-1 flex-col overflow-hidden">
-      <!-- Compact Single-Row Top Bar (DeepSeek minimalist style) -->
+      <!-- Compact Single-Row Top Bar -->
       <header class="flex h-12 shrink-0 items-center justify-between gap-3 px-4 wa-glass-header">
         <div class="flex min-w-0 flex-1 items-center gap-2.5">
           <button
@@ -176,6 +194,15 @@ function handleUsePrompt(prompt: string): void {
             <AppWindow class="h-3 w-3" aria-hidden="true" />
             <span>Web 应用构建</span>
           </span>
+
+          <span
+            v-else-if="conversationStore.activeConversation && conversationStore.isPptMode"
+            data-testid="header-ppt-badge"
+            class="hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300 xl:inline-flex"
+          >
+            <Presentation class="h-3 w-3" aria-hidden="true" />
+            <span>PPT 生成</span>
+          </span>
         </div>
 
         <div class="flex shrink-0 items-center gap-1.5">
@@ -183,13 +210,17 @@ function handleUsePrompt(prompt: string): void {
             v-if="canShowCanvasToggle"
             type="button"
             data-testid="toggle-canvas-btn"
-            :aria-pressed="siteStore.isCanvasOpen"
+            :aria-pressed="isAnyCanvasOpen"
             class="inline-flex min-h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-medium transition hover:shadow-2xs wa-surface"
             style="color: var(--wa-text-primary)"
-            @click="siteStore.toggleCanvas()"
+            @click="toggleActiveCanvas"
           >
-            <PanelRight class="h-3.5 w-3.5 shrink-0 text-emerald-500" aria-hidden="true" />
-            <span>{{ siteStore.isCanvasOpen ? '隐藏画布' : '预览画布' }}</span>
+            <PanelRight
+              class="h-3.5 w-3.5 shrink-0"
+              :class="conversationStore.isPptMode ? 'text-amber-500' : 'text-emerald-500'"
+              aria-hidden="true"
+            />
+            <span>{{ isAnyCanvasOpen ? '隐藏画布' : '预览画布' }}</span>
           </button>
 
           <ThemeToggle />
@@ -203,18 +234,18 @@ function handleUsePrompt(prompt: string): void {
           data-testid="chat-pane"
           class="flex min-h-0 flex-col transition-all duration-200 wa-canvas-bg"
           :class="
-            siteStore.isCanvasOpen
+            isAnyCanvasOpen
               ? 'hidden lg:flex lg:w-[44%] lg:min-w-[380px] lg:max-w-[580px] lg:border-r'
               : 'flex-1'
           "
-          :style="siteStore.isCanvasOpen ? 'border-color: var(--wa-border)' : undefined"
+          :style="isAnyCanvasOpen ? 'border-color: var(--wa-border)' : undefined"
         >
           <ChatStream @use-prompt="handleUsePrompt" />
           <Composer ref="composerRef" />
         </div>
 
-        <!-- Right WebAppCanvas -->
-        <WebAppCanvas v-if="siteStore.isCanvasOpen" />
+        <!-- Right Polymorphic ArtifactCanvas -->
+        <ArtifactCanvas v-if="isAnyCanvasOpen" />
       </main>
     </div>
   </div>

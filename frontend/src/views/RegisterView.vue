@@ -3,13 +3,13 @@ import { computed, onMounted, ref } from 'vue';
 import { RouterLink, useRouter } from 'vue-router';
 import {
   AlertCircle,
+  AppWindow,
   Check,
-  Code2,
   Eye,
   EyeOff,
-  Layers,
+  GitFork,
   Loader2,
-  Zap,
+  Presentation,
 } from 'lucide-vue-next';
 import BrandLogo from '@/components/BrandLogo.vue';
 import ThemeToggle from '@/components/ThemeToggle.vue';
@@ -30,6 +30,30 @@ const passwordChecks = computed(() => ({
   minLen: password.value.length >= 6,
   matched: confirmPassword.value.length > 0 && password.value === confirmPassword.value,
 }));
+
+const highlights = [
+  {
+    title: '深度对话与分支探索',
+    desc: '多轮长效记忆相伴，随时从任意节点分叉独立对话，自由推演不同创意而不丢失上下文。',
+    icon: GitFork,
+    accentBg: 'rgba(24, 49, 83, 0.12)',
+    accentColor: '#183153',
+  },
+  {
+    title: '实时网页应用创作',
+    desc: '用自然语言描绘构想，即时预览并多版本迭代，一键发布上线与随时回退历史版本。',
+    icon: AppWindow,
+    accentBg: 'rgba(13, 110, 118, 0.12)',
+    accentColor: '#0D6E76',
+  },
+  {
+    title: '大纲驱动 PPT 创作',
+    desc: '输入主题或上传参考文档，先共创大纲再逐页流式生成，画布微调、切换主题并一键导出 .pptx。',
+    icon: Presentation,
+    accentBg: 'rgba(181, 62, 36, 0.12)',
+    accentColor: '#B53E24',
+  },
+] as const;
 
 onMounted(() => {
   authStore.error = null;
@@ -69,80 +93,107 @@ async function handleSubmit(): Promise<void> {
 </script>
 
 <template>
-  <main class="relative flex min-h-screen flex-col justify-center overflow-hidden px-4 py-10 sm:px-6 lg:px-8 wa-canvas-bg wa-ambient-mesh">
+  <main class="wa-epsilon-stage relative flex min-h-screen flex-col justify-center overflow-hidden px-4 py-10 sm:px-6 lg:px-10">
+    <div class="wa-epsilon-grid pointer-events-none absolute inset-0 opacity-60" aria-hidden="true" />
+
+    <svg
+      class="pointer-events-none absolute -top-20 -left-16 hidden h-[420px] w-[420px] opacity-[0.045] dark:opacity-[0.06] lg:block"
+      viewBox="0 0 64 64"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path d="M20.5 21.5 A11.5 11.5 0 0 1 32 10" stroke="#183153" stroke-width="8" />
+      <path d="M32 10 A11.5 11.5 0 0 1 43.5 21.5" stroke="#0D6E76" stroke-width="8" />
+      <path d="M20.5 21.5 A11.5 11.5 0 0 0 32 32.5 H37.5" stroke="#0D6E76" stroke-width="8" />
+      <path d="M32 32.5 A11.5 11.5 0 0 0 20.5 43.5" stroke="#0D6E76" stroke-width="8" />
+      <path d="M20.5 43.5 A11.5 11.5 0 0 0 43.5 43.5" stroke="#B53E24" stroke-width="8" />
+      <rect x="43" y="30.2" width="4" height="4" fill="#0D6E76" />
+      <rect x="37.5" y="36.8" width="4.4" height="4.4" fill="#EAB028" />
+    </svg>
+
     <div class="fixed top-4 right-4 z-20 flex items-center gap-2">
       <ThemeToggle />
     </div>
 
-    <div class="mx-auto grid w-full max-w-5xl items-center gap-10 lg:grid-cols-12">
-      <!-- Left Showcase Column (Desktop) -->
-      <div class="hidden flex-col justify-between space-y-7 pr-4 lg:col-span-7 lg:flex">
-        <div class="space-y-4">
-          <div class="inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium shadow-2xs wa-surface">
-            <Zap class="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
-            <span style="color: var(--wa-text-secondary)">创建专属 AI 构建工作空间</span>
+    <div class="relative z-10 mx-auto grid w-full max-w-6xl items-center gap-10 lg:grid-cols-12 lg:gap-12">
+      <!-- Left Editorial Showcase Column (Desktop) -->
+      <section class="hidden flex-col justify-between space-y-7 pr-2 lg:col-span-7 lg:flex">
+        <div class="wa-stagger-1 space-y-4">
+          <div class="inline-flex items-center gap-2.5 rounded-full border px-3.5 py-1.5 text-xs font-medium shadow-2xs wa-surface">
+            <span class="wa-epsilon-serif text-sm leading-none font-bold text-[#0D6E76] dark:text-[#38B2AC]">
+              Ε · ε
+            </span>
+            <span class="h-3 w-px" style="background-color: var(--wa-border-strong)" aria-hidden="true" />
+            <span style="color: var(--wa-text-secondary)">创建你的专属 Epsilon 创意空间</span>
           </div>
 
-          <h2 class="text-3xl font-bold tracking-tight sm:text-4xl" style="color: var(--wa-text-primary)">
-            一个账号，打通
-            <span class="bg-gradient-to-r from-emerald-500 via-teal-500 to-indigo-500 bg-clip-text text-transparent">
-              对话记忆与应用部署
+          <h2
+            class="text-[36px] leading-[1.18] font-bold tracking-tight xl:text-[42px]"
+            style="color: var(--wa-text-primary)"
+          >
+            一个账号，汇聚
+            <span class="bg-gradient-to-r from-[#0D6E76] via-[#183153] to-[#B53E24] bg-clip-text text-transparent dark:from-[#4FD1C5] dark:via-[#63B3ED] dark:to-[#F6AD55]">
+              思考、构建与表达
             </span>
           </h2>
 
-          <p class="max-w-xl text-sm leading-relaxed" style="color: var(--wa-text-secondary)">
-            每个构建会话自动分配独立站点与隔离容器工作区，所有历史预览产物永久版本化追踪，随时对比、审查源码或一键回滚线上版本。
+          <p class="max-w-xl text-[15px] leading-relaxed" style="color: var(--wa-text-secondary)">
+            从一次灵光乍现的提问，到可分享的在线网页与可直接演讲的演示文稿，Epsilon 让每一份细微灵感都能从容演进为完整作品。
           </p>
         </div>
 
-        <div class="space-y-3">
-          <div class="flex items-start gap-3.5 rounded-2xl border p-4 shadow-2xs wa-surface">
+        <div class="wa-stagger-2 space-y-3">
+          <div
+            v-for="item in highlights"
+            :key="item.title"
+            class="flex items-start gap-3.5 rounded-2xl border p-4 shadow-2xs transition duration-200 hover:-translate-y-0.5 hover:shadow-md wa-elevated"
+          >
             <div
-              class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
-              style="background-color: var(--wa-emerald-soft); color: var(--wa-emerald-text)"
+              class="flex h-9.5 w-9.5 shrink-0 items-center justify-center rounded-xl"
+              :style="{ backgroundColor: item.accentBg, color: item.accentColor }"
             >
-              <Layers class="h-4 w-4" aria-hidden="true" />
+              <component :is="item.icon" class="h-4.5 w-4.5 dark:brightness-150" aria-hidden="true" />
             </div>
             <div>
-              <div class="text-xs font-semibold" style="color: var(--wa-text-primary)">
-                一会话一应用 · 多版本时间线
-              </div>
+              <h3 class="text-[13.5px] font-semibold" style="color: var(--wa-text-primary)">
+                {{ item.title }}
+              </h3>
               <p class="mt-0.5 text-xs leading-relaxed" style="color: var(--wa-text-secondary)">
-                每次迭代自动归档 v1、v2、v3… 点击对话流任意版本卡片即可在画布精准回放。
-              </p>
-            </div>
-          </div>
-
-          <div class="flex items-start gap-3.5 rounded-2xl border p-4 shadow-2xs wa-surface">
-            <div
-              class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
-              style="background-color: var(--wa-indigo-soft); color: var(--wa-indigo-text)"
-            >
-              <Code2 class="h-4 w-4" aria-hidden="true" />
-            </div>
-            <div>
-              <div class="text-xs font-semibold" style="color: var(--wa-text-primary)">
-                零容器唤醒源码审查
-              </div>
-              <p class="mt-0.5 text-xs leading-relaxed" style="color: var(--wa-text-secondary)">
-                内置只读代码浏览器直读归档源码树，毫秒级响应并支持一键复制代码片段。
+                {{ item.desc }}
               </p>
             </div>
           </div>
         </div>
-      </div>
+
+        <div class="wa-stagger-3 flex items-center gap-3 text-xs" style="color: var(--wa-text-muted)">
+          <span class="inline-flex items-center gap-1" aria-hidden="true">
+            <span class="h-2 w-2 rounded-[2px] bg-[#183153]" />
+            <span class="h-2 w-2 rounded-[2px] bg-[#0D6E76]" />
+            <span class="h-2 w-2 rounded-[2px] bg-[#EAB028]" />
+            <span class="h-2 w-2 rounded-[2px] bg-[#B53E24]" />
+          </span>
+          <span>一处工作台 · 对话、网页与演示文稿同频协作</span>
+        </div>
+      </section>
 
       <!-- Right Register Card -->
-      <div class="mx-auto w-full max-w-md lg:col-span-5">
-        <div class="rounded-3xl border p-7 shadow-xl shadow-slate-900/5 sm:p-8 wa-elevated wa-enter">
-          <div class="mb-6 flex items-center gap-3.5">
+      <div class="wa-stagger-2 mx-auto w-full max-w-md lg:col-span-5">
+        <div class="relative overflow-hidden rounded-3xl border p-7 shadow-xl shadow-slate-900/[0.06] sm:p-8 wa-elevated">
+          <div class="absolute top-0 right-0 left-0 flex h-1" aria-hidden="true">
+            <span class="flex-1 bg-[#183153]" />
+            <span class="flex-1 bg-[#0D6E76]" />
+            <span class="flex-1 bg-[#EAB028]" />
+            <span class="flex-1 bg-[#B53E24]" />
+          </div>
+
+          <div class="mb-6 flex items-center gap-3.5 pt-1">
             <BrandLogo size-class="h-11 w-11 rounded-2xl shadow-md" />
             <div>
               <h1 class="text-xl font-bold tracking-tight" style="color: var(--wa-text-primary)">
-                注册账号
+                注册 Epsilon
               </h1>
               <p class="mt-0.5 text-xs sm:text-sm" style="color: var(--wa-text-secondary)">
-                创建您的 Web-Agent 工作台账户
+                你的全能创意与构建工作台
               </p>
             </div>
           </div>
@@ -167,7 +218,7 @@ async function handleSubmit(): Promise<void> {
                 用户名
               </label>
               <p id="register-username-hint" class="mb-1.5 text-xs" style="color: var(--wa-text-muted)">
-                至少 3 个字符，作为登录与站点路径归属标识
+                至少 3 个字符，作为你的专属登录标识
               </p>
               <input
                 id="register-username"
@@ -182,7 +233,7 @@ async function handleSubmit(): Promise<void> {
                 aria-required="true"
                 aria-describedby="register-username-hint"
                 placeholder="至少 3 个字符"
-                class="w-full rounded-xl border px-3.5 py-2.5 text-sm transition focus:border-indigo-500 wa-surface"
+                class="w-full rounded-xl border px-3.5 py-2.5 text-sm transition focus:border-[#0D6E76] wa-surface"
               />
             </div>
 
@@ -213,7 +264,7 @@ async function handleSubmit(): Promise<void> {
                   aria-required="true"
                   aria-describedby="register-password-hint"
                   placeholder="至少 6 个字符"
-                  class="w-full rounded-xl border py-2.5 pr-10 pl-3.5 text-sm transition focus:border-indigo-500 wa-surface"
+                  class="w-full rounded-xl border py-2.5 pr-10 pl-3.5 text-sm transition focus:border-[#0D6E76] wa-surface"
                 />
                 <button
                   type="button"
@@ -255,15 +306,14 @@ async function handleSubmit(): Promise<void> {
                 enterkeyhint="done"
                 aria-required="true"
                 placeholder="再次输入密码"
-                class="w-full rounded-xl border px-3.5 py-2.5 text-sm transition focus:border-indigo-500 wa-surface"
+                class="w-full rounded-xl border px-3.5 py-2.5 text-sm transition focus:border-[#0D6E76] wa-surface"
               />
             </div>
 
             <button
               type="submit"
               :disabled="authStore.loading"
-              class="mt-2 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold shadow-sm transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60"
-              style="background-color: var(--wa-brand); color: var(--wa-brand-fg)"
+              class="mt-2 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#183153] via-[#0D6E76] to-[#0D6E76] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60"
             >
               <Loader2 v-if="authStore.loading" class="h-4 w-4 animate-spin" aria-hidden="true" />
               <span>{{ authStore.loading ? '注册中...' : '创建账号' }}</span>

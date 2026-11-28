@@ -1,6 +1,6 @@
 export type AgentMode = 'chat' | 'web_app' | 'ppt' | 'deep_research';
 
-export type EventSourceOrigin = 'main' | 'web-builder' | (string & {});
+export type EventSourceOrigin = 'main' | 'web-builder' | 'ppt-maker' | (string & {});
 
 export type SseEventType =
   | 'turn_start'
@@ -73,6 +73,18 @@ export interface ArtifactUpdatePayload {
     siteId?: number;
     canPublish?: boolean;
     error?: string;
+    stage?: 'outline' | 'slide_ready' | 'paused' | 'ready' | string;
+    deckId?: number;
+    deckStatus?: string;
+    deckStage?: string;
+    readyPages?: number;
+    totalPages?: number;
+    slide?: Record<string, unknown>;
+    slideCount?: number;
+    themeId?: string;
+    revision?: number;
+    exportPassed?: boolean;
+    errorMsg?: string;
     [key: string]: unknown;
   };
 }

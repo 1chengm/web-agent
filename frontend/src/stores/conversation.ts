@@ -4,8 +4,11 @@ import * as conversationApi from '@/api/conversation';
 import type { Conversation, ForkConversationRequest } from '@/types/conversation';
 import type { ChatMessage } from '@/types/message';
 import { useAuthStore } from './auth';
+import { usePptStore } from './ppt';
 import { useSiteStore } from './site';
 import { useTurnStore } from './turn';
+
+export type DraftMode = 'chat' | 'web_app' | 'ppt';
 
 export const useConversationStore = defineStore('conversation', () => {
   const conversations = ref<Conversation[]>([]);
@@ -13,7 +16,7 @@ export const useConversationStore = defineStore('conversation', () => {
   const activeConversation = ref<Conversation | null>(null);
   const messages = ref<ChatMessage[]>([]);
   const hasMoreMessages = ref(false);
-  const selectedDraftMode = ref<'chat' | 'web_app'>('chat');
+  const selectedDraftMode = ref<DraftMode>('chat');
   const loadingList = ref(false);
   const loadingDetail = ref(false);
   const loadingMoreMessages = ref(false);
@@ -25,6 +28,7 @@ export const useConversationStore = defineStore('conversation', () => {
 
   const currentMode = computed(() => activeConversation.value?.mode ?? selectedDraftMode.value);
   const isWebAppMode = computed(() => currentMode.value === 'web_app');
+  const isPptMode = computed(() => currentMode.value === 'ppt');
 
   function upsertConversation(conv: Conversation): void {
     const idx = conversations.value.findIndex((c) => c.id === conv.id);
@@ -50,7 +54,7 @@ export const useConversationStore = defineStore('conversation', () => {
     }
   }
 
-  function startNewDraft(mode: 'chat' | 'web_app' = 'chat'): void {
+  function startNewDraft(mode: DraftMode = 'chat'): void {
     _selectionNonce.value += 1;
     useTurnStore().detachStream();
     activeConversationId.value = null;
@@ -61,6 +65,7 @@ export const useConversationStore = defineStore('conversation', () => {
     selectedDraftMode.value = mode;
     error.value = null;
     useSiteStore().resetCanvas();
+    usePptStore().resetCanvas();
   }
 
   async function selectConversation(id: number): Promise<void> {
@@ -76,6 +81,7 @@ export const useConversationStore = defineStore('conversation', () => {
       messages.value = [];
       hasMoreMessages.value = false;
       useSiteStore().resetCanvas();
+      usePptStore().resetCanvas();
     }
 
     try {
@@ -101,6 +107,11 @@ export const useConversationStore = defineStore('conversation', () => {
         detail.site,
         authStore.user?.id ?? null,
       );
+      if (detail.conversation.mode === 'ppt') {
+        void usePptStore().hydrateFromConversation(detail.conversation);
+      } else {
+        usePptStore().resetCanvas();
+      }
 
       // Seamlessly resume in-progress turn stream after page reload
       const turnStore = useTurnStore();
@@ -124,6 +135,7 @@ export const useConversationStore = defineStore('conversation', () => {
       messages.value = [];
       hasMoreMessages.value = false;
       useSiteStore().resetCanvas();
+      usePptStore().resetCanvas();
       error.value = err instanceof Error ? err.message : '加载会话详情失败';
     } finally {
       if (activeConversationId.value === id && _selectionNonce.value === requestNonce) {
@@ -282,6 +294,7 @@ export const useConversationStore = defineStore('conversation', () => {
     loadingMoreMessages.value = false;
     forking.value = false;
     error.value = null;
+    usePptStore().resetCanvas();
   }
 
   return {
@@ -300,6 +313,7 @@ export const useConversationStore = defineStore('conversation', () => {
     selectionNonce,
     currentMode,
     isWebAppMode,
+    isPptMode,
     loadConversations,
     startNewDraft,
     selectConversation,

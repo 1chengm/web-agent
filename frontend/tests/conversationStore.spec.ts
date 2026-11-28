@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { useAuthStore } from '@/stores/auth';
 import { useConversationStore } from '@/stores/conversation';
+import { usePptStore } from '@/stores/ppt';
 import { useSiteStore } from '@/stores/site';
 
 function jsonRes(status: number, body: unknown): Response {
@@ -267,5 +268,68 @@ describe('useConversationStore & conversation API normalizers', () => {
     expect(conflictOk).toBe(false);
     expect(convStore.error).toContain('请先停止后再删除');
     expect(convStore.conversations.map((c) => c.id)).toEqual([11]);
+  });
+
+  it('selectConversation() hydrates PptStore for ppt conversations and startNewDraft() resets it', async () => {
+    const convStore = useConversationStore();
+    const pptStore = usePptStore();
+
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url.endsWith('/api/chat/conversations/77')) {
+        return Promise.resolve(
+          jsonRes(200, {
+            conversation: { id: 77, mode: 'ppt', title: '年度产品发布 PPT' },
+            latestArtifact: null,
+            site: null,
+          }),
+        );
+      }
+      if (url.includes('/api/chat/conversations/77/messages')) {
+        return Promise.resolve(jsonRes(200, { items: [], hasMore: false }));
+      }
+      if (url.endsWith('/api/ppt/themes')) {
+        return Promise.resolve(jsonRes(200, { code: 0, data: [] }));
+      }
+      if (url.endsWith('/api/ppt/by-conversation/77')) {
+        return Promise.resolve(
+          jsonRes(200, {
+            code: 0,
+            data: {
+              id: 801,
+              conversationId: 77,
+              artifactId: 99,
+              title: '年度产品发布 PPT',
+              themeId: 'editorial',
+              status: 'READY',
+              stage: 'RENDER',
+              revision: 2,
+              outline: null,
+              slides: [
+                {
+                  pageIndex: 1,
+                  title: '发布亮点',
+                  status: 'READY',
+                  layoutTree: { type: 'block', blockId: 'b1' },
+                  blocks: [{ id: 'b1', type: 'text', text: '欢迎来到年度发布会' }],
+                },
+              ],
+            },
+          }),
+        );
+      }
+      return Promise.resolve(jsonRes(404, {}));
+    });
+
+    await convStore.selectConversation(77);
+    await vi.waitFor(() => {
+      expect(pptStore.isCanvasOpen).toBe(true);
+      expect(pptStore.deck?.id).toBe(801);
+    });
+
+    convStore.startNewDraft('ppt');
+    expect(convStore.selectedDraftMode).toBe('ppt');
+    expect(pptStore.isCanvasOpen).toBe(false);
+    expect(pptStore.deck).toBeNull();
   });
 });

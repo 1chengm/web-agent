@@ -1,0 +1,183 @@
+[
+  {
+    "id": "cover",
+    "name": "封面页",
+    "description": "主标题 + 副标题/汇报信息",
+    "layoutTree": {
+      "type": "column",
+      "gapPt": 18.0,
+      "ratios": [2.2, 1.0],
+      "children": [
+        {"type": "block", "blockId": "hero"},
+        {"type": "block", "blockId": "meta"}
+      ]
+    }
+  },
+  {
+    "id": "single-bullets",
+    "name": "单栏要点",
+    "description": "聚焦单一核心主题的要点列表",
+    "layoutTree": {
+      "type": "block",
+      "blockId": "main"
+    }
+  },
+  {
+    "id": "two-column",
+    "name": "双栏对比",
+    "description": "左右等宽双栏卡片，适合对比分析或优缺点展示",
+    "layoutTree": {
+      "type": "row",
+      "gapPt": 20.0,
+      "ratios": [1.0, 1.0],
+      "children": [
+        {"type": "block", "blockId": "left"},
+        {"type": "block", "blockId": "right"}
+      ]
+    }
+  },
+  {
+    "id": "three-column",
+    "name": "三栏卡片",
+    "description": "三列均分布局，适合三大支柱、模块或阶段",
+    "layoutTree": {
+      "type": "row",
+      "gapPt": 16.0,
+      "ratios": [1.0, 1.0, 1.0],
+      "children": [
+        {"type": "block", "blockId": "col1"},
+        {"type": "block", "blockId": "col2"},
+        {"type": "block", "blockId": "col3"}
+      ]
+    }
+  },
+  {
+    "id": "kpi-row-body",
+    "name": "顶部三KPI + 下方说明",
+    "description": "顶部核心指标横排，下方业务解读",
+    "layoutTree": {
+      "type": "column",
+      "gapPt": 16.0,
+      "ratios": [1.0, 1.8],
+      "children": [
+        {
+          "type": "row",
+          "gapPt": 16.0,
+          "ratios": [1.0, 1.0, 1.0],
+          "children": [
+            {"type": "block", "blockId": "kpi1"},
+            {"type": "block", "blockId": "kpi2"},
+            {"type": "block", "blockId": "kpi3"}
+          ]
+        },
+        {"type": "block", "blockId": "body"}
+      ]
+    }
+  },
+  {
+    "id": "chart-left-insights",
+    "name": "左图右文（数据图表）",
+    "description": "左侧原生图表，右侧核心洞察要点",
+    "layoutTree": {
+      "type": "row",
+      "gapPt": 20.0,
+      "ratios": [1.45, 1.0],
+      "children": [
+        {"type": "block", "blockId": "chart"},
+        {"type": "block", "blockId": "insights"}
+      ]
+    }
+  },
+  {
+    "id": "text-left-chart",
+    "name": "左文右图（数据图表）",
+    "description": "左侧核心结论，右侧原生数据图表",
+    "layoutTree": {
+      "type": "row",
+      "gapPt": 20.0,
+      "ratios": [1.0, 1.45],
+      "children": [
+        {"type": "block", "blockId": "insights"},
+        {"type": "block", "blockId": "chart"}
+      ]
+    }
+  },
+  {
+    "id": "table-full",
+    "name": "全宽表格",
+    "description": "适合多维度对比矩阵或计划清单",
+    "layoutTree": {
+      "type": "column",
+      "gapPt": 12.0,
+      "ratios": [3.2, 0.8],
+      "children": [
+        {"type": "block", "blockId": "table"},
+        {"type": "block", "blockId": "note"}
+      ]
+    }
+  },
+  {
+    "id": "image-right",
+    "name": "左文右配图",
+    "description": "左侧结构化要点，右侧配图/视觉示意区域",
+    "layoutTree": {
+      "type": "row",
+      "gapPt": 20.0,
+      "ratios": [1.2, 1.0],
+      "children": [
+        {"type": "block", "blockId": "content"},
+        {"type": "block", "blockId": "visual"}
+      ]
+    }
+  },
+  {
+    "id": "image-left",
+    "name": "左配图右文",
+    "description": "左侧配图视觉，右侧结构化说明",
+    "layoutTree": {
+      "type": "row",
+      "gapPt": 20.0,
+      "ratios": [1.0, 1.2],
+      "children": [
+        {"type": "block", "blockId": "visual"},
+        {"type": "block", "blockId": "content"}
+      ]
+    }
+  },
+  {
+    "id": "timeline",
+    "name": "里程碑时间线",
+    "description": "纵向或阶段推进路线图与底部总结",
+    "layoutTree": {
+      "type": "column",
+      "gapPt": 14.0,
+      "ratios": [2.4, 1.0],
+      "children": [
+        {"type": "block", "blockId": "timeline"},
+        {"type": "block", "blockId": "callout"}
+      ]
+    }
+  },
+  {
+    "id": "summary-callout",
+    "name": "总结与行动项",
+    "description": "上方核心结论高亮卡片 + 下方左右行动清单",
+    "layoutTree": {
+      "type": "column",
+      "gapPt": 16.0,
+      "ratios": [1.0, 1.8],
+      "children": [
+        {"type": "block", "blockId": "callout"},
+        {
+          "type": "row",
+          "gapPt": 18.0,
+          "ratios": [1.0, 1.0],
+          "children": [
+            {"type": "block", "blockId": "action1"},
+            {"type": "block", "blockId": "action2"}
+          ]
+        }
+      ]
+    }
+  }
+]

@@ -4,22 +4,30 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.mcc.webagent.common.constant.ChatConstant;
 import com.mcc.webagent.common.enums.AgentModeEnum;
+import com.mcc.webagent.common.enums.ArtifactKindEnum;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.enums.EventSourceEnum;
 import com.mcc.webagent.common.enums.FinishReasonEnum;
 import com.mcc.webagent.common.enums.MessageBlockTypeEnum;
 import com.mcc.webagent.common.enums.MessageRoleEnum;
+import com.mcc.webagent.common.enums.PptDeckStatusEnum;
+import com.mcc.webagent.common.enums.PptSlideStatusEnum;
 import com.mcc.webagent.common.enums.ToolCallStatusEnum;
 import com.mcc.webagent.common.enums.TurnStatusEnum;
 import com.mcc.webagent.common.exception.BusinessException;
+import com.mcc.webagent.mapper.ArtifactMapper;
 import com.mcc.webagent.mapper.ChatConversationMapper;
 import com.mcc.webagent.mapper.ChatMessageMapper;
 import com.mcc.webagent.mapper.ChatTurnMapper;
+import com.mcc.webagent.mapper.PptDeckMapper;
 import com.mcc.webagent.mapper.ToolCallLogMapper;
 import com.mcc.webagent.model.dto.ConversationDTO;
+import com.mcc.webagent.model.dto.PptSlideDTO;
+import com.mcc.webagent.model.po.ArtifactPO;
 import com.mcc.webagent.model.po.ChatConversationPO;
 import com.mcc.webagent.model.po.ChatMessagePO;
 import com.mcc.webagent.model.po.ChatTurnPO;
+import com.mcc.webagent.model.po.PptDeckPO;
 import com.mcc.webagent.model.po.ToolCallLogPO;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
@@ -58,9 +66,12 @@ public class TurnPersistenceManager {
     private final ChatTurnMapper turnMapper;
     private final ChatMessageMapper messageMapper;
     private final ToolCallLogMapper toolCallLogMapper;
+    private final ArtifactMapper artifactMapper;
+    private final PptDeckMapper pptDeckMapper;
 
     /**
-     * 应用就绪后将进程重启前残留的 RUNNING 轮次标记为 ERROR。
+     * 应用就绪后将进程重启前残留的 RUNNING 轮次标记为 ERROR，
+     * 并同步将孤儿 {@code ppt_deck.status = 'RUNNING'} 按进度收敛为 {@code PAUSED} / {@code OUTLINE_DRAFT} / {@code FAILED}。
      */
     @EventListener(ApplicationReadyEvent.class)
     public void reconcileOrphanTurns() {
@@ -76,6 +87,101 @@ public class TurnPersistenceManager {
         } catch (Exception e) {
             logger.warn("启动自愈清理孤儿轮次失败：{}", e.getMessage());
         }
+        reconcileOrphanPptDecks();
+    }
+
+    private void reconcileOrphanPptDecks() {
+        if (pptDeckMapper == null) {
+            return;
+        }
+        try {
+            List<PptDeckPO> runningDecks = pptDeckMapper.selectList(
+                    new LambdaQueryWrapper<PptDeckPO>()
+                            .eq(PptDeckPO::getStatus, PptDeckStatusEnum.RUNNING.getCode()));
+            if (runningDecks == null || runningDecks.isEmpty()) {
+                return;
+            }
+            OffsetDateTime now = OffsetDateTime.now();
+            for (PptDeckPO deck : runningDecks) {
+                boolean hasGeneratedSlides = hasGeneratedSlides(deck.getSlidesJson());
+                boolean hasOutline = deck.getOutlineJson() != null
+                        && deck.getOutlineJson().getSlides() != null
+                        && !deck.getOutlineJson().getSlides().isEmpty();
+
+                PptDeckStatusEnum nextStatus;
+                String nextError = null;
+                if (hasGeneratedSlides) {
+                    nextStatus = PptDeckStatusEnum.PAUSED;
+                } else if (hasOutline) {
+                    nextStatus = PptDeckStatusEnum.OUTLINE_DRAFT;
+                } else {
+                    nextStatus = PptDeckStatusEnum.FAILED;
+                    nextError = RESTART_ERROR_CODE;
+                }
+                pptDeckMapper.update(null, new LambdaUpdateWrapper<PptDeckPO>()
+                        .eq(PptDeckPO::getId, deck.getId())
+                        .eq(PptDeckPO::getStatus, PptDeckStatusEnum.RUNNING.getCode())
+                        .set(PptDeckPO::getStatus, nextStatus.getCode())
+                        .set(PptDeckPO::getErrorMsg, nextError)
+                        .set(PptDeckPO::getUpdatedAt, now));
+            }
+            logger.warn("已将 {} 个因进程重启滞留 RUNNING 的 ppt_deck 完成状态自愈", runningDecks.size());
+        } catch (Exception e) {
+            logger.warn("启动自愈清理孤儿 ppt_deck 失败：{}", e.getMessage());
+        }
+    }
+
+    private static boolean hasGeneratedSlides(List<PptSlideDTO> slides) {
+        if (slides == null || slides.isEmpty()) {
+            return false;
+        }
+        for (PptSlideDTO slide : slides) {
+            if (slide != null && (PptSlideStatusEnum.READY.matches(slide.getStatus())
+                    || PptSlideStatusEnum.FALLBACK.matches(slide.getStatus()))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 校验本轮挂载的上传附件均属于当前用户且 {@code kind == 'upload'}，
+     * 禁止盗用已绑定其他会话的附件，并将草稿态上传（{@code conversation_id == null}）原地回填至当前会话。
+     */
+    public List<Long> validateAndBindUploadAttachments(
+            Long userId, Long conversationId, List<Long> attachmentIds) {
+        if (attachmentIds == null || attachmentIds.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<Long> bound = new java.util.ArrayList<>(attachmentIds.size());
+        for (Long artifactId : attachmentIds) {
+            if (artifactId == null || artifactId <= 0L || bound.contains(artifactId)) {
+                continue;
+            }
+            ArtifactPO artifact = artifactMapper.selectById(artifactId);
+            if (artifact == null) {
+                throw BusinessException.notFound("上传附件不存在：" + artifactId);
+            }
+            if (!Objects.equals(userId, artifact.getUserId())) {
+                throw BusinessException.forbidden("无权引用他人上传的附件：" + artifactId);
+            }
+            if (!ArtifactKindEnum.UPLOAD.getCode().equals(artifact.getKind())) {
+                throw BusinessException.forbidden("仅允许引用用户上传类附件：" + artifactId);
+            }
+            if (artifact.getConversationId() != null
+                    && !Objects.equals(artifact.getConversationId(), conversationId)) {
+                throw BusinessException.forbidden("该附件已绑定其他会话，禁止跨会话引用：" + artifactId);
+            }
+            if (artifact.getConversationId() == null) {
+                artifactMapper.update(null, new LambdaUpdateWrapper<ArtifactPO>()
+                        .eq(ArtifactPO::getId, artifactId)
+                        .eq(ArtifactPO::getUserId, userId)
+                        .isNull(ArtifactPO::getConversationId)
+                        .set(ArtifactPO::getConversationId, conversationId));
+            }
+            bound.add(artifactId);
+        }
+        return bound;
     }
 
     /**

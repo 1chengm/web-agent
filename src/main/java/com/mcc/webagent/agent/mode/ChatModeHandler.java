@@ -2,25 +2,13 @@ package com.mcc.webagent.agent.mode;
 
 import com.mcc.webagent.agent.SharedUserMemoryStore;
 import com.mcc.webagent.agent.config.ModelFactory;
-import com.mcc.webagent.agent.event.AgentEventMapper;
 import com.mcc.webagent.common.enums.AgentModeEnum;
-import com.mcc.webagent.common.enums.EventSourceEnum;
-import com.mcc.webagent.common.enums.ModelSlotEnum;
 import com.mcc.webagent.config.WebAgentProperties;
-import io.agentscope.core.agent.AgentRun;
-import io.agentscope.core.agent.RuntimeContext;
-import io.agentscope.core.event.AgentEvent;
-import io.agentscope.core.message.Msg;
-import io.agentscope.core.message.MsgRole;
 import io.agentscope.harness.agent.DistributedStore;
-import io.agentscope.harness.agent.HarnessAgent;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
-import java.util.List;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 /**
@@ -80,37 +68,6 @@ public class ChatModeHandler extends AbstractHarnessModeHandler {
 
     @Override
     public void execute(TurnExecutionContext ctx, Consumer<TurnExecutionHandle> onHandleReady) {
-        HarnessAgent agent = getOrCreateAgent();
-        RuntimeContext runtimeContext = RuntimeContext.builder()
-                .userId(String.valueOf(ctx.userId()))
-                .sessionId(ctx.sessionId())
-                .build();
-        runtimeContext.put(AgentEventMapper.class, ctx.eventMapper());
-
-        Msg inputMsg = Msg.builder()
-                .role(MsgRole.USER)
-                .textContent(ctx.userContent())
-                .build();
-
-        AgentRun<AgentEvent> run = agent.prepareRun(List.of(inputMsg), runtimeContext);
-        if (onHandleReady != null) {
-            onHandleReady.accept(() -> {
-                ctx.stopRequested().set(true);
-                run.interrupt();
-                agent.interrupt(runtimeContext);
-                CompletableFuture.delayedExecutor(CANCEL_FALLBACK_DELAY_MS, TimeUnit.MILLISECONDS)
-                        .execute(run::cancel);
-            });
-        }
-
-        run.stream()
-                .doOnNext(event -> {
-                    if (ctx.stopRequested().get()) {
-                        run.interrupt();
-                        return;
-                    }
-                    ctx.eventMapper().handleAgentEvent(event, EventSourceEnum.MAIN, ModelSlotEnum.CHAT);
-                })
-                .blockLast();
+        executeHarnessRun(ctx, ctx.userContent(), null, null, onHandleReady);
     }
 }

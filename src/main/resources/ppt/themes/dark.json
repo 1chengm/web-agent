@@ -1,0 +1,28 @@
+{
+  "id": "dark",
+  "name": "深蓝科技",
+  "description": "深邃午夜底色配青碧荧光强调色，适合技术分享、AI 产品发布与数据大屏",
+  "palette": {
+    "background": "#0E1520",
+    "surface": "#16202E",
+    "ink": "#F2F5F8",
+    "inkSoft": "#BFCBD9",
+    "inkMuted": "#7C8CA0",
+    "accent": "#4FD1C5",
+    "accentSoft": "#1B3A3C",
+    "line": "#243343",
+    "lineStrong": "#3A4C61",
+    "chartSeries": ["#4FD1C5", "#63A4FF", "#F6C177", "#C792EA", "#7BD88F", "#FF8B7B"]
+  },
+  "fonts": {
+    "displayWeb": "'Inter', 'PingFang SC', 'Microsoft YaHei', sans-serif",
+    "bodyWeb": "'Inter', 'PingFang SC', 'Microsoft YaHei', sans-serif",
+    "pptxLatin": "Arial",
+    "pptxEastAsian": "微软雅黑"
+  },
+  "shape": {
+    "radiusPt": 8.0,
+    "borderWidthPt": 1.0,
+    "bulletMarker": "dot"
+  }
+}

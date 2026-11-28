@@ -21,7 +21,12 @@ public enum ModelSlotEnum {
     /**
      * 长期记忆提取与会话派生摘要轻量模型槽位。
      */
-    MEMORY("memory");
+    MEMORY("memory"),
+
+    /**
+     * PPT 大纲规划与逐页内容生成模型槽位。
+     */
+    PPT("ppt");
 
     private final String code;
 

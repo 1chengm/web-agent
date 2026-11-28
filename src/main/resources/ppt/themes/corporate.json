@@ -1,0 +1,28 @@
+{
+  "id": "corporate",
+  "name": "商务钴蓝",
+  "description": "清朗白底与深海钴蓝主色，适合年度总结、管理层汇报与融资路演",
+  "palette": {
+    "background": "#F8FAFC",
+    "surface": "#FFFFFF",
+    "ink": "#0F172A",
+    "inkSoft": "#334155",
+    "inkMuted": "#64748B",
+    "accent": "#1D4ED8",
+    "accentSoft": "#DBEAFE",
+    "line": "#E2E8F0",
+    "lineStrong": "#CBD5E1",
+    "chartSeries": ["#1D4ED8", "#0EA5E9", "#10B981", "#F59E0B", "#6366F1", "#64748B"]
+  },
+  "fonts": {
+    "displayWeb": "'Inter', 'PingFang SC', 'Microsoft YaHei', sans-serif",
+    "bodyWeb": "'Inter', 'PingFang SC', 'Microsoft YaHei', sans-serif",
+    "pptxLatin": "Calibri",
+    "pptxEastAsian": "微软雅黑"
+  },
+  "shape": {
+    "radiusPt": 8.0,
+    "borderWidthPt": 1.0,
+    "bulletMarker": "dot"
+  }
+}

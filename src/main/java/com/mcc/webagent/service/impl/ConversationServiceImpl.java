@@ -13,10 +13,12 @@ import com.mcc.webagent.common.util.BeanCopyUtils;
 import com.mcc.webagent.common.util.SitePathUtils;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.manager.AgentStateManager;
+import com.mcc.webagent.manager.ObjectStorageManager;
 import com.mcc.webagent.mapper.ArtifactMapper;
 import com.mcc.webagent.mapper.ChatConversationMapper;
 import com.mcc.webagent.mapper.ChatMessageMapper;
 import com.mcc.webagent.mapper.ChatTurnMapper;
+import com.mcc.webagent.mapper.PptDeckMapper;
 import com.mcc.webagent.mapper.SiteMapper;
 import com.mcc.webagent.model.dto.ConversationDTO;
 import com.mcc.webagent.model.dto.SiteDTO;
@@ -26,6 +28,7 @@ import com.mcc.webagent.model.po.ArtifactPO;
 import com.mcc.webagent.model.po.ChatConversationPO;
 import com.mcc.webagent.model.po.ChatMessagePO;
 import com.mcc.webagent.model.po.ChatTurnPO;
+import com.mcc.webagent.model.po.PptDeckPO;
 import com.mcc.webagent.model.po.SitePO;
 import com.mcc.webagent.model.request.CreateConversationRequest;
 import com.mcc.webagent.model.request.ForkConversationRequest;
@@ -41,8 +44,10 @@ import com.mcc.webagent.service.SiteService;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
+import java.io.InputStream;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -72,9 +77,11 @@ public class ConversationServiceImpl implements ConversationService {
     private final ChatTurnMapper turnMapper;
     private final ArtifactMapper artifactMapper;
     private final SiteMapper siteMapper;
+    private final PptDeckMapper pptDeckMapper;
     private final SiteService siteService;
     private final WebAgentProperties properties;
     private final AgentStateManager agentStateManager;
+    private final ObjectProvider<ObjectStorageManager> storageManagerProvider;
 
     @Override
     public ConversationVO createConversation(Long userId, CreateConversationRequest request) {
@@ -190,9 +197,16 @@ public class ConversationServiceImpl implements ConversationService {
 
         Integer sliceLimit = resolveForkSliceLimit(messagesToClone);
 
-        String suffix = crossMode
-                ? (targetMode == AgentModeEnum.WEB_APP ? "（应用）" : "（对话）")
-                : "（分支）";
+        String suffix;
+        if (crossMode) {
+            suffix = switch (targetMode) {
+                case WEB_APP -> "（应用）";
+                case PPT -> "（PPT）";
+                default -> "（对话）";
+            };
+        } else {
+            suffix = "（分支）";
+        }
         String baseTitle = source.getTitle() != null && !source.getTitle().isBlank()
                 ? source.getTitle()
                 : ChatConstant.DEFAULT_CONVERSATION_TITLE;
@@ -233,6 +247,8 @@ public class ConversationServiceImpl implements ConversationService {
         if (targetMode == AgentModeEnum.WEB_APP) {
             SiteDTO siteDTO = siteService.createForConversation(userId, forked.getId(), forkedTitle);
             siteId = siteDTO.getId();
+        } else if (!crossMode && targetMode == AgentModeEnum.PPT) {
+            clonePptDeckForFork(userId, source.getId(), forked.getId());
         }
         return toConversationVO(forked, siteId);
     }
@@ -389,7 +405,108 @@ public class ConversationServiceImpl implements ConversationService {
         return convPO;
     }
 
+    private void clonePptDeckForFork(Long userId, Long sourceConversationId, Long forkedConversationId) {
+        if (pptDeckMapper == null) {
+            return;
+        }
+        PptDeckPO sourceDeck = pptDeckMapper.selectOne(new LambdaQueryWrapper<PptDeckPO>()
+                .eq(PptDeckPO::getConversationId, sourceConversationId)
+                .last("LIMIT 1"));
+        if (sourceDeck == null) {
+            return;
+        }
+
+        OffsetDateTime now = OffsetDateTime.now();
+        PptDeckPO copiedDeck = new PptDeckPO();
+        copiedDeck.setUserId(userId);
+        copiedDeck.setConversationId(forkedConversationId);
+        copiedDeck.setArtifactId(null);
+        copiedDeck.setTitle(sourceDeck.getTitle());
+        copiedDeck.setThemeId(sourceDeck.getThemeId());
+        copiedDeck.setStatus(sourceDeck.getStatus());
+        copiedDeck.setStage(sourceDeck.getStage());
+        copiedDeck.setErrorMsg(sourceDeck.getErrorMsg());
+        copiedDeck.setOutlineJson(sourceDeck.getOutlineJson());
+        copiedDeck.setSlidesJson(sourceDeck.getSlidesJson() != null ? new ArrayList<>(sourceDeck.getSlidesJson()) : Collections.emptyList());
+        copiedDeck.setSourceSummary(sourceDeck.getSourceSummary() != null ? new ArrayList<>(sourceDeck.getSourceSummary()) : Collections.emptyList());
+        copiedDeck.setRevision(1);
+        copiedDeck.setCreatedAt(now);
+        copiedDeck.setUpdatedAt(now);
+        pptDeckMapper.insert(copiedDeck);
+
+        if (sourceDeck.getArtifactId() == null || artifactMapper == null) {
+            return;
+        }
+        ArtifactPO srcArtifact = artifactMapper.selectById(sourceDeck.getArtifactId());
+        if (srcArtifact == null) {
+            return;
+        }
+
+        ArtifactPO newArtifact = new ArtifactPO();
+        newArtifact.setUserId(userId);
+        newArtifact.setConversationId(forkedConversationId);
+        newArtifact.setTurnId(null);
+        newArtifact.setSiteId(null);
+        newArtifact.setKind(srcArtifact.getKind());
+        newArtifact.setStatus(srcArtifact.getStatus());
+        newArtifact.setTitle(srcArtifact.getTitle());
+        newArtifact.setFilename(srcArtifact.getFilename());
+        newArtifact.setContentType(srcArtifact.getContentType());
+        newArtifact.setCreatedAt(now);
+
+        Map<String, Object> newMeta = new LinkedHashMap<>(8);
+        if (srcArtifact.getMeta() != null) {
+            newMeta.putAll(srcArtifact.getMeta());
+        }
+        newMeta.put("deckId", copiedDeck.getId());
+        newMeta.put("revision", 1);
+        newArtifact.setMeta(newMeta);
+
+        boolean hasReadyBinary = ArtifactStatusEnum.READY.getDbCode().equals(srcArtifact.getStatus())
+                && srcArtifact.getObjectKey() != null
+                && !srcArtifact.getObjectKey().isBlank();
+        if (hasReadyBinary) {
+            ObjectStorageManager storageManager = storageManagerProvider != null
+                    ? storageManagerProvider.getIfAvailable()
+                    : null;
+            if (storageManager == null) {
+                throw BusinessException.of(ErrorCodeEnum.STORAGE_UNAVAILABLE);
+            }
+            String bucket = (srcArtifact.getBucket() != null && !srcArtifact.getBucket().isBlank())
+                    ? srcArtifact.getBucket()
+                    : (properties != null ? properties.getMinio().getBucket() : "web-agent");
+            String dstKey = "ppt/" + userId + "/" + copiedDeck.getId() + "/v1.pptx";
+            long sizeBytes = srcArtifact.getSizeBytes() != null ? srcArtifact.getSizeBytes() : -1L;
+            String contentType = srcArtifact.getContentType() != null
+                    ? srcArtifact.getContentType()
+                    : "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+            try (InputStream in = storageManager.getObject(bucket, srcArtifact.getObjectKey())) {
+                storageManager.putObject(bucket, dstKey, in, sizeBytes, contentType);
+            } catch (BusinessException e) {
+                throw e;
+            } catch (Exception e) {
+                throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "复制 PPT 产物失败：" + e.getMessage(), e);
+            }
+            newArtifact.setBucket(bucket);
+            newArtifact.setObjectKey(dstKey);
+            newArtifact.setSizeBytes(srcArtifact.getSizeBytes());
+            newArtifact.setSha256(srcArtifact.getSha256());
+        }
+
+        artifactMapper.insert(newArtifact);
+        copiedDeck.setArtifactId(newArtifact.getId());
+        pptDeckMapper.update(null, new LambdaUpdateWrapper<PptDeckPO>()
+                .eq(PptDeckPO::getId, copiedDeck.getId())
+                .set(PptDeckPO::getArtifactId, newArtifact.getId()));
+    }
+
     private LatestArtifactVO loadLatestArtifact(ChatConversationPO convPO, SiteDTO siteDTO) {
+        if (artifactMapper == null) {
+            return null;
+        }
+        if (AgentModeEnum.PPT.matches(convPO.getMode())) {
+            return loadLatestPptArtifact(convPO);
+        }
         List<ArtifactPO> artifacts = artifactMapper.selectList(
                 new LambdaQueryWrapper<ArtifactPO>()
                         .eq(ArtifactPO::getConversationId, convPO.getId())
@@ -434,6 +551,55 @@ public class ConversationServiceImpl implements ConversationService {
         vo.setVersion(version);
         vo.setPreviewUrl(previewUrl);
         vo.setDownloadUrl(null);
+        vo.setMeta(meta);
+        return vo;
+    }
+
+    private LatestArtifactVO loadLatestPptArtifact(ChatConversationPO convPO) {
+        List<ArtifactPO> artifacts = artifactMapper.selectList(
+                new LambdaQueryWrapper<ArtifactPO>()
+                        .eq(ArtifactPO::getConversationId, convPO.getId())
+                        .eq(ArtifactPO::getKind, ArtifactKindEnum.PPT_FILE.getCode())
+                        .in(ArtifactPO::getStatus, List.of(
+                                ArtifactStatusEnum.GENERATING.getDbCode(),
+                                ArtifactStatusEnum.READY.getDbCode()))
+                        .orderByDesc(ArtifactPO::getCreatedAt)
+                        .orderByDesc(ArtifactPO::getId)
+                        .last("LIMIT 1"));
+        if (artifacts.isEmpty()) {
+            return null;
+        }
+        ArtifactPO artifactPO = artifacts.get(0);
+        LatestArtifactVO vo = BeanCopyUtils.copy(artifactPO, LatestArtifactVO::new);
+        vo.setArtifactId(artifactPO.getId());
+        vo.setKind(ArtifactKindEnum.PPT.getCode());
+        vo.setStatus(artifactPO.getStatus() != null ? artifactPO.getStatus() : ArtifactStatusEnum.GENERATING.getDbCode());
+
+        Map<String, Object> meta = new LinkedHashMap<>(8);
+        if (artifactPO.getMeta() != null) {
+            meta.putAll(artifactPO.getMeta());
+        }
+        if (pptDeckMapper != null) {
+            PptDeckPO deck = pptDeckMapper.selectOne(new LambdaQueryWrapper<PptDeckPO>()
+                    .eq(PptDeckPO::getConversationId, convPO.getId())
+                    .last("LIMIT 1"));
+            if (deck != null) {
+                meta.put("deckId", deck.getId());
+                meta.put("deckStatus", deck.getStatus());
+                meta.put("stage", deck.getStage());
+                meta.put("themeId", deck.getThemeId());
+                meta.put("revision", deck.getRevision());
+                vo.setVersion(deck.getRevision());
+            }
+        }
+        if (vo.getVersion() == null && meta.get("revision") instanceof Number n) {
+            vo.setVersion(n.intValue());
+        }
+        vo.setSiteId(null);
+        vo.setPreviewUrl(null);
+        vo.setDownloadUrl(ArtifactStatusEnum.READY.getDbCode().equals(artifactPO.getStatus())
+                ? "/api/artifacts/" + artifactPO.getId() + "/download"
+                : null);
         vo.setMeta(meta);
         return vo;
     }

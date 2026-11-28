@@ -17,12 +17,12 @@ import {
 } from 'lucide-vue-next';
 import BrandLogo from '@/components/BrandLogo.vue';
 import { useAuthStore } from '@/stores/auth';
-import { useConversationStore } from '@/stores/conversation';
+import { type DraftMode, useConversationStore } from '@/stores/conversation';
 import type { Conversation } from '@/types/conversation';
 import type { AgentMode } from '@/types/sse';
 
 const emit = defineEmits<{
-  (e: 'new-draft', mode: 'chat' | 'web_app'): void;
+  (e: 'new-draft', mode: DraftMode): void;
   (e: 'select-conversation', id: number): void;
   (e: 'deleted-conversation', payload: { id: number; wasActive: boolean }): void;
   (e: 'logout'): void;
@@ -633,7 +633,13 @@ function modeIcon(mode: AgentMode) {
                 <component
                   :is="modeIcon(conv.mode)"
                   class="h-3.5 w-3.5 shrink-0"
-                  :class="conv.mode === 'web_app' ? 'text-emerald-500' : 'opacity-65'"
+                  :class="
+                    conv.mode === 'web_app'
+                      ? 'text-emerald-500'
+                      : conv.mode === 'ppt'
+                        ? 'text-amber-500'
+                        : 'opacity-65'
+                  "
                   aria-hidden="true"
                 />
                 <span class="min-w-0 flex-1 truncate">{{ conv.title }}</span>

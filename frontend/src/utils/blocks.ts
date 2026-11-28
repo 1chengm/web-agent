@@ -342,6 +342,7 @@ export function resolveSubAgentFromTool(
 
 export function getSubAgentDisplayName(source: EventSourceOrigin): string {
   if (source === 'web-builder') return 'Web 构建 Sub-Agent';
+  if (source === 'ppt-maker') return 'PPT 制作引擎';
   if (source === 'main') return '主 Agent';
   return `${source} Sub-Agent`;
 }
@@ -527,6 +528,49 @@ export function describeToolCall(block: ToolCallBlock): ToolDisplayInfo {
       icon: 'memory',
       isSubAgentActivator: false,
       readableContent: cleaned || undefined,
+    };
+  }
+
+  if (lower === 'generate_ppt_outline') {
+    const topic = readStringArg(args, ['topic', 'title', 'prompt']);
+    return {
+      label: '规划 PPT 结构大纲',
+      target: topic ? truncateText(topic, 40) : undefined,
+      files: [],
+      icon: 'files',
+      isSubAgentActivator: false,
+    };
+  }
+
+  if (lower === 'generate_ppt_deck') {
+    return {
+      label: '并发生成全部幻灯片并导出',
+      target: undefined,
+      files: [],
+      icon: 'files',
+      isSubAgentActivator: false,
+    };
+  }
+
+  if (lower === 'edit_ppt_slide') {
+    const page = args?.pageIndex != null ? `第 ${args.pageIndex} 页` : undefined;
+    return {
+      label: '改写指定幻灯片页面',
+      target: page,
+      files: [],
+      icon: 'edit',
+      isSubAgentActivator: false,
+    };
+  }
+
+  if (lower === 'switch_ppt_theme') {
+    const theme = readStringArg(args, ['themeId', 'theme']);
+    return {
+      label: '切换 PPT 视觉主题',
+      target: theme || undefined,
+      files: [],
+      icon: 'edit',
+      isSubAgentActivator: false,
     };
   }
 

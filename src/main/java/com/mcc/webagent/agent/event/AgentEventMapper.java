@@ -315,7 +315,8 @@ public class AgentEventMapper {
         data.put("meta", safeMeta);
         publisher.publish(turnId, SseEventTypeEnum.ARTIFACT_UPDATE, data);
 
-        if (status.isTerminal()) {
+        boolean shouldPersist = status.isTerminal() || "outline".equals(safeMeta.get("stage"));
+        if (shouldPersist) {
             synchronized (blocks) {
                 Map<String, Object> block = new LinkedHashMap<>(16);
                 block.put("type", MessageBlockTypeEnum.ARTIFACT.getCode());
@@ -328,7 +329,23 @@ public class AgentEventMapper {
                 block.put("previewUrl", previewUrl);
                 block.put("downloadUrl", downloadUrl);
                 block.put("meta", safeMeta);
-                blocks.add(block);
+
+                int existingIndex = -1;
+                if (artifactId != null) {
+                    for (int i = 0; i < blocks.size(); i++) {
+                        Map<String, Object> candidate = blocks.get(i);
+                        if (MessageBlockTypeEnum.ARTIFACT.matches(candidate.get("type"))
+                                && artifactId.equals(candidate.get("artifactId"))) {
+                            existingIndex = i;
+                            break;
+                        }
+                    }
+                }
+                if (existingIndex >= 0) {
+                    blocks.set(existingIndex, block);
+                } else {
+                    blocks.add(block);
+                }
             }
         }
     }

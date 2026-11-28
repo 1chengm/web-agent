@@ -4,17 +4,29 @@ import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.mcc.webagent.common.enums.ArtifactKindEnum;
+import com.mcc.webagent.common.enums.ArtifactStatusEnum;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
+import com.mcc.webagent.common.enums.PptDeckStatusEnum;
+import com.mcc.webagent.common.enums.PptStageEnum;
 import com.mcc.webagent.common.exception.BusinessException;
+import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.manager.AgentStateManager;
+import com.mcc.webagent.manager.ObjectStorageManager;
+import com.mcc.webagent.mapper.ArtifactMapper;
 import com.mcc.webagent.mapper.ChatConversationMapper;
 import com.mcc.webagent.mapper.ChatMessageMapper;
 import com.mcc.webagent.mapper.ChatTurnMapper;
+import com.mcc.webagent.mapper.PptDeckMapper;
+import com.mcc.webagent.model.dto.PptOutlineDTO;
 import com.mcc.webagent.model.dto.SiteDTO;
+import com.mcc.webagent.model.po.ArtifactPO;
 import com.mcc.webagent.model.po.ChatConversationPO;
 import com.mcc.webagent.model.po.ChatMessagePO;
 import com.mcc.webagent.model.po.ChatTurnPO;
+import com.mcc.webagent.model.po.PptDeckPO;
 import com.mcc.webagent.model.request.ForkConversationRequest;
+import com.mcc.webagent.model.vo.ConversationDetailVO;
 import com.mcc.webagent.model.vo.ConversationVO;
 import com.mcc.webagent.service.SiteService;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
@@ -23,7 +35,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
+import org.springframework.beans.factory.ObjectProvider;
 
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -50,6 +65,9 @@ class ConversationServiceImplTest {
     private ChatConversationMapper conversationMapper;
     private ChatMessageMapper messageMapper;
     private ChatTurnMapper turnMapper;
+    private ArtifactMapper artifactMapper;
+    private PptDeckMapper pptDeckMapper;
+    private ObjectStorageManager storageManager;
     private SiteService siteService;
     private AgentStateManager agentStateManager;
     private ConversationServiceImpl service;
@@ -60,24 +78,34 @@ class ConversationServiceImplTest {
         TableInfoHelper.initTableInfo(assistant, ChatConversationPO.class);
         TableInfoHelper.initTableInfo(assistant, ChatMessagePO.class);
         TableInfoHelper.initTableInfo(assistant, ChatTurnPO.class);
+        TableInfoHelper.initTableInfo(assistant, ArtifactPO.class);
+        TableInfoHelper.initTableInfo(assistant, PptDeckPO.class);
     }
 
+    @SuppressWarnings("unchecked")
     @BeforeEach
     void setUp() {
         conversationMapper = Mockito.mock(ChatConversationMapper.class);
         messageMapper = Mockito.mock(ChatMessageMapper.class);
         turnMapper = Mockito.mock(ChatTurnMapper.class);
+        artifactMapper = Mockito.mock(ArtifactMapper.class);
+        pptDeckMapper = Mockito.mock(PptDeckMapper.class);
+        storageManager = Mockito.mock(ObjectStorageManager.class);
+        ObjectProvider<ObjectStorageManager> storageProvider = Mockito.mock(ObjectProvider.class);
+        when(storageProvider.getIfAvailable()).thenReturn(storageManager);
         siteService = Mockito.mock(SiteService.class);
         agentStateManager = Mockito.mock(AgentStateManager.class);
         service = new ConversationServiceImpl(
                 conversationMapper,
                 messageMapper,
                 turnMapper,
+                artifactMapper,
                 null,
-                null,
+                pptDeckMapper,
                 siteService,
-                null,
-                agentStateManager);
+                new WebAgentProperties(),
+                agentStateManager,
+                storageProvider);
     }
 
     @Test
@@ -251,6 +279,122 @@ class ConversationServiceImplTest {
                 .isEqualTo(ErrorCodeEnum.NOT_FOUND);
 
         verify(conversationMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void forkPptConversationDeepCopiesDeckAndStreamCopiesReadyPptxToUniqueKey() {
+        ChatConversationPO source = buildConversation(30L, 1L, false);
+        source.setMode("ppt");
+        source.setSessionId("chat-30");
+        source.setTitle("年度述职");
+        when(conversationMapper.selectById(30L)).thenReturn(source);
+        when(messageMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of());
+
+        doAnswer(inv -> {
+            ChatConversationPO inserted = inv.getArgument(0);
+            inserted.setId(31L);
+            return 1;
+        }).when(conversationMapper).insert(any(ChatConversationPO.class));
+
+        PptDeckPO srcDeck = new PptDeckPO();
+        srcDeck.setId(500L);
+        srcDeck.setUserId(1L);
+        srcDeck.setConversationId(30L);
+        srcDeck.setArtifactId(800L);
+        srcDeck.setTitle("年度述职");
+        srcDeck.setThemeId("dark");
+        srcDeck.setStatus(PptDeckStatusEnum.READY.getCode());
+        srcDeck.setStage(PptStageEnum.RENDER.getCode());
+        srcDeck.setOutlineJson(new PptOutlineDTO());
+        when(pptDeckMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(srcDeck);
+
+        doAnswer(inv -> {
+            PptDeckPO inserted = inv.getArgument(0);
+            inserted.setId(501L);
+            return 1;
+        }).when(pptDeckMapper).insert(any(PptDeckPO.class));
+
+        ArtifactPO srcArtifact = new ArtifactPO();
+        srcArtifact.setId(800L);
+        srcArtifact.setUserId(1L);
+        srcArtifact.setKind(ArtifactKindEnum.PPT_FILE.getCode());
+        srcArtifact.setStatus(ArtifactStatusEnum.READY.getDbCode());
+        srcArtifact.setBucket("web-agent");
+        srcArtifact.setObjectKey("ppt/1/500/v3.pptx");
+        srcArtifact.setFilename("年度述职.pptx");
+        srcArtifact.setContentType("application/vnd.openxmlformats-officedocument.presentationml.presentation");
+        srcArtifact.setSizeBytes(4L);
+        srcArtifact.setSha256("abc123");
+        when(artifactMapper.selectById(800L)).thenReturn(srcArtifact);
+        when(storageManager.getObject("web-agent", "ppt/1/500/v3.pptx"))
+                .thenReturn(new ByteArrayInputStream(new byte[]{1, 2, 3, 4}));
+        doAnswer(inv -> {
+            ArtifactPO inserted = inv.getArgument(0);
+            inserted.setId(801L);
+            return 1;
+        }).when(artifactMapper).insert(any(ArtifactPO.class));
+
+        ConversationVO vo = service.forkConversation(1L, 30L, null);
+        assertThat(vo.getId()).isEqualTo(31L);
+        assertThat(vo.getMode()).isEqualTo("ppt");
+
+        verify(storageManager).getObject("web-agent", "ppt/1/500/v3.pptx");
+        verify(storageManager).putObject(
+                eq("web-agent"), eq("ppt/1/501/v1.pptx"), any(InputStream.class), eq(4L), any());
+
+        ArgumentCaptor<ArtifactPO> artCaptor = ArgumentCaptor.forClass(ArtifactPO.class);
+        verify(artifactMapper).insert(artCaptor.capture());
+        assertThat(artCaptor.getValue().getObjectKey()).isEqualTo("ppt/1/501/v1.pptx");
+        assertThat(artCaptor.getValue().getConversationId()).isEqualTo(31L);
+    }
+
+    @Test
+    void loadLatestArtifactSupportsPptGeneratingOutlineAndCrossModePptForkSuffix() {
+        ChatConversationPO pptConv = buildConversation(40L, 1L, false);
+        pptConv.setMode("ppt");
+        pptConv.setSessionId("chat-40");
+        pptConv.setTitle("架构提案");
+        when(conversationMapper.selectById(40L)).thenReturn(pptConv);
+
+        ArtifactPO generatingArt = new ArtifactPO();
+        generatingArt.setId(910L);
+        generatingArt.setKind(ArtifactKindEnum.PPT_FILE.getCode());
+        generatingArt.setStatus(ArtifactStatusEnum.GENERATING.getDbCode());
+        generatingArt.setTitle("架构提案");
+        when(artifactMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(generatingArt));
+
+        PptDeckPO deck = new PptDeckPO();
+        deck.setId(600L);
+        deck.setStatus(PptDeckStatusEnum.OUTLINE_DRAFT.getCode());
+        deck.setStage(PptStageEnum.OUTLINE.getCode());
+        deck.setThemeId("editorial");
+        deck.setRevision(1);
+        when(pptDeckMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(deck);
+
+        ConversationDetailVO detail = service.getConversationDetail(1L, 40L);
+        assertThat(detail.getLatestArtifact()).isNotNull();
+        assertThat(detail.getLatestArtifact().getKind()).isEqualTo(ArtifactKindEnum.PPT.getCode());
+        assertThat(detail.getLatestArtifact().getStatus()).isEqualTo(ArtifactStatusEnum.GENERATING.getDbCode());
+        assertThat(detail.getLatestArtifact().getMeta()).containsEntry("deckId", 600L);
+
+        // 跨模式 chat -> ppt Fork 标题带 （PPT） 后缀
+        ChatConversationPO chatSrc = buildConversation(41L, 1L, false);
+        chatSrc.setMode("chat");
+        chatSrc.setSessionId("chat-41");
+        chatSrc.setTitle("需求探讨");
+        when(conversationMapper.selectById(41L)).thenReturn(chatSrc);
+        when(messageMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of());
+        doAnswer(inv -> {
+            ChatConversationPO inserted = inv.getArgument(0);
+            inserted.setId(42L);
+            return 1;
+        }).when(conversationMapper).insert(any(ChatConversationPO.class));
+
+        ForkConversationRequest req = new ForkConversationRequest();
+        req.setTargetMode("ppt");
+        ConversationVO forked = service.forkConversation(1L, 41L, req);
+        assertThat(forked.getMode()).isEqualTo("ppt");
+        assertThat(forked.getTitle()).contains("（PPT）");
     }
 
     private static ChatConversationPO buildConversation(Long id, Long userId, boolean deleted) {

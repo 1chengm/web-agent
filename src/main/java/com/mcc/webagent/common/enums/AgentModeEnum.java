@@ -22,9 +22,9 @@ public enum AgentModeEnum {
     WEB_APP("web_app", "web-app", true),
 
     /**
-     * M4 预留模式：PPT 演示文稿生成。
+     * PPT 演示文稿生成模式（无沙箱、原生 POI 渲染与前后端同源画布预览）。
      */
-    PPT("ppt", "ppt-maker", false),
+    PPT("ppt", "ppt-maker", true),
 
     /**
      * M4 预留模式：深度研究报告生成。

@@ -16,7 +16,12 @@ public enum EventSourceEnum {
     /**
      * 隔离 Docker 构建子运行时（{@code web-builder}）。
      */
-    WEB_BUILDER("web-builder");
+    WEB_BUILDER("web-builder"),
+
+    /**
+     * PPT 演示文稿生成智能体（{@code ppt-maker}）。
+     */
+    PPT_MAKER("ppt-maker");
 
     private final String code;
 

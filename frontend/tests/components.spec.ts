@@ -244,6 +244,27 @@ describe('Components: ChatStream, VersionCard, WebAppCanvas, CodeViewer (Feature
     expect(wrapper.text()).toContain('已发布');
   });
 
+  it('VersionCard renders PPT outline card as clickable even while generating', async () => {
+    const wrapper = mount(VersionCard, {
+      props: {
+        block: {
+          type: 'artifact',
+          artifactId: 91,
+          kind: 'ppt',
+          status: 'generating',
+          title: '产品年度规划',
+          meta: { stage: 'outline', deckStatus: 'OUTLINE_DRAFT', deckId: 50 },
+        },
+      },
+    });
+    expect(wrapper.text()).toContain('产品年度规划');
+    expect(wrapper.text()).toContain('大纲待确认');
+    const btn = wrapper.find('[data-testid="ppt-artifact-card-91"]');
+    expect((btn.element as HTMLButtonElement).disabled).toBe(false);
+    await btn.trigger('click');
+    expect(wrapper.emitted('preview')).toBeTruthy();
+  });
+
   it('WebAppCanvas renders preview iframe without restrictive sandbox, switches to Code tab, and triggers Publish/Rollback', async () => {
     const authStore = useAuthStore();
     authStore.user = { id: 7, username: 'alice' };

@@ -110,7 +110,9 @@ public class TurnServiceImpl implements TurnService {
         ConversationDTO convDTO = conversationService.requireOwnedConversation(userId, request.getConversationId());
         AgentModeEnum mode = resolveMode(convDTO);
         AgentModeHandler handler = modeRegistry.requireHandler(mode);
-        return launchTurn(userId, convDTO, mode, handler, request.getContent());
+        List<Long> boundAttachments = persistenceManager.validateAndBindUploadAttachments(
+                userId, convDTO.getId(), request.getAttachmentIds());
+        return launchTurn(userId, convDTO, mode, handler, request.getContent(), boundAttachments);
     }
 
     @Override
@@ -156,7 +158,7 @@ public class TurnServiceImpl implements TurnService {
         handler.evictStateCache(userId, convDTO.getSessionId());
         persistenceManager.rewindMessagesFrom(convDTO, lastUserMsg.getId());
 
-        return launchTurn(userId, convDTO, mode, handler, request.getContent());
+        return launchTurn(userId, convDTO, mode, handler, request.getContent(), Collections.emptyList());
     }
 
     @Override
@@ -199,10 +201,13 @@ public class TurnServiceImpl implements TurnService {
             ConversationDTO convDTO,
             AgentModeEnum mode,
             AgentModeHandler handler,
-            String content) {
+            String content,
+            List<Long> attachmentIds) {
 
         OffsetDateTime now = OffsetDateTime.now();
-        String modelId = modelFactory.hasSlot(ModelSlotEnum.CHAT) ? modelFactory.getModelName(ModelSlotEnum.CHAT) : null;
+        ModelSlotEnum preferredSlot = handler.primaryModelSlot() != null ? handler.primaryModelSlot() : ModelSlotEnum.CHAT;
+        ModelSlotEnum effectiveSlot = modelFactory.hasSlot(preferredSlot) ? preferredSlot : ModelSlotEnum.CHAT;
+        String modelId = modelFactory.hasSlot(effectiveSlot) ? modelFactory.getModelName(effectiveSlot) : null;
         int beforeContextSize = agentStateManager.getContextSize(userId, convDTO.getSessionId());
         ChatTurnPO turnPO = persistenceManager.insertRunningTurn(
                 convDTO.getId(), userId, mode, modelId, beforeContextSize, now);
@@ -215,7 +220,8 @@ public class TurnServiceImpl implements TurnService {
 
         ActiveTurnState state = new ActiveTurnState();
         activeTurns.put(turnPO.getId(), state);
-        turnExecutor.submit(() -> runTurnAsync(convDTO, turnPO, mode, handler, siteId, content, state));
+        List<Long> safeAttachments = attachmentIds != null ? List.copyOf(attachmentIds) : Collections.emptyList();
+        turnExecutor.submit(() -> runTurnAsync(convDTO, turnPO, mode, handler, siteId, content, safeAttachments, state));
 
         return new SubmitTurnVO(turnPO.getId(), TurnStatusEnum.RUNNING.getCode());
     }
@@ -263,6 +269,7 @@ public class TurnServiceImpl implements TurnService {
             AgentModeHandler handler,
             Long siteId,
             String content,
+            List<Long> attachmentIds,
             ActiveTurnState state) {
 
         long startMs = System.currentTimeMillis();
@@ -282,7 +289,7 @@ public class TurnServiceImpl implements TurnService {
         try {
             TurnExecutionContext execCtx = new TurnExecutionContext(
                     turnPO.getUserId(), convDTO.getId(), turnPO.getId(), convDTO.getSessionId(),
-                    mode, siteId, content, mapper, state.stopRequested);
+                    mode, siteId, content, attachmentIds, mapper, state.stopRequested);
             handler.execute(execCtx, state::setHandle);
             if (state.stopRequested.get()) {
                 finalStatus = TurnStatusEnum.STOPPED;

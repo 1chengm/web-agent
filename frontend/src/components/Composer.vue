@@ -1,17 +1,22 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import {
   AlertCircle,
   ArrowUp,
   Compass,
+  FileText,
   Hammer,
+  Loader2,
+  Paperclip,
   Presentation,
   Square,
   X,
 } from 'lucide-vue-next';
 import { useRouter } from 'vue-router';
-import { useConversationStore } from '@/stores/conversation';
+import { uploadArtifactAttachment } from '@/api/ppt';
+import { type DraftMode, useConversationStore } from '@/stores/conversation';
 import { useTurnStore } from '@/stores/turn';
+import type { UploadedAttachment } from '@/types/ppt';
 
 const router = useRouter();
 const conversationStore = useConversationStore();
@@ -22,10 +27,24 @@ const isComposing = ref(false);
 const lastCompositionEndAt = ref<number | null>(null);
 const isSubmitting = ref(false);
 
+const fileInputRef = ref<HTMLInputElement | null>(null);
+const uploadedAttachments = ref<UploadedAttachment[]>([]);
+const uploadingFiles = ref(false);
+const uploadError = ref<string | null>(null);
+
+watch(
+  () => conversationStore.activeConversationId,
+  () => {
+    uploadedAttachments.value = [];
+    uploadError.value = null;
+  },
+);
+
 const canSend = computed(
   () =>
     inputText.value.trim().length > 0 &&
     !isSubmitting.value &&
+    !uploadingFiles.value &&
     !turnStore.isRunning &&
     !conversationStore.forking,
 );
@@ -36,9 +55,29 @@ const isDraftWebApp = computed(
     conversationStore.selectedDraftMode === 'web_app',
 );
 
-function toggleDraftWebApp(): void {
+const isDraftPpt = computed(
+  () =>
+    !conversationStore.activeConversation &&
+    conversationStore.selectedDraftMode === 'ppt',
+);
+
+const showPptUpload = computed(
+  () => conversationStore.currentMode === 'ppt',
+);
+
+const composerPlaceholder = computed(() => {
+  if (conversationStore.currentMode === 'web_app') {
+    return '描述你想构建的网页应用，例如：做一个作品集网站…';
+  }
+  if (conversationStore.currentMode === 'ppt') {
+    return '输入演示主题或上传参考文档（PDF/DOCX/MD/TXT），先共创大纲再逐页生成…';
+  }
+  return '尽管问，或选择上方能力开启专属创作任务…';
+});
+
+function toggleDraftMode(target: Exclude<DraftMode, 'chat'>): void {
   conversationStore.selectedDraftMode =
-    conversationStore.selectedDraftMode === 'web_app' ? 'chat' : 'web_app';
+    conversationStore.selectedDraftMode === target ? 'chat' : target;
 }
 
 function setDraftText(text: string): void {
@@ -47,6 +86,49 @@ function setDraftText(text: string): void {
 
 defineExpose({ setDraftText });
 
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function triggerFileSelect(): void {
+  fileInputRef.value?.click();
+}
+
+async function handleFileChange(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement | null;
+  const files = input?.files ? Array.from(input.files) : [];
+  if (files.length === 0) return;
+
+  uploadingFiles.value = true;
+  uploadError.value = null;
+  try {
+    for (const file of files) {
+      const uploaded = await uploadArtifactAttachment(
+        file,
+        conversationStore.activeConversationId,
+      );
+      if (uploaded.artifactId > 0) {
+        uploadedAttachments.value.push(uploaded);
+      }
+    }
+  } catch (err) {
+    uploadError.value =
+      err instanceof Error ? err.message : '参考文档上传失败，请检查文件格式与大小';
+  } finally {
+    uploadingFiles.value = false;
+    if (input) input.value = '';
+  }
+}
+
+function removeAttachment(artifactId: number): void {
+  uploadedAttachments.value = uploadedAttachments.value.filter(
+    (a) => a.artifactId !== artifactId,
+  );
+}
+
 function handleCompositionEnd(event: CompositionEvent): void {
   isComposing.value = false;
   lastCompositionEndAt.value = event.timeStamp;
@@ -54,13 +136,20 @@ function handleCompositionEnd(event: CompositionEvent): void {
 
 async function handleSubmit(): Promise<void> {
   const trimmed = inputText.value.trim();
-  if (!trimmed || isSubmitting.value || turnStore.isRunning || conversationStore.forking) {
+  if (
+    !trimmed ||
+    isSubmitting.value ||
+    uploadingFiles.value ||
+    turnStore.isRunning ||
+    conversationStore.forking
+  ) {
     return;
   }
 
   const capturedSelectionNonce = conversationStore.selectionNonce;
   const wasDraft = conversationStore.activeConversation === null;
   const initialConvId = conversationStore.activeConversationId;
+  const attachmentIds = uploadedAttachments.value.map((a) => a.artifactId);
   isSubmitting.value = true;
   try {
     const conv = await conversationStore.ensureConversationForSubmit(trimmed);
@@ -85,9 +174,15 @@ async function handleSubmit(): Promise<void> {
       }
     }
 
-    const ok = await turnStore.submitTurn(conv.id, trimmed);
+    const ok = await turnStore.submitTurn(
+      conv.id,
+      trimmed,
+      attachmentIds.length > 0 ? attachmentIds : undefined,
+    );
     if (ok) {
       inputText.value = '';
+      uploadedAttachments.value = [];
+      uploadError.value = null;
     }
   } catch (err) {
     if (
@@ -127,25 +222,28 @@ function handleEnter(event: KeyboardEvent): void {
     <div class="mx-auto w-full max-w-3xl space-y-2.5">
       <!-- Error / 409 Banner (preserves draft inputText) -->
       <div
-        v-if="turnStore.errorMessage"
+        v-if="turnStore.errorMessage || uploadError"
         role="alert"
         data-testid="turn-error-banner"
         class="flex items-center justify-between gap-2 rounded-2xl border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs text-red-600 dark:text-red-300 wa-enter"
       >
         <span class="flex items-center gap-1.5">
           <AlertCircle class="h-3.5 w-3.5 shrink-0 text-red-500" aria-hidden="true" />
-          <span>{{ turnStore.errorMessage }}</span>
+          <span>{{ uploadError || turnStore.errorMessage }}</span>
         </span>
         <button
           type="button"
           class="rounded-md px-1.5 py-0.5 font-medium text-red-500 hover:bg-red-500/10"
-          @click="turnStore.errorMessage = null"
+          @click="
+            uploadError = null;
+            turnStore.errorMessage = null;
+          "
         >
           关闭
         </button>
       </div>
 
-      <!-- Kimi-Style Capability Pills Row Above Composer -->
+      <!-- Capability Pills Row Above Composer -->
       <div
         role="group"
         aria-label="能力模式选择"
@@ -162,20 +260,24 @@ function handleEnter(event: KeyboardEvent): void {
               ? 'background-color: var(--wa-brand-soft); border-color: color-mix(in oklab, var(--wa-brand) 45%, transparent); color: var(--wa-brand-text)'
               : 'background-color: var(--wa-bg-elevated); border-color: var(--wa-border); color: var(--wa-text-secondary)'
           "
-          @click="toggleDraftWebApp"
+          @click="toggleDraftMode('web_app')"
         >
           <Hammer class="h-3.5 w-3.5" aria-hidden="true" />
           <span>构建应用</span>
         </button>
 
         <button
+          v-if="!conversationStore.activeConversation"
           type="button"
-          disabled
-          aria-disabled="true"
           data-testid="mode-capsule-ppt"
-          title="即将上线 (M4)"
-          class="inline-flex min-h-8 cursor-not-allowed items-center gap-1.5 rounded-full border px-3.5 py-1 text-xs font-medium opacity-55 wa-elevated"
-          style="color: var(--wa-text-muted)"
+          :aria-pressed="isDraftPpt"
+          class="inline-flex min-h-8 items-center gap-1.5 rounded-full border px-3.5 py-1 text-xs font-medium shadow-2xs transition"
+          :style="
+            isDraftPpt
+              ? 'background-color: rgba(234, 176, 40, 0.14); border-color: rgba(217, 119, 6, 0.45); color: #b45309'
+              : 'background-color: var(--wa-bg-elevated); border-color: var(--wa-border); color: var(--wa-text-secondary)'
+          "
+          @click="toggleDraftMode('ppt')"
         >
           <Presentation class="h-3.5 w-3.5" aria-hidden="true" />
           <span>PPT 生成</span>
@@ -186,7 +288,7 @@ function handleEnter(event: KeyboardEvent): void {
           disabled
           aria-disabled="true"
           data-testid="mode-capsule-deep_research"
-          title="即将上线 (M4)"
+          title="即将上线"
           class="inline-flex min-h-8 cursor-not-allowed items-center gap-1.5 rounded-full border px-3.5 py-1 text-xs font-medium opacity-55 wa-elevated"
           style="color: var(--wa-text-muted)"
         >
@@ -195,22 +297,48 @@ function handleEnter(event: KeyboardEvent): void {
         </button>
       </div>
 
-      <!-- Kimi / DeepSeek Floating Rounded-3xl Composer Card -->
+      <!-- Floating Rounded-3xl Composer Card -->
       <form
         class="wa-composer-card rounded-3xl border px-4 pt-3 pb-2.5 transition"
         @submit.prevent="handleSubmit"
       >
+        <!-- Uploaded Reference Document Chips (PPT Mode) -->
+        <div
+          v-if="uploadedAttachments.length > 0"
+          data-testid="ppt-attachments-list"
+          class="mb-2 flex flex-wrap items-center gap-1.5"
+        >
+          <span
+            v-for="att in uploadedAttachments"
+            :key="att.artifactId"
+            :data-testid="`ppt-attachment-chip-${att.artifactId}`"
+            class="inline-flex max-w-full items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs wa-subtle"
+            style="color: var(--wa-text-primary)"
+          >
+            <FileText class="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+            <span class="max-w-[180px] truncate font-medium">{{ att.filename }}</span>
+            <span v-if="att.sizeBytes > 0" class="shrink-0 text-[10.5px]" style="color: var(--wa-text-muted)">
+              {{ formatBytes(att.sizeBytes) }}
+            </span>
+            <button
+              type="button"
+              :aria-label="`移除附件 ${att.filename}`"
+              class="ml-0.5 rounded-full p-0.5 hover:bg-black/[0.06] dark:hover:bg-white/[0.08]"
+              style="color: var(--wa-text-muted)"
+              @click="removeAttachment(att.artifactId)"
+            >
+              <X class="h-3 w-3" aria-hidden="true" />
+            </button>
+          </span>
+        </div>
+
         <label for="composer-textarea" class="visually-hidden">消息输入</label>
         <textarea
           id="composer-textarea"
           v-model="inputText"
           data-testid="composer-input"
           rows="2"
-          :placeholder="
-            conversationStore.currentMode === 'web_app'
-              ? '让 Web-Agent 帮你构建一个网页应用，例如：做一个作品集网站…'
-              : '尽管问，或选择上方能力开启 Agent 任务…'
-          "
+          :placeholder="composerPlaceholder"
           class="wa-autogrow-textarea bg-transparent px-0.5 py-0.5 text-[14.5px] leading-relaxed outline-none"
           style="color: var(--wa-text-primary)"
           @compositionstart="isComposing = true"
@@ -218,9 +346,20 @@ function handleEnter(event: KeyboardEvent): void {
           @keydown.enter="handleEnter"
         />
 
+        <!-- Hidden File Picker for PPT Reference Docs -->
+        <input
+          ref="fileInputRef"
+          type="file"
+          multiple
+          accept=".pdf,.docx,.md,.markdown,.txt"
+          data-testid="ppt-file-input"
+          class="hidden"
+          @change="handleFileChange"
+        />
+
         <!-- Bottom Inline Controls Bar inside Card -->
         <div class="mt-2 flex flex-wrap items-center justify-between gap-2 pt-1">
-          <!-- Left: Active Special Mode Chip (draft web_app toggle or active web_app badge) -->
+          <!-- Left: Active Special Mode Chip + PPT Reference Upload -->
           <div class="flex flex-wrap items-center gap-1.5">
             <button
               v-if="isDraftWebApp"
@@ -236,6 +375,19 @@ function handleEnter(event: KeyboardEvent): void {
               <X class="h-3 w-3 opacity-75" aria-hidden="true" />
             </button>
 
+            <button
+              v-else-if="isDraftPpt"
+              type="button"
+              data-testid="active-draft-mode-chip"
+              aria-label="退出 PPT 生成模式，返回普通对话"
+              class="inline-flex min-h-7.5 items-center gap-1.5 rounded-full bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-700 transition hover:opacity-85 dark:text-amber-300"
+              @click="conversationStore.selectedDraftMode = 'chat'"
+            >
+              <Presentation class="h-3.5 w-3.5" aria-hidden="true" />
+              <span>PPT 生成</span>
+              <X class="h-3 w-3 opacity-75" aria-hidden="true" />
+            </button>
+
             <span
               v-else-if="conversationStore.activeConversation?.mode === 'web_app'"
               data-testid="locked-mode-badge"
@@ -245,6 +397,31 @@ function handleEnter(event: KeyboardEvent): void {
               <Hammer class="h-3.5 w-3.5" aria-hidden="true" />
               <span>构建应用</span>
             </span>
+
+            <span
+              v-else-if="conversationStore.activeConversation?.mode === 'ppt'"
+              data-testid="locked-mode-badge"
+              class="inline-flex min-h-7.5 items-center gap-1.5 rounded-full bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-700 dark:text-amber-300"
+            >
+              <Presentation class="h-3.5 w-3.5" aria-hidden="true" />
+              <span>PPT 生成</span>
+            </span>
+
+            <!-- Reference Document Upload Button (PPT mode in draft OR active conversation) -->
+            <button
+              v-if="showPptUpload"
+              type="button"
+              data-testid="ppt-upload-btn"
+              :disabled="uploadingFiles || turnStore.isRunning"
+              title="上传参考文档（支持 PDF / DOCX / MD / TXT）"
+              class="inline-flex min-h-7.5 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition hover:shadow-2xs disabled:opacity-50 wa-surface"
+              style="color: var(--wa-text-secondary)"
+              @click="triggerFileSelect"
+            >
+              <Loader2 v-if="uploadingFiles" class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              <Paperclip v-else class="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{{ uploadingFiles ? '正在上传…' : '上传参考文档（PDF/DOCX/MD/TXT）' }}</span>
+            </button>
           </div>
 
           <!-- Right: Circular Send / Stop Button -->

@@ -11,6 +11,7 @@ import com.mcc.webagent.mapper.ChatConversationMapper;
 import com.mcc.webagent.mapper.ChatMessageMapper;
 import com.mcc.webagent.mapper.ChatTurnMapper;
 import com.mcc.webagent.mapper.DeployVersionMapper;
+import com.mcc.webagent.mapper.PptDeckMapper;
 import com.mcc.webagent.mapper.SiteMapper;
 import com.mcc.webagent.mapper.SysUserMapper;
 import com.mcc.webagent.mapper.ToolCallLogMapper;
@@ -54,6 +55,9 @@ class WebAgentApplicationTests {
     @MockitoBean
     private DeployVersionMapper deployVersionMapper;
 
+    @MockitoBean
+    private PptDeckMapper pptDeckMapper;
+
     @Autowired
     private WebAgentProperties properties;
 
@@ -84,7 +88,7 @@ class WebAgentApplicationTests {
 
     @Test
     void contextLoads() {
-        assertThat(properties.getModels().getSlots()).containsKeys("chat", "builder", "memory");
+        assertThat(properties.getModels().getSlots()).containsKeys("chat", "builder", "memory", "ppt");
         WebAgentProperties.ModelSlot chatSlot = properties.getModels().getSlots().get("chat");
         assertThat(chatSlot.getProvider()).isNotBlank();
         assertThat(chatSlot.getModel()).isNotBlank();

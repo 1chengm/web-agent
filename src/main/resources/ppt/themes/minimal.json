@@ -1,0 +1,28 @@
+{
+  "id": "minimal",
+  "name": "极简素墨",
+  "description": "纯净留白与石墨黑对比，克制克朗，适合架构评审、学术报告与极简演讲",
+  "palette": {
+    "background": "#FFFFFF",
+    "surface": "#F9FAFB",
+    "ink": "#111827",
+    "inkSoft": "#374151",
+    "inkMuted": "#6B7280",
+    "accent": "#111827",
+    "accentSoft": "#F3F4F6",
+    "line": "#E5E7EB",
+    "lineStrong": "#D1D5DB",
+    "chartSeries": ["#111827", "#4B5563", "#059669", "#2563EB", "#D97706", "#9CA3AF"]
+  },
+  "fonts": {
+    "displayWeb": "'Inter', 'PingFang SC', 'Microsoft YaHei', sans-serif",
+    "bodyWeb": "'Inter', 'PingFang SC', 'Microsoft YaHei', sans-serif",
+    "pptxLatin": "Arial",
+    "pptxEastAsian": "微软雅黑"
+  },
+  "shape": {
+    "radiusPt": 4.0,
+    "borderWidthPt": 1.0,
+    "bulletMarker": "dash"
+  }
+}

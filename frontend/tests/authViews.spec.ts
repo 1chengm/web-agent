@@ -33,6 +33,15 @@ describe('LoginView & RegisterView', () => {
       global: { plugins: [router] },
     });
 
+    // Epsilon brand copy with zero internal tech-stack jargon
+    expect(wrapper.text()).toContain('登录 Epsilon');
+    expect(wrapper.text()).toContain('深度对话与分支探索');
+    expect(wrapper.text()).toContain('实时网页应用创作');
+    expect(wrapper.text()).toContain('大纲驱动 PPT 创作');
+    expect(wrapper.text()).not.toContain('AgentScope');
+    expect(wrapper.text()).not.toContain('Docker');
+    expect(wrapper.text()).not.toContain('HttpOnly');
+
     await wrapper.find('form').trigger('submit');
     expect(wrapper.find('[role="alert"]').text()).toContain('请输入用户名和密码');
 

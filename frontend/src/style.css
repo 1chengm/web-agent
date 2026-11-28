@@ -503,3 +503,54 @@ dialog::backdrop {
     border-radius: 9999px;
   }
 }
+
+/* Epsilon (Ε / ε) Editorial Auth Stage & Staggered Motion */
+.wa-epsilon-stage {
+  background-color: var(--wa-bg-canvas);
+  background-image:
+    radial-gradient(circle at 12% 16%, rgba(13, 110, 118, 0.11), transparent 44%),
+    radial-gradient(circle at 86% 18%, rgba(234, 176, 40, 0.11), transparent 38%),
+    radial-gradient(circle at 22% 86%, rgba(181, 62, 36, 0.08), transparent 42%),
+    radial-gradient(circle at 82% 84%, rgba(24, 49, 83, 0.09), transparent 44%);
+}
+
+.wa-epsilon-grid {
+  background-image:
+    linear-gradient(to right, color-mix(in oklab, var(--wa-border-strong) 45%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in oklab, var(--wa-border-strong) 45%, transparent) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: radial-gradient(ellipse 75% 70% at 38% 48%, black 15%, transparent 82%);
+}
+
+.wa-epsilon-serif {
+  font-family: 'Georgia', 'Noto Serif SC', 'Songti SC', 'STSong', serif;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes wa-epsilon-rise {
+    from {
+      opacity: 0;
+      transform: translateY(12px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .wa-stagger-1 {
+    animation: wa-epsilon-rise 460ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .wa-stagger-2 {
+    animation: wa-epsilon-rise 520ms cubic-bezier(0.16, 1, 0.3, 1) 80ms both;
+  }
+
+  .wa-stagger-3 {
+    animation: wa-epsilon-rise 560ms cubic-bezier(0.16, 1, 0.3, 1) 160ms both;
+  }
+
+  .wa-stagger-4 {
+    animation: wa-epsilon-rise 580ms cubic-bezier(0.16, 1, 0.3, 1) 240ms both;
+  }
+}

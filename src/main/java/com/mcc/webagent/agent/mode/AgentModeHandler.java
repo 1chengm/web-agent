@@ -1,6 +1,7 @@
 package com.mcc.webagent.agent.mode;
 
 import com.mcc.webagent.common.enums.AgentModeEnum;
+import com.mcc.webagent.common.enums.ModelSlotEnum;
 
 import java.util.function.Consumer;
 
@@ -26,6 +27,15 @@ public interface AgentModeHandler {
      */
     default String agentId() {
         return mode().getAgentId();
+    }
+
+    /**
+     * 返回当前模式首选的主模型槽位（默认 {@link ModelSlotEnum#CHAT}，缺失时由基类自动回退至 CHAT）。
+     *
+     * @return 主模型槽位枚举
+     */
+    default ModelSlotEnum primaryModelSlot() {
+        return ModelSlotEnum.CHAT;
     }
 
     /**

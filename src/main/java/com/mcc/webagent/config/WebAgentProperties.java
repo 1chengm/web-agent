@@ -57,6 +57,11 @@ public class WebAgentProperties {
     private Turn turn = new Turn();
 
     /**
+     * PPT 生成模块并发度、自纠次数与默认主题配置。
+     */
+    private Ppt ppt = new Ppt();
+
+    /**
      * DashScope 平台全局配置项。
      */
     @Data
@@ -173,5 +178,16 @@ public class WebAgentProperties {
         private long streamTtlSeconds = 3600L;
         private long heartbeatIntervalSeconds = 15L;
         private int maxContentLength = 100_000;
+    }
+
+    /**
+     * PPT 演示文稿生成与排版配置。
+     */
+    @Data
+    public static class Ppt {
+        private int slideConcurrency = 4;
+        private int maxSlideRepairAttempts = 1;
+        private String defaultThemeId = "editorial";
+        private int maxSlides = 20;
     }
 }

@@ -1,0 +1,84 @@
+package com.mcc.webagent.controller;
+
+import com.mcc.webagent.common.result.Result;
+import com.mcc.webagent.common.util.UserContextUtils;
+import com.mcc.webagent.model.dto.PptThemeDTO;
+import com.mcc.webagent.model.request.SwitchPptThemeRequest;
+import com.mcc.webagent.model.request.UpdatePptOutlineRequest;
+import com.mcc.webagent.model.request.UpdatePptSlideRequest;
+import com.mcc.webagent.model.vo.PptDeckVO;
+import com.mcc.webagent.service.PptService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+/**
+ * PPT 工作台画布 REST 控制器（严格遵循 {@code GET} / {@code POST} 与 {@link Result} 响应规范）。
+ *
+ * @author web-agent
+ * @since 2026-11-28
+ */
+@RestController
+@RequestMapping("/api/ppt")
+@RequiredArgsConstructor
+public class PptController {
+
+    private final PptService pptService;
+
+    /**
+     * 获取全部内置视觉主题配置（唯一数据源）。
+     */
+    @GetMapping("/themes")
+    public Result<List<PptThemeDTO>> listThemes() {
+        UserContextUtils.requireUserId();
+        return Result.ok(pptService.listThemes());
+    }
+
+    /**
+     * 按会话 ID 获取当前用户的最新 PPT 演示文稿。
+     */
+    @GetMapping("/by-conversation/{conversationId}")
+    public Result<PptDeckVO> getByConversation(@PathVariable Long conversationId) {
+        Long userId = UserContextUtils.requireUserId();
+        return Result.ok(pptService.getByConversation(userId, conversationId));
+    }
+
+    /**
+     * 画布手工编辑大纲（仅更新数据库与 revision，不触发渲染）。
+     */
+    @PostMapping("/{deckId}/outline/update")
+    public Result<PptDeckVO> updateOutline(
+            @PathVariable Long deckId,
+            @RequestBody UpdatePptOutlineRequest request) {
+        Long userId = UserContextUtils.requireUserId();
+        return Result.ok(pptService.updateOutline(userId, deckId, request));
+    }
+
+    /**
+     * 画布单页结构化微调（已有 slides 时同步重渲染 .pptx 并原地更新唯一 artifact 行）。
+     */
+    @PostMapping("/{deckId}/slide/update")
+    public Result<PptDeckVO> updateSlide(
+            @PathVariable Long deckId,
+            @RequestBody UpdatePptSlideRequest request) {
+        Long userId = UserContextUtils.requireUserId();
+        return Result.ok(pptService.updateSlide(userId, deckId, request));
+    }
+
+    /**
+     * 画布切换视觉主题（已有 slides 时同步重渲染 .pptx 并原地更新唯一 artifact 行；大纲态仅改库）。
+     */
+    @PostMapping("/{deckId}/theme")
+    public Result<PptDeckVO> switchTheme(
+            @PathVariable Long deckId,
+            @RequestBody SwitchPptThemeRequest request) {
+        Long userId = UserContextUtils.requireUserId();
+        return Result.ok(pptService.switchTheme(userId, deckId, request));
+    }
+}

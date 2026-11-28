@@ -9,12 +9,14 @@ import {
   GitFork,
   Loader2,
   Pencil,
+  Presentation,
   RefreshCw,
   Square,
 } from 'lucide-vue-next';
 import BrandLogo from '@/components/BrandLogo.vue';
 import { useAuthStore } from '@/stores/auth';
 import { useConversationStore } from '@/stores/conversation';
+import { usePptStore } from '@/stores/ppt';
 import { useSiteStore } from '@/stores/site';
 import { useTurnStore } from '@/stores/turn';
 import type { ArtifactBlock, ChatMessage } from '@/types/message';
@@ -30,6 +32,7 @@ const authStore = useAuthStore();
 const conversationStore = useConversationStore();
 const turnStore = useTurnStore();
 const siteStore = useSiteStore();
+const pptStore = usePptStore();
 
 const scrollContainer = ref<HTMLElement | null>(null);
 const showScrollBottom = ref(false);
@@ -97,6 +100,22 @@ const starterPrompts = computed(() => {
       {
         tag: '作品展示',
         text: '创建一个个人摄影作品集网页，支持分类筛选与灯箱预览',
+      },
+    ];
+  }
+  if (conversationStore.currentMode === 'ppt') {
+    return [
+      {
+        tag: '季度复盘',
+        text: '制作一份 8 页的 Q4 产品增长复盘汇报 PPT，包含核心数据图表与下季度规划',
+      },
+      {
+        tag: '融资路演',
+        text: '策划一份 AI 创意工作台项目融资路演 PPT，覆盖痛点、方案、市场规模与商业模式',
+      },
+      {
+        tag: '方案提案',
+        text: '根据我上传的参考文档梳理一份结构清晰的客户方案提案 PPT 大纲',
       },
     ];
   }
@@ -227,6 +246,10 @@ function formatUsageSummary(usage: UsagePayload): string {
 }
 
 function handlePreviewArtifact(block: ArtifactBlock): void {
+  if (block.kind === 'ppt' || block.kind === 'ppt_file') {
+    void pptStore.openCanvasForArtifact(block, conversationStore.activeConversationId);
+    return;
+  }
   if (block.version == null) return;
   siteStore.selectPreviewVersion(
     block.version,
@@ -313,6 +336,13 @@ watch(
           >
             <AppWindow class="h-5 w-5" aria-hidden="true" />
           </div>
+          <div
+            v-else-if="conversationStore.currentMode === 'ppt'"
+            class="flex h-11 w-11 items-center justify-center rounded-2xl text-white shadow-sm"
+            style="background: linear-gradient(135deg, #d97706, #b53e24)"
+          >
+            <Presentation class="h-5 w-5" aria-hidden="true" />
+          </div>
           <BrandLogo v-else size-class="h-11 w-11 rounded-2xl shadow-sm" />
           <h2
             class="text-2xl font-semibold tracking-tight sm:text-[26px]"
@@ -321,7 +351,9 @@ watch(
             {{
               conversationStore.currentMode === 'web_app'
                 ? '今天想构建什么网页应用？'
-                : '今天有什么可以帮到你？'
+                : conversationStore.currentMode === 'ppt'
+                  ? '今天想制作什么演示文稿？'
+                  : '今天有什么可以帮到你？'
             }}
           </h2>
         </div>
@@ -330,7 +362,9 @@ watch(
           {{
             conversationStore.currentMode === 'web_app'
               ? '主 Agent 会自动激活 Web 构建器 Sub-Agent，在独立沙箱中编写并打包 Vue 3 应用，生成实时预览。'
-              : '支持深度思考、工具调用链路追踪与跨会话长期记忆，随时为你解答问题。'
+              : conversationStore.currentMode === 'ppt'
+                ? '输入主题或上传参考文档（PDF/DOCX/MD/TXT），先共创清晰大纲，再逐页流式生成、画布微调与导出可编辑 .pptx。'
+                : '支持深度思考、工具调用链路追踪与跨会话长期记忆，随时为你解答问题。'
           }}
         </p>
 

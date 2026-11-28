@@ -19,12 +19,12 @@ export interface Conversation {
 }
 
 export interface CreateConversationRequest {
-  mode: 'chat' | 'web_app';
+  mode: 'chat' | 'web_app' | 'ppt';
   title?: string;
 }
 
 export interface ForkConversationRequest {
-  targetMode?: 'chat' | 'web_app';
+  targetMode?: 'chat' | 'web_app' | 'ppt';
   forkFromMessageId?: number;
 }
 

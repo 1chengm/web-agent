@@ -218,6 +218,34 @@ create index if not exists idx_tool_log_turn on tool_call_log (turn_id);
 create index if not exists idx_tool_log_user_time on tool_call_log (user_id, created_at desc);
 
 -- =====================================================================
+-- 3.5 PPT 生成模块：演示文稿主表（上线前手工执行一次，无 Flyway / 无启动期 DDL）
+-- =====================================================================
+create table if not exists ppt_deck (
+    id              bigserial   primary key,
+    user_id         bigint      not null references sys_user (id),
+    conversation_id bigint      not null references chat_conversation (id),
+    artifact_id     bigint      references artifact (id),
+    title           text        not null default '未命名演示文稿',
+    theme_id        text        not null default 'editorial',
+    status          text        not null default 'OUTLINE_DRAFT',
+    stage           text        not null default 'OUTLINE',
+    error_msg       text,
+    outline_json    jsonb       not null default '{}',
+    slides_json     jsonb       not null default '[]',
+    source_summary  jsonb       not null default '[]',
+    revision        int         not null default 1,
+    created_at      timestamptz not null default now(),
+    updated_at      timestamptz not null default now()
+);
+
+-- 幂等补齐（兼容早期建表环境）
+alter table ppt_deck add column if not exists stage text not null default 'OUTLINE';
+alter table ppt_deck add column if not exists error_msg text;
+
+create unique index if not exists uk_ppt_deck_conversation on ppt_deck (conversation_id);
+create index if not exists idx_ppt_deck_user on ppt_deck (user_id, updated_at desc);
+
+-- =====================================================================
 -- 4. M4 扩展表（MVP 暂不启用，保留设计供后续按需放开）
 -- =====================================================================
 --

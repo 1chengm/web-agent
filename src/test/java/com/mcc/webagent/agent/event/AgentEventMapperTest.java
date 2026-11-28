@@ -123,4 +123,47 @@ class AgentEventMapperTest {
                     assertThat(b.get("previewUrl")).isEqualTo("/sites-preview/7/15/v1/");
                 });
     }
+
+    @Test
+    void persistsOutlineStageAndReplacesSameArtifactIdInPlaceAndAccumulatesUsageAcrossVirtualThreads() throws Exception {
+        List<SseFrame> emitted = new ArrayList<>();
+        AtomicInteger seq = new AtomicInteger(0);
+        TurnEventPublisher publisher = (turnId, type, data) -> {
+            int s = seq.incrementAndGet();
+            emitted.add(new SseFrame(s, type, data));
+            return s;
+        };
+
+        AgentEventMapper mapper = new AgentEventMapper(202L, publisher, new ObjectMapper(), null);
+        mapper.emitArtifactUpdate(
+                99L, ArtifactKindEnum.PPT, ArtifactStatusEnum.GENERATING, "大纲标题",
+                null, 1, null, null, Map.of("stage", "outline", "deckId", 10L));
+        assertThat(mapper.snapshotBlocks()).hasSize(1);
+        assertThat(mapper.snapshotBlocks().get(0)).containsEntry("artifactId", 99L).containsEntry("status", "generating");
+
+        // 同 artifactId 终态 READY 应原地替换，不产生重复卡片
+        mapper.emitArtifactUpdate(
+                99L, ArtifactKindEnum.PPT, ArtifactStatusEnum.READY, "最终标题",
+                null, 2, null, "/api/artifacts/99/download", Map.of("stage", "ready", "deckId", 10L));
+        assertThat(mapper.snapshotBlocks()).hasSize(1);
+        assertThat(mapper.snapshotBlocks().get(0))
+                .containsEntry("artifactId", 99L)
+                .containsEntry("status", "ready")
+                .containsEntry("title", "最终标题")
+                .containsEntry("downloadUrl", "/api/artifacts/99/download");
+
+        // 多虚拟线程并发累加 PPT 槽位 Token
+        int threads = 32;
+        try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            List<java.util.concurrent.Future<?>> futures = new ArrayList<>(threads);
+            for (int i = 0; i < threads; i++) {
+                futures.add(executor.submit(() -> mapper.usageAccumulator().add(ModelSlotEnum.PPT, 100, 50)));
+            }
+            for (var f : futures) {
+                f.get();
+            }
+        }
+        assertThat(mapper.usageAccumulator().totalPromptTokens()).isEqualTo(threads * 100);
+        assertThat(mapper.usageAccumulator().totalCompletionTokens()).isEqualTo(threads * 50);
+    }
 }

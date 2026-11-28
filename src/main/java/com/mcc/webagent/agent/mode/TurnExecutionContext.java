@@ -3,6 +3,8 @@ package com.mcc.webagent.agent.mode;
 import com.mcc.webagent.agent.event.AgentEventMapper;
 import com.mcc.webagent.common.enums.AgentModeEnum;
 
+import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -13,8 +15,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * @param turnId         轮次 ID
  * @param sessionId      AgentScope 会话隔离键
  * @param mode           交互模式枚举
- * @param siteId         绑定站点 ID（{@code chat} 模式为 null）
+ * @param siteId         绑定站点 ID（非 {@code web_app} 模式为 null）
  * @param userContent    本轮用户输入内容
+ * @param attachmentIds  本轮用户挂载的参考文档产物 ID 列表（可为空）
  * @param eventMapper    SSE 事件映射器
  * @param stopRequested  停止中断标志位
  * @author mcc
@@ -28,6 +31,24 @@ public record TurnExecutionContext(
         AgentModeEnum mode,
         Long siteId,
         String userContent,
+        List<Long> attachmentIds,
         AgentEventMapper eventMapper,
         AtomicBoolean stopRequested) {
+
+    public TurnExecutionContext {
+        attachmentIds = attachmentIds != null ? List.copyOf(attachmentIds) : Collections.emptyList();
+    }
+
+    public TurnExecutionContext(
+            Long userId,
+            Long conversationId,
+            Long turnId,
+            String sessionId,
+            AgentModeEnum mode,
+            Long siteId,
+            String userContent,
+            AgentEventMapper eventMapper,
+            AtomicBoolean stopRequested) {
+        this(userId, conversationId, turnId, sessionId, mode, siteId, userContent, Collections.emptyList(), eventMapper, stopRequested);
+    }
 }

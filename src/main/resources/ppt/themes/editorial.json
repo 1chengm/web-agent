@@ -1,0 +1,28 @@
+{
+  "id": "editorial",
+  "name": "米白雅致",
+  "description": "浅暖米白底色与陶红强调色，适合方案汇报、产品提案与商业复盘",
+  "palette": {
+    "background": "#FBFAF6",
+    "surface": "#FFFFFF",
+    "ink": "#1A1917",
+    "inkSoft": "#4A463E",
+    "inkMuted": "#8A8478",
+    "accent": "#B4432B",
+    "accentSoft": "#F4E7E2",
+    "line": "#E2DCD0",
+    "lineStrong": "#CFC6B4",
+    "chartSeries": ["#B4432B", "#3F6B5E", "#C08A2E", "#5A6478", "#8C6A55", "#4A463E"]
+  },
+  "fonts": {
+    "displayWeb": "'Georgia', 'Songti SC', 'Noto Serif SC', serif",
+    "bodyWeb": "'Inter', 'PingFang SC', 'Microsoft YaHei', sans-serif",
+    "pptxLatin": "Georgia",
+    "pptxEastAsian": "微软雅黑"
+  },
+  "shape": {
+    "radiusPt": 6.0,
+    "borderWidthPt": 1.0,
+    "bulletMarker": "rule"
+  }
+}

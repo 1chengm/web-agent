@@ -19,6 +19,7 @@ import type {
 import { parseSiteIdFromUrl, parseVersionFromUrl } from '@/utils/blocks';
 import { useAuthStore } from './auth';
 import { useConversationStore } from './conversation';
+import { usePptStore } from './ppt';
 import { useSiteStore } from './site';
 
 export type TurnStatus =
@@ -331,6 +332,8 @@ export const useTurnStore = defineStore('turn', () => {
         if (data.kind === 'web_app' && data.status === 'ready') {
           const authStore = useAuthStore();
           useSiteStore().onArtifactReady(data, authStore.user?.id ?? null);
+        } else if (data.kind === 'ppt') {
+          usePptStore().onArtifactUpdate(data, activeConversationId.value);
         }
         break;
       }
