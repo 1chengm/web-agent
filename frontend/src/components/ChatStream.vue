@@ -6,6 +6,7 @@ import {
   ArrowDown,
   Check,
   Copy,
+  Crosshair,
   GitFork,
   Loader2,
   Pencil,
@@ -19,7 +20,12 @@ import { useConversationStore } from '@/stores/conversation';
 import { usePptStore } from '@/stores/ppt';
 import { useSiteStore } from '@/stores/site';
 import { useTurnStore } from '@/stores/turn';
-import type { ArtifactBlock, ChatMessage } from '@/types/message';
+import type { ArtifactBlock, ChatMessage, SelectionBlock } from '@/types/message';
+import {
+  formatSelectionBadgeLocation,
+  getSelectionKey,
+  type VisualSelectionTarget,
+} from '@/types/selection';
 import type { UsagePayload } from '@/types/sse';
 import { buildCopyAnnouncement, copyTextToClipboard } from '@/utils/clipboard';
 import MessageBlockList from './MessageBlockList.vue';
@@ -150,6 +156,35 @@ function getMessagePlainText(msg: ChatMessage): string {
     .map((b) => (b as { text: string }).text)
     .join('\n');
   return fromBlocks || msg.textPreview || '';
+}
+
+function getMessageSelections(msg: ChatMessage): VisualSelectionTarget[] {
+  const items: VisualSelectionTarget[] = [];
+  for (const blk of msg.blocks) {
+    if (blk.type === 'selection') {
+      items.push(...(blk as SelectionBlock).items);
+    }
+  }
+  return items;
+}
+
+function formatHistorySelectionSnippet(text: string): string {
+  const cleaned = text.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
+  return cleaned.length > 20 ? `${cleaned.slice(0, 19)}…` : cleaned;
+}
+
+function handleHistorySelectionClick(target: VisualSelectionTarget): void {
+  if (target.kind === 'web_element') {
+    const filePath = target.filePath || target.ownerFilePath;
+    const line = target.filePath ? target.line : target.ownerLine;
+    if (filePath) {
+      void siteStore.jumpToSourceLocation(filePath, line);
+    }
+    return;
+  }
+  pptStore.selectPage(target.pageIndex);
+  pptStore.toggleCanvas(true);
 }
 
 async function startInlineEdit(msg: ChatMessage): Promise<void> {
@@ -462,6 +497,37 @@ watch(
               class="max-w-[85%] rounded-2xl px-4 py-3 text-[14.5px] leading-relaxed whitespace-pre-wrap break-words"
               style="background-color: var(--wa-user-bubble); color: var(--wa-text-primary)"
             >
+              <!-- Read-only Selection Chips attached to this user turn -->
+              <div
+                v-if="getMessageSelections(msg).length > 0"
+                data-testid="user-selection-chips"
+                class="mb-2 flex flex-wrap items-center gap-1.5 whitespace-normal"
+              >
+                <button
+                  v-for="(sel, sIdx) in getMessageSelections(msg)"
+                  :key="`${msg.id}-${getSelectionKey(sel)}-${sIdx}`"
+                  type="button"
+                  :data-testid="`history-selection-chip-${sIdx + 1}`"
+                  class="inline-flex max-w-full items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] transition hover:opacity-85 wa-surface"
+                  style="border-color: color-mix(in oklab, var(--wa-brand) 30%, transparent)"
+                  @click="handleHistorySelectionClick(sel)"
+                >
+                  <Crosshair class="h-3 w-3 shrink-0" style="color: var(--wa-brand)" aria-hidden="true" />
+                  <span class="font-mono font-semibold" style="color: var(--wa-brand-text)">
+                    #{{ sIdx + 1 }}
+                  </span>
+                  <span class="shrink-0 font-mono font-medium" style="color: var(--wa-text-primary)">
+                    {{ formatSelectionBadgeLocation(sel) }}
+                  </span>
+                  <span
+                    v-if="formatHistorySelectionSnippet(sel.textSnippet)"
+                    class="max-w-[130px] truncate"
+                    style="color: var(--wa-text-secondary)"
+                  >
+                    "{{ formatHistorySelectionSnippet(sel.textSnippet) }}"
+                  </span>
+                </button>
+              </div>
               {{ getMessagePlainText(msg) }}
             </div>
 

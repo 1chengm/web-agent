@@ -76,6 +76,7 @@ public final class BuilderFilesystemTools {
      */
     private static final Set<String> LOCKED_SCAFFOLD_FILES = Set.of(
             "vite.config.ts",
+            "vite-plugin-wa-source-tagger.ts",
             "tsconfig.json",
             "tailwind.config.js",
             "postcss.config.js",

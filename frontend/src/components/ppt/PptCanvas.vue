@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import {
   AlertCircle,
   Check,
@@ -7,6 +7,7 @@ import {
   ChevronDown,
   Download,
   Loader2,
+  MousePointerClick,
   Palette,
   Play,
   Presentation,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-vue-next';
 import { useConversationStore } from '@/stores/conversation';
 import { usePptStore } from '@/stores/ppt';
+import { useSelectionStore } from '@/stores/selection';
 import { useTurnStore } from '@/stores/turn';
 import type { PptSlideStatus } from '@/types/ppt';
 import PptOutlineEditor from './PptOutlineEditor.vue';
@@ -21,6 +23,7 @@ import PptSlideRenderer from './PptSlideRenderer.vue';
 
 const conversationStore = useConversationStore();
 const pptStore = usePptStore();
+const selectionStore = useSelectionStore();
 const turnStore = useTurnStore();
 
 const themeMenuOpen = ref(false);
@@ -34,6 +37,55 @@ const isOutlineMode = computed(() => {
   if (!deck) return false;
   return deck.status === 'OUTLINE_DRAFT' || (deck.slides.length === 0 && deck.outline !== null);
 });
+
+const canInspectPpt = computed(
+  () =>
+    !isOutlineMode.value &&
+    pptStore.deck !== null &&
+    pptStore.activeSlide !== null &&
+    pptStore.deck.status !== 'RUNNING',
+);
+
+watch(canInspectPpt, (allowed) => {
+  if (!allowed && selectionStore.inspectMode) {
+    selectionStore.setInspectMode(false);
+  }
+});
+
+const selectedBlockMapForActiveSlide = computed<Record<string, number>>(() => {
+  const deckId = pptStore.deck?.id;
+  const pageIndex = pptStore.activeSlide?.pageIndex;
+  if (deckId == null || pageIndex == null) return {};
+
+  const map: Record<string, number> = {};
+  selectionStore.targets.forEach((item, idx) => {
+    if (
+      item.kind === 'ppt_block' &&
+      item.deckId === deckId &&
+      item.pageIndex === pageIndex
+    ) {
+      map[item.blockId] = idx + 1;
+    }
+  });
+  return map;
+});
+
+function handleSelectPptBlock(payload: {
+  pageIndex: number;
+  blockId: string;
+  blockType: string;
+  textSnippet: string;
+}): void {
+  if (!pptStore.deck) return;
+  selectionStore.toggleTarget({
+    kind: 'ppt_block',
+    deckId: pptStore.deck.id,
+    pageIndex: payload.pageIndex,
+    blockId: payload.blockId,
+    blockType: payload.blockType,
+    textSnippet: payload.textSnippet,
+  });
+}
 
 const stageBadge = computed(() => {
   const deck = pptStore.deck;
@@ -129,6 +181,27 @@ async function handleResumePaused(): Promise<void> {
 
       <!-- Right Action Controls -->
       <div class="flex flex-wrap items-center gap-2">
+        <!-- Select Block Toggle -->
+        <button
+          v-if="!isOutlineMode && pptStore.deck && pptStore.deck.slides.length > 0"
+          type="button"
+          data-testid="ppt-inspect-toggle"
+          :disabled="!canInspectPpt"
+          :aria-pressed="selectionStore.inspectMode && canInspectPpt"
+          title="开启后点击幻灯片中的任意内容块以精准修改"
+          class="inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition hover:shadow-2xs disabled:cursor-not-allowed disabled:opacity-50"
+          :class="selectionStore.inspectMode && canInspectPpt ? '' : 'wa-surface'"
+          :style="
+            selectionStore.inspectMode && canInspectPpt
+              ? 'background-color: var(--wa-brand-soft); border-color: color-mix(in oklab, var(--wa-brand) 48%, transparent); color: var(--wa-brand-text)'
+              : 'color: var(--wa-text-primary)'
+          "
+          @click="selectionStore.toggleInspectMode()"
+        >
+          <MousePointerClick class="h-3.5 w-3.5" aria-hidden="true" />
+          <span>{{ selectionStore.inspectMode && canInspectPpt ? '退出点选' : '选择区块' }}</span>
+        </button>
+
         <!-- Theme Switcher Dropdown -->
         <div v-if="pptStore.deck && pptStore.themes.length > 0" class="relative">
           <button
@@ -221,6 +294,32 @@ async function handleResumePaused(): Promise<void> {
         </button>
       </div>
     </header>
+
+    <!-- Inspect Mode Active Hint Bar -->
+    <div
+      v-if="selectionStore.inspectMode && canInspectPpt"
+      data-testid="ppt-inspect-hint-bar"
+      role="status"
+      class="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-1.5 text-xs"
+      style="background-color: var(--wa-brand-soft); border-color: var(--wa-border); color: var(--wa-brand-text)"
+    >
+      <span class="flex items-center gap-1.5">
+        <MousePointerClick class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span>
+          {{
+            selectionStore.limitNotice ||
+            '已开启区块点选：点击幻灯片中的任意内容块即可精准修改（最多 5 个，再次点击可取消）'
+          }}
+        </span>
+      </span>
+      <button
+        type="button"
+        class="rounded-md px-2 py-0.5 font-medium transition hover:bg-black/[0.06] dark:hover:bg-white/[0.08]"
+        @click="selectionStore.setInspectMode(false)"
+      >
+        完成点选
+      </button>
+    </div>
 
     <!-- Status / Feedback Banners -->
     <div
@@ -363,6 +462,9 @@ async function handleResumePaused(): Promise<void> {
                 :slide="pptStore.activeSlide"
                 :theme="pptStore.activeTheme"
                 :total-slides="pptStore.deck.slides.length"
+                :inspect-mode="selectionStore.inspectMode && canInspectPpt"
+                :selected-block-map="selectedBlockMapForActiveSlide"
+                @select-block="handleSelectPptBlock"
               />
             </div>
 

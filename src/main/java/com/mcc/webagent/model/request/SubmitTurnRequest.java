@@ -1,5 +1,6 @@
 package com.mcc.webagent.model.request;
 
+import com.mcc.webagent.model.dto.VisualSelectionDTO;
 import lombok.Data;
 
 import java.util.List;
@@ -24,7 +25,12 @@ public class SubmitTurnRequest {
     private String content;
 
     /**
-     * M4 预留字段：可选附件产物 ID 列表。
+     * 可选参考文档附件产物 ID 列表。
      */
     private List<Long> attachmentIds;
+
+    /**
+     * 可选可视化画布点选目标列表（WebApp 元素或 PPT 块，服务端最多保留 5 项）。
+     */
+    private List<VisualSelectionDTO> selections;
 }

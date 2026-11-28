@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { Image as ImageIcon } from 'lucide-vue-next';
 import type { PptBlock, PptSlide, PptTheme, RectPt } from '@/types/ppt';
+import { formatBlockTypeLabel } from '@/types/selection';
 import {
   SLIDE_HEIGHT_PT,
   SLIDE_WIDTH_PT,
@@ -16,15 +17,32 @@ const props = withDefaults(
     theme: PptTheme;
     totalSlides?: number;
     compact?: boolean;
+    inspectMode?: boolean;
+    selectedBlockMap?: Record<string, number>;
   }>(),
   {
     totalSlides: 0,
     compact: false,
+    inspectMode: false,
+    selectedBlockMap: () => ({}),
   },
 );
 
+const emit = defineEmits<{
+  (
+    e: 'select-block',
+    payload: {
+      pageIndex: number;
+      blockId: string;
+      blockType: string;
+      textSnippet: string;
+    },
+  ): void;
+}>();
+
 const hostRef = ref<HTMLElement | null>(null);
 const scale = ref(props.compact ? 0.2 : 0.72);
+const hoveredBlockId = ref<string | null>(null);
 let resizeObserver: ResizeObserver | null = null;
 
 function updateScale(): void {
@@ -66,22 +84,74 @@ const renderedBlocks = computed<Array<{ block: PptBlock; rect: RectPt }>>(() => 
 
   return props.slide.blocks.map((block) => ({
     block,
-    rect: rects[block.id] ?? fallbackRects[block.id] ?? { x: 48, y: 104, width: 864, height: 396 },
+    rect: rects[block.id] ?? fallbackRects[block.id] ?? { x: 40, y: 92, width: 880, height: 408 },
   }));
 });
 
+function extractBlockSnippet(block: PptBlock): string {
+  const parts: string[] = [];
+  if (block.title) parts.push(block.title);
+  if (block.text) parts.push(block.text);
+  if (block.items?.length) parts.push(block.items.join('；'));
+  if (block.kpiValue || block.kpiLabel) {
+    parts.push([block.kpiLabel, block.kpiValue].filter(Boolean).join(': '));
+  }
+  if (block.kpis?.length) {
+    parts.push(block.kpis.map((k) => `${k.label} ${k.value}`).join(' / '));
+  }
+  if (block.chart?.title) parts.push(block.chart.title);
+  if (block.headers?.length) parts.push(block.headers.join(' | '));
+  if (block.caption) parts.push(block.caption);
+
+  const joined = parts.join(' · ').replace(/\s+/g, ' ').trim();
+  if (joined.length <= 120) return joined || formatBlockTypeLabel(block.type);
+  return `${joined.slice(0, 119)}…`;
+}
+
+function handleBlockClick(block: PptBlock): void {
+  if (!props.inspectMode || props.compact) return;
+  emit('select-block', {
+    pageIndex: props.slide.pageIndex,
+    blockId: block.id,
+    blockType: block.type,
+    textSnippet: extractBlockSnippet(block),
+  });
+}
+
 function blockBoxStyle(rect: RectPt, block: PptBlock): Record<string, string> {
   const isAccent = block.emphasis === 'accent';
-  return {
+  const selectedNum = props.selectedBlockMap?.[block.id];
+  const isHovered = props.inspectMode && !props.compact && hoveredBlockId.value === block.id;
+
+  const base: Record<string, string> = {
     left: `${rect.x}px`,
     top: `${rect.y}px`,
     width: `${rect.width}px`,
     height: `${rect.height}px`,
     backgroundColor: isAccent ? props.theme.accentSoftColor : props.theme.surfaceColor,
-    borderColor: isAccent ? props.theme.accentColor : props.theme.borderColor,
+    borderColor: selectedNum
+      ? '#4d6bfe'
+      : isHovered
+        ? '#0D6E76'
+        : isAccent
+          ? props.theme.accentColor
+          : props.theme.borderColor,
     borderRadius: `${props.theme.borderRadiusPt ?? 8}px`,
     color: props.theme.textColor,
   };
+
+  if (selectedNum) {
+    base.boxShadow = '0 0 0 3px rgba(77, 107, 254, 0.85)';
+  } else if (isHovered) {
+    base.boxShadow = '0 0 0 2.5px rgba(13, 110, 118, 0.85)';
+    base.borderStyle = 'dashed';
+  }
+
+  if (props.inspectMode && !props.compact) {
+    base.cursor = 'pointer';
+  }
+
+  return base;
 }
 </script>
 
@@ -118,14 +188,14 @@ function blockBoxStyle(rect: RectPt, block: PptBlock): Record<string, string> {
         }"
       />
 
-      <!-- Slide Header Area (y: 0..92pt, above SAFE_CONTENT_BOX y=104) -->
+      <!-- Slide Header Area (y: 0..84pt, above SAFE_CONTENT_BOX y=92) -->
       <header
         class="absolute flex items-end justify-between border-b pb-3"
         :style="{
-          left: '48px',
-          top: '24px',
-          width: '864px',
-          height: '64px',
+          left: '40px',
+          top: '22px',
+          width: '880px',
+          height: '58px',
           borderColor: theme.borderColor,
         }"
       >
@@ -159,10 +229,10 @@ function blockBoxStyle(rect: RectPt, block: PptBlock): Record<string, string> {
         v-if="slide.status === 'PENDING' && slide.blocks.length === 0"
         class="absolute flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed"
         :style="{
-          left: '48px',
-          top: '104px',
-          width: '864px',
-          height: '396px',
+          left: '40px',
+          top: '92px',
+          width: '880px',
+          height: '408px',
           borderColor: theme.borderColor,
           backgroundColor: theme.surfaceColor,
         }"
@@ -187,9 +257,30 @@ function blockBoxStyle(rect: RectPt, block: PptBlock): Record<string, string> {
         :data-wa-block-id="block.id"
         :data-wa-page-index="slide.pageIndex"
         :data-block-type="block.type"
-        class="absolute flex flex-col overflow-hidden border p-4"
+        :data-wa-selected-index="selectedBlockMap?.[block.id] ?? undefined"
+        class="absolute flex flex-col overflow-hidden border p-4 transition-shadow duration-100"
         :style="blockBoxStyle(rect, block)"
+        @mouseenter="inspectMode && !compact ? (hoveredBlockId = block.id) : undefined"
+        @mouseleave="hoveredBlockId === block.id ? (hoveredBlockId = null) : undefined"
+        @click.stop.prevent="handleBlockClick(block)"
       >
+        <!-- Persistent #1..#5 Corner Badge when selected -->
+        <span
+          v-if="!compact && selectedBlockMap?.[block.id]"
+          :data-testid="`ppt-block-badge-${block.id}`"
+          class="pointer-events-none absolute top-1.5 right-1.5 z-10 inline-flex items-center rounded-full bg-[#4d6bfe] px-2 py-0.5 font-mono text-[11px] font-bold text-white shadow"
+        >
+          #{{ selectedBlockMap[block.id] }}
+        </span>
+
+        <!-- Hover Type Pill during inspect mode -->
+        <span
+          v-else-if="inspectMode && !compact && hoveredBlockId === block.id"
+          class="pointer-events-none absolute top-1.5 right-1.5 z-10 inline-flex items-center rounded-md bg-[#183153] px-2 py-0.5 text-[11px] font-medium text-white shadow"
+        >
+          {{ formatBlockTypeLabel(block.type) }}
+        </span>
+
         <!-- Optional Block Title -->
         <div
           v-if="block.title && block.type !== 'chart'"
@@ -332,15 +423,14 @@ function blockBoxStyle(rect: RectPt, block: PptBlock): Record<string, string> {
           </template>
         </div>
 
-        <!-- QUOTE / CALLOUT -->
+        <!-- QUOTE -->
         <blockquote
-          v-else-if="block.type === 'quote' || block.type === 'callout'"
-          class="flex min-h-0 flex-1 flex-col justify-center border-l-4 pl-4"
-          :class="block.type === 'quote' ? 'italic' : ''"
+          v-else-if="block.type === 'quote'"
+          class="flex min-h-0 flex-1 flex-col justify-center border-l-4 pl-4 italic"
           :style="{ borderColor: theme.accentColor, color: theme.textColor }"
         >
-          <p class="text-[17px] leading-relaxed" :style="{ fontFamily: theme.titleFont }">
-            {{ block.type === 'quote' ? `“${block.text ?? ''}”` : block.text }}
+          <p class="text-[18px] leading-relaxed" :style="{ fontFamily: theme.titleFont }">
+            “{{ block.text }}”
           </p>
           <footer v-if="block.caption" class="mt-2 text-[12px] not-italic" :style="{ color: theme.mutedColor }">
             — {{ block.caption }}
@@ -365,9 +455,9 @@ function blockBoxStyle(rect: RectPt, block: PptBlock): Record<string, string> {
       <footer
         class="absolute flex items-center justify-between text-[10px]"
         :style="{
-          left: '48px',
+          left: '40px',
           bottom: '12px',
-          width: '864px',
+          width: '880px',
           color: theme.mutedColor,
         }"
       >

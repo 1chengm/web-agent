@@ -74,12 +74,18 @@ public class WebBuilderServiceImpl implements WebBuilderService {
     private static final int EVICTION_PREVIEW_CHARS = 4_000;
     private static final int PACK_TIMEOUT_SECONDS = 60;
     private static final int CLEANUP_TIMEOUT_SECONDS = 30;
-    private static final String BUILDER_SYSTEM_PROMPT = """
+    static final String BUILDER_SYSTEM_PROMPT = """
             你是一名精通 Vue 3 + Vite + Tailwind CSS + TypeScript 的前端开发专家，运行在隔离的 Linux Docker 沙箱 /workspace 目录中。
             /workspace 已预置完整可构建的 Vue 3 工程骨架与离线 pnpm Store，下方【固定 Vue 3 工程骨架】是唯一可信基线。
             """
             + VueScaffoldGuide.GUIDE
             + """
+
+            五、可视化点选定向编辑规则（当任务包含 <selected_elements> 时必须严格遵守）：
+            1. 若 <selected_elements> 已给出精确的 `filePath:line` 源码定位，请直接 `read_file` 并 `edit_file` 修改目标文件，无需先执行全局 `grep_files` 盲搜。
+            2. 若同时提供了组件内部 `filePath` 与父调用点 `ownerFilePath`（`owner_callsite`），请先判别用户意图：若仅改当前这一处实例的文案/属性/外观（例如仅改某一张卡片的标题、价格或外部样式），优先修改 `ownerFilePath` 中的调用点传参/class/slot；若改整个公共组件的通用结构或所有实例共享行为，再修改组件 `filePath` 内部实现。
+            3. 若目标行位于 `v-for` 循环模板内，请务必结合 `textSnippet` 定位同一组件 `<script setup>`、`src/data/*.ts` 或父组件传入的底层数据源数组，优先修改对应数据项而非误改循环骨架导致全部条目被覆盖。
+            4. 严禁修改无关页面区块或删除 `vite.config.ts` 中的 `waSourceTaggerPlugin()`。
 
             输出要求：
             1. 界面需完整美观、交互流畅、响应式布局，视觉层次与配色契合用户主题要求。
@@ -227,7 +233,8 @@ public class WebBuilderServiceImpl implements WebBuilderService {
         Files.createDirectories(localScratch);
 
         try (HarnessAgent builderAgent = createBuilderAgent(localScratch, pinnedFs)) {
-            String builderSummary = executeBuilderPass(builderAgent, builderCtx, ctx, instruction);
+            String builderPrompt = buildBuilderTaskPrompt(instruction, ctx.getSelectedElementsContext());
+            String builderSummary = executeBuilderPass(builderAgent, builderCtx, ctx, builderPrompt);
             if (ctx.isStopRequested()) {
                 return toJson(Map.of("success", Boolean.FALSE, "error", "用户已停止构建"));
             }
@@ -497,6 +504,27 @@ public class WebBuilderServiceImpl implements WebBuilderService {
                 null,
                 null,
                 meta);
+    }
+
+    /**
+     * 拼装传给 Builder Sub-Agent 的最终任务输入：若携带安全提取的 {@code <selected_elements>} 上下文且未重复包含则自动追加。
+     */
+    public static String buildBuilderTaskPrompt(String instruction, String selectedElementsContext) {
+        String base = instruction != null ? instruction.trim() : "";
+        if (selectedElementsContext == null || selectedElementsContext.isBlank()) {
+            return base;
+        }
+        if (base.contains("<selected_elements>")) {
+            return base;
+        }
+        return base + "\n\n" + selectedElementsContext;
+    }
+
+    /**
+     * 返回构建器系统提示词（供单测校验规则完整性）。
+     */
+    public static String builderSystemPrompt() {
+        return BUILDER_SYSTEM_PROMPT;
     }
 
     private static String buildFixPrompt(List<String> errors) {

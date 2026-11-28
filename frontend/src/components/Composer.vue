@@ -4,6 +4,7 @@ import {
   AlertCircle,
   ArrowUp,
   Compass,
+  Crosshair,
   FileText,
   Hammer,
   Loader2,
@@ -15,12 +16,23 @@ import {
 import { useRouter } from 'vue-router';
 import { uploadArtifactAttachment } from '@/api/ppt';
 import { type DraftMode, useConversationStore } from '@/stores/conversation';
+import { usePptStore } from '@/stores/ppt';
+import { useSelectionStore } from '@/stores/selection';
+import { useSiteStore } from '@/stores/site';
 import { useTurnStore } from '@/stores/turn';
 import type { UploadedAttachment } from '@/types/ppt';
+import {
+  formatSelectionBadgeLocation,
+  getSelectionKey,
+  type VisualSelectionTarget,
+} from '@/types/selection';
 
 const router = useRouter();
 const conversationStore = useConversationStore();
 const turnStore = useTurnStore();
+const selectionStore = useSelectionStore();
+const siteStore = useSiteStore();
+const pptStore = usePptStore();
 
 const inputText = ref('');
 const isComposing = ref(false);
@@ -66,6 +78,9 @@ const showPptUpload = computed(
 );
 
 const composerPlaceholder = computed(() => {
+  if (selectionStore.hasTargets) {
+    return '描述你希望如何修改上方选中的元素或区块，例如：调整配色、改文案或优化间距…';
+  }
   if (conversationStore.currentMode === 'web_app') {
     return '描述你想构建的网页应用，例如：做一个作品集网站…';
   }
@@ -85,6 +100,25 @@ function setDraftText(text: string): void {
 }
 
 defineExpose({ setDraftText });
+
+function handleSelectionChipClick(target: VisualSelectionTarget): void {
+  if (target.kind === 'web_element') {
+    const filePath = target.filePath || target.ownerFilePath;
+    const line = target.filePath ? target.line : target.ownerLine;
+    if (filePath) {
+      void siteStore.jumpToSourceLocation(filePath, line);
+    }
+    return;
+  }
+  pptStore.selectPage(target.pageIndex);
+  pptStore.toggleCanvas(true);
+}
+
+function formatChipSnippet(text: string): string {
+  const cleaned = text.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
+  return cleaned.length > 22 ? `${cleaned.slice(0, 21)}…` : cleaned;
+}
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '';
@@ -150,6 +184,7 @@ async function handleSubmit(): Promise<void> {
   const wasDraft = conversationStore.activeConversation === null;
   const initialConvId = conversationStore.activeConversationId;
   const attachmentIds = uploadedAttachments.value.map((a) => a.artifactId);
+  const selectionsSnapshot = selectionStore.targets.map((t) => ({ ...t }));
   isSubmitting.value = true;
   try {
     const conv = await conversationStore.ensureConversationForSubmit(trimmed);
@@ -174,15 +209,15 @@ async function handleSubmit(): Promise<void> {
       }
     }
 
-    const ok = await turnStore.submitTurn(
-      conv.id,
-      trimmed,
-      attachmentIds.length > 0 ? attachmentIds : undefined,
-    );
+    const ok = await turnStore.submitTurn(conv.id, trimmed, {
+      attachmentIds: attachmentIds.length > 0 ? attachmentIds : undefined,
+      selections: selectionsSnapshot.length > 0 ? selectionsSnapshot : undefined,
+    });
     if (ok) {
       inputText.value = '';
       uploadedAttachments.value = [];
       uploadError.value = null;
+      selectionStore.reset();
     }
   } catch (err) {
     if (
@@ -302,6 +337,82 @@ function handleEnter(event: KeyboardEvent): void {
         class="wa-composer-card rounded-3xl border px-4 pt-3 pb-2.5 transition"
         @submit.prevent="handleSubmit"
       >
+        <!-- Visual Selection Context Chips (WebApp elements / PPT blocks) -->
+        <div
+          v-if="selectionStore.hasTargets"
+          data-testid="selection-chip-bar"
+          class="mb-2 flex flex-wrap items-center gap-1.5 border-b pb-2"
+          style="border-color: var(--wa-border)"
+        >
+          <div
+            v-for="(item, idx) in selectionStore.targets"
+            :key="getSelectionKey(item)"
+            :data-testid="`selection-chip-${idx + 1}`"
+            class="inline-flex max-w-full items-center gap-1 rounded-xl border px-2 py-1 text-xs transition wa-subtle"
+            style="border-color: color-mix(in oklab, var(--wa-brand) 32%, transparent)"
+          >
+            <button
+              type="button"
+              :data-testid="`selection-chip-jump-${idx + 1}`"
+              :title="
+                item.kind === 'web_element'
+                  ? item.filePath
+                    ? `跳转到源码 ${item.filePath}:${item.line ?? ''}`
+                    : item.selector
+                  : `定位到第 ${item.pageIndex} 页`
+              "
+              class="inline-flex min-w-0 items-center gap-1.5 text-left transition hover:opacity-80"
+              @click="handleSelectionChipClick(item)"
+            >
+              <span
+                class="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 font-mono text-[10px] font-bold text-white"
+                style="background-color: var(--wa-brand)"
+              >
+                #{{ idx + 1 }}
+              </span>
+              <Crosshair class="h-3 w-3 shrink-0" style="color: var(--wa-brand)" aria-hidden="true" />
+              <span class="shrink-0 font-mono text-[11px] font-semibold" style="color: var(--wa-text-primary)">
+                {{ formatSelectionBadgeLocation(item) }}
+              </span>
+              <span
+                v-if="item.kind === 'web_element' && item.filePath"
+                class="shrink-0 font-mono text-[10.5px]"
+                style="color: var(--wa-text-muted)"
+              >
+                &lt;{{ item.tagName }}&gt;
+              </span>
+              <span
+                v-if="formatChipSnippet(item.textSnippet)"
+                class="max-w-[140px] truncate text-[11px]"
+                style="color: var(--wa-text-secondary)"
+              >
+                "{{ formatChipSnippet(item.textSnippet) }}"
+              </span>
+            </button>
+
+            <button
+              type="button"
+              :data-testid="`selection-chip-remove-${idx + 1}`"
+              :aria-label="`移除已选元素 #${idx + 1}`"
+              class="ml-0.5 rounded-full p-0.5 transition hover:bg-black/[0.06] dark:hover:bg-white/[0.08]"
+              style="color: var(--wa-text-muted)"
+              @click="selectionStore.removeTarget(idx)"
+            >
+              <X class="h-3 w-3" aria-hidden="true" />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            data-testid="selection-clear-all-btn"
+            class="ml-auto rounded-lg px-2 py-0.5 text-[11px] font-medium transition hover:bg-black/[0.05] dark:hover:bg-white/[0.06]"
+            style="color: var(--wa-text-muted)"
+            @click="selectionStore.clear()"
+          >
+            清空
+          </button>
+        </div>
+
         <!-- Uploaded Reference Document Chips (PPT Mode) -->
         <div
           v-if="uploadedAttachments.length > 0"

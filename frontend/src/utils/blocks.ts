@@ -225,6 +225,20 @@ export function normalizeMessageBlocks(
 
     if (rawType === 'artifact' || rawType === 'artifact_update') {
       result.push(normalizeArtifactBlock(item));
+      continue;
+    }
+
+    if (rawType === 'selection' && Array.isArray(item.items)) {
+      const validItems = item.items.filter(
+        (entry): entry is Record<string, unknown> =>
+          isRecord(entry) && (entry.kind === 'web_element' || entry.kind === 'ppt_block'),
+      );
+      if (validItems.length > 0) {
+        result.push({
+          type: 'selection',
+          items: validItems as unknown as import('@/types/selection').VisualSelectionTarget[],
+        });
+      }
     }
   }
 

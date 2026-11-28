@@ -36,7 +36,12 @@ public enum MessageBlockTypeEnum {
     /**
      * 产物预览卡片块。
      */
-    ARTIFACT("artifact");
+    ARTIFACT("artifact"),
+
+    /**
+     * 用户在画布中可视化点选的元素/块定位胶囊集合（供历史展示与 {@code editLastTurn} 自动继承）。
+     */
+    SELECTION("selection");
 
     private final String code;
 

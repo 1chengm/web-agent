@@ -42,6 +42,7 @@ export const useSiteStore = defineStore('site', () => {
   const loadingFileContent = ref(false);
   const filesError = ref<string | null>(null);
   const fileContentError = ref<string | null>(null);
+  const highlightedLine = ref<number | null>(null);
 
   let canvasNonce = 0;
   let refreshNonce = 0;
@@ -88,6 +89,27 @@ export const useSiteStore = defineStore('site', () => {
       .sort((a, b) => b.version - a.version),
   );
 
+  const latestAvailableVersion = computed<number | null>(() => {
+    const candidates: number[] = [];
+    for (const v of publishableVersions.value) {
+      candidates.push(v.version);
+    }
+    if (site.value?.previewVersion != null) {
+      candidates.push(site.value.previewVersion);
+    }
+    if (site.value?.currentVersion != null) {
+      candidates.push(site.value.currentVersion);
+    }
+    if (candidates.length === 0) return activePreviewVersion.value;
+    return Math.max(...candidates);
+  });
+
+  const isViewingLatestVersion = computed<boolean>(() => {
+    if (activePreviewVersion.value == null) return false;
+    if (latestAvailableVersion.value == null) return true;
+    return activePreviewVersion.value >= latestAvailableVersion.value;
+  });
+
   const resolvedPublishUrl = computed(() => {
     if (!site.value || site.value.currentVersion == null) return null;
     if (site.value.publishUrl) return ensureTrailingSlash(site.value.publishUrl);
@@ -121,6 +143,7 @@ export const useSiteStore = defineStore('site', () => {
     loadingFileContent.value = false;
     filesError.value = null;
     fileContentError.value = null;
+    highlightedLine.value = null;
   }
 
   async function refreshSiteAndVersions(siteId: number): Promise<void> {
@@ -291,6 +314,10 @@ export const useSiteStore = defineStore('site', () => {
       site.value?.id === sid &&
       activePreviewVersion.value === ver &&
       selectedFilePath.value === path;
+
+    if (selectedFilePathByVersion.value[vKey] !== path) {
+      highlightedLine.value = null;
+    }
 
     selectedFilePathByVersion.value = {
       ...selectedFilePathByVersion.value,
@@ -582,6 +609,28 @@ export const useSiteStore = defineStore('site', () => {
     isCanvasOpen.value = open ?? !isCanvasOpen.value;
   }
 
+  async function jumpToSourceLocation(
+    filePath: string,
+    line?: number | null,
+  ): Promise<void> {
+    const normalizedPath = filePath.replace(/\\/g, '/').replace(/^\.\//, '').trim();
+    if (!normalizedPath) return;
+
+    isCanvasOpen.value = true;
+    activeTab.value = 'code';
+
+    if (site.value && activePreviewVersion.value != null) {
+      const vKey = versionKey(site.value.id, activePreviewVersion.value);
+      if (!(vKey in fileTreeByVersion.value)) {
+        await loadFileTree(site.value.id, activePreviewVersion.value);
+      }
+      await selectFile(normalizedPath);
+    }
+
+    highlightedLine.value =
+      typeof line === 'number' && Number.isInteger(line) && line > 0 ? line : null;
+  }
+
   return {
     isCanvasOpen,
     activeTab,
@@ -603,10 +652,13 @@ export const useSiteStore = defineStore('site', () => {
     loadingFileContent,
     filesError,
     fileContentError,
+    highlightedLine,
     currentFileTree,
     selectedFilePath,
     selectedFileContent,
     publishableVersions,
+    latestAvailableVersion,
+    isViewingLatestVersion,
     resolvedPublishUrl,
     resetCanvas,
     refreshSiteAndVersions,
@@ -622,5 +674,6 @@ export const useSiteStore = defineStore('site', () => {
     downloadSourceZip,
     refreshPreview,
     toggleCanvas,
+    jumpToSourceLocation,
   };
 });

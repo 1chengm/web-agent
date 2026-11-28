@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import {
   AlertCircle,
   Check,
@@ -14,11 +14,18 @@ import FileTreeNodeItem from './FileTreeNodeItem.vue';
 
 const siteStore = useSiteStore();
 const copied = ref(false);
+const codeScrollRef = ref<HTMLElement | null>(null);
+
+const codeLines = computed<string[]>(() => {
+  const content = siteStore.selectedFileContent;
+  if (content == null || content.length === 0) return [''];
+  return content.split('\n');
+});
 
 const lineCount = computed(() => {
   const content = siteStore.selectedFileContent;
   if (content == null || content.length === 0) return 0;
-  return content.split('\n').length;
+  return codeLines.value.length;
 });
 
 const fileExtensionBadge = computed(() => {
@@ -42,6 +49,27 @@ async function copyCode(): Promise<void> {
     // Ignore clipboard permission errors in non-HTTPS environments
   }
 }
+
+async function scrollHighlightedLineIntoView(): Promise<void> {
+  if (siteStore.highlightedLine == null) return;
+  await nextTick();
+  const target = codeScrollRef.value?.querySelector<HTMLElement>('[data-highlighted="true"]');
+  if (target && typeof target.scrollIntoView === 'function') {
+    target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+}
+
+watch(
+  () => [
+    siteStore.highlightedLine,
+    siteStore.selectedFilePath,
+    siteStore.selectedFileContent,
+  ],
+  () => {
+    void scrollHighlightedLineIntoView();
+  },
+  { immediate: true },
+);
 </script>
 
 <template>
@@ -140,6 +168,14 @@ async function copyCode(): Promise<void> {
             {{ siteStore.selectedFilePath || '请选择左侧文件' }}
           </span>
           <span
+            v-if="siteStore.highlightedLine != null"
+            data-testid="code-highlighted-line-badge"
+            class="rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold"
+            style="background-color: var(--wa-brand-soft); color: var(--wa-brand-text)"
+          >
+            L{{ siteStore.highlightedLine }}
+          </span>
+          <span
             v-if="fileExtensionBadge"
             class="rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold wa-subtle"
             style="color: var(--wa-indigo-text)"
@@ -176,7 +212,7 @@ async function copyCode(): Promise<void> {
         </button>
       </div>
 
-      <div class="flex-1 overflow-auto wa-code-surface">
+      <div ref="codeScrollRef" class="flex-1 overflow-auto wa-code-surface">
         <div
           v-if="siteStore.loadingFileContent"
           class="flex items-center gap-2 p-4 text-xs text-slate-400"
@@ -208,18 +244,40 @@ async function copyCode(): Promise<void> {
           在左侧文件树中选择任意文件即可查看源码（无需唤醒构建容器）
         </div>
 
-        <!-- Line-numbered code grid: gutter uses aria-hidden div so <pre><code> stays pure -->
+        <!-- Line-numbered code grid: gutter uses aria-hidden div so <pre><code> text stays pure -->
         <div v-else class="flex min-h-full min-w-fit py-3.5 text-xs leading-6">
           <div
             aria-hidden="true"
-            class="shrink-0 border-r border-slate-800/80 px-3 text-right font-mono text-[11px] leading-6 text-slate-500 select-none"
+            class="shrink-0 border-r border-slate-800/80 text-right font-mono text-[11px] leading-6 text-slate-500 select-none"
           >
-            <div v-for="n in Math.max(1, lineCount)" :key="n">{{ n }}</div>
+            <div
+              v-for="n in Math.max(1, lineCount)"
+              :key="n"
+              class="px-3"
+              :class="
+                siteStore.highlightedLine === n
+                  ? 'bg-blue-500/20 font-semibold text-blue-300'
+                  : ''
+              "
+            >
+              {{ n }}
+            </div>
           </div>
           <pre
             data-testid="code-content"
-            class="min-w-0 flex-1 px-4 font-mono text-xs leading-6 whitespace-pre text-slate-100"
-          ><code>{{ siteStore.selectedFileContent ?? '' }}</code></pre>
+            class="min-w-0 flex-1 font-mono text-xs leading-6 whitespace-pre text-slate-100"
+          ><code><span
+            v-for="(lineText, idx) in codeLines"
+            :key="idx"
+            :data-line-number="idx + 1"
+            :data-highlighted="siteStore.highlightedLine === idx + 1 ? 'true' : undefined"
+            class="block min-h-6 px-4"
+            :class="
+              siteStore.highlightedLine === idx + 1
+                ? 'border-l-2 border-blue-400 bg-blue-500/18 pl-[14px]'
+                : ''
+            "
+          >{{ lineText }}{{ idx < codeLines.length - 1 ? '\n' : '' }}</span></code></pre>
         </div>
       </div>
     </div>

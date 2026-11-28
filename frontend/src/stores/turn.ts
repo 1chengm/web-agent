@@ -365,9 +365,16 @@ export const useTurnStore = defineStore('turn', () => {
   async function submitTurn(
     conversationId: number,
     content: string,
-    attachmentIds?: number[],
+    attachmentIdsOrOptions?: number[] | turnApi.StartTurnOptions,
   ): Promise<boolean> {
     if (isRunning.value) return false;
+
+    const attachmentIds = Array.isArray(attachmentIdsOrOptions)
+      ? attachmentIdsOrOptions
+      : attachmentIdsOrOptions?.attachmentIds;
+    const selections = Array.isArray(attachmentIdsOrOptions)
+      ? undefined
+      : attachmentIdsOrOptions?.selections;
 
     streamEpoch += 1;
     const capturedEpoch = streamEpoch;
@@ -379,14 +386,26 @@ export const useTurnStore = defineStore('turn', () => {
     lastSeq.value = 0;
 
     try {
-      const res = await turnApi.startTurn(conversationId, content, attachmentIds);
+      const res = await turnApi.startTurn(conversationId, content, {
+        attachmentIds,
+        selections,
+      });
       if (streamEpoch !== capturedEpoch) return false;
+      const userBlocks: MessageBlock[] = [];
+      if (selections && selections.length > 0) {
+        userBlocks.push({
+          type: 'selection',
+          items: selections.map((item) => ({ ...item })),
+        });
+      }
+      userBlocks.push({ type: 'text', source: 'main', text: content });
+
       const userMessage: ChatMessage = {
         id: nextOptimisticMessageId(),
         conversationId,
         turnId: res.turnId,
         role: 'user',
-        blocks: [{ type: 'text', source: 'main', text: content }],
+        blocks: userBlocks,
         textPreview: content.slice(0, 500),
         createdAt: new Date().toISOString(),
       };

@@ -22,7 +22,7 @@ public final class VueScaffoldGuide {
             - package.json 的 build 脚本为 `vite build`（不运行 vue-tsc，但代码仍须保持合法 TypeScript）。
 
             二、基线文件现状与修改权限（只读基线由工具层硬拦截）：
-            - [只读禁止修改] vite.config.ts（已配 base: './'）、tsconfig.json、tailwind.config.js、postcss.config.js、src/main.ts（已挂载 App + router + ./style.css）、pnpm-lock.yaml。
+            - [只读禁止修改] vite.config.ts（已配 base: './' 与用于可视化点选编辑的 waSourceTaggerPlugin()，严禁移除该插件）、vite-plugin-wa-source-tagger.ts、tsconfig.json、tailwind.config.js、postcss.config.js、src/main.ts（已挂载 App + router + ./style.css）、pnpm-lock.yaml。
             - [可直接覆写] index.html：初始内容为标准 HTML5 + `<div id="app"></div>` + `<script type="module" src="/src/main.ts"></script>`，仅改 `<title>` / meta，必须保留 `#app` 和该 script 标签。
             - [可直接覆写] src/App.vue：初始内容为 `<template><router-view /></template>`，保持包含 `<router-view />`。
             - [可直接覆写] src/router/index.ts：初始含 `/` -> `../views/HomeView.vue` 以及 `/:pathMatch(.*)*` 兜底路由；多页面时增补具名路由，必须保留 `createWebHashHistory()` 与兜底路由。

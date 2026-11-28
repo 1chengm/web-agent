@@ -20,8 +20,10 @@ import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.manager.AgentStateManager;
 import com.mcc.webagent.manager.TurnPersistenceManager;
+import com.mcc.webagent.manager.VisualSelectionContextManager;
 import com.mcc.webagent.model.dto.ConversationDTO;
 import com.mcc.webagent.model.dto.SiteDTO;
+import com.mcc.webagent.model.dto.VisualSelectionDTO;
 import com.mcc.webagent.model.po.ChatMessagePO;
 import com.mcc.webagent.model.po.ChatTurnPO;
 import com.mcc.webagent.model.request.EditLastTurnRequest;
@@ -72,6 +74,7 @@ public class TurnServiceImpl implements TurnService {
     private final TurnEventService turnEventService;
     private final TurnPersistenceManager persistenceManager;
     private final AgentStateManager agentStateManager;
+    private final VisualSelectionContextManager visualSelectionContextManager;
     @Qualifier("jackson2ObjectMapper")
     private final ObjectMapper jackson2;
     @Qualifier("turnExecutor")
@@ -112,7 +115,10 @@ public class TurnServiceImpl implements TurnService {
         AgentModeHandler handler = modeRegistry.requireHandler(mode);
         List<Long> boundAttachments = persistenceManager.validateAndBindUploadAttachments(
                 userId, convDTO.getId(), request.getAttachmentIds());
-        return launchTurn(userId, convDTO, mode, handler, request.getContent(), boundAttachments);
+        List<VisualSelectionDTO> sanitizedSelections = visualSelectionContextManager != null
+                ? visualSelectionContextManager.sanitize(request.getSelections())
+                : Collections.emptyList();
+        return launchTurn(userId, convDTO, mode, handler, request.getContent(), boundAttachments, sanitizedSelections);
     }
 
     @Override
@@ -140,6 +146,10 @@ public class TurnServiceImpl implements TurnService {
             throw BusinessException.badRequest("仅支持编辑最后一条用户提问并重新回答");
         }
 
+        List<VisualSelectionDTO> inheritedSelections = visualSelectionContextManager != null
+                ? visualSelectionContextManager.fromMessageBlocks(lastUserMsg.getBlocks())
+                : Collections.emptyList();
+
         Integer beforeContextSize = null;
         if (lastUserMsg.getTurnId() != null) {
             ChatTurnPO prevTurn = persistenceManager.findTurnById(lastUserMsg.getTurnId());
@@ -158,7 +168,8 @@ public class TurnServiceImpl implements TurnService {
         handler.evictStateCache(userId, convDTO.getSessionId());
         persistenceManager.rewindMessagesFrom(convDTO, lastUserMsg.getId());
 
-        return launchTurn(userId, convDTO, mode, handler, request.getContent(), Collections.emptyList());
+        return launchTurn(
+                userId, convDTO, mode, handler, request.getContent(), Collections.emptyList(), inheritedSelections);
     }
 
     @Override
@@ -202,7 +213,8 @@ public class TurnServiceImpl implements TurnService {
             AgentModeEnum mode,
             AgentModeHandler handler,
             String content,
-            List<Long> attachmentIds) {
+            List<Long> attachmentIds,
+            List<VisualSelectionDTO> selections) {
 
         OffsetDateTime now = OffsetDateTime.now();
         ModelSlotEnum preferredSlot = handler.primaryModelSlot() != null ? handler.primaryModelSlot() : ModelSlotEnum.CHAT;
@@ -213,7 +225,14 @@ public class TurnServiceImpl implements TurnService {
                 convDTO.getId(), userId, mode, modelId, beforeContextSize, now);
 
         Long siteId = resolveOrCreateSiteId(mode, userId, convDTO);
-        persistenceManager.saveUserMessageAndTouchConversation(convDTO, turnPO.getId(), content, now);
+        Map<String, Object> selectionBlock = (visualSelectionContextManager != null && selections != null && !selections.isEmpty())
+                ? visualSelectionContextManager.toMessageBlock(selections)
+                : null;
+        if (selectionBlock != null) {
+            persistenceManager.saveUserMessageAndTouchConversation(convDTO, turnPO.getId(), content, selectionBlock, now);
+        } else {
+            persistenceManager.saveUserMessageAndTouchConversation(convDTO, turnPO.getId(), content, now);
+        }
 
         int startSeq = publishTurnStartFrame(turnPO.getId(), convDTO.getId(), mode);
         turnPO.setLastSeq(startSeq);
@@ -221,7 +240,9 @@ public class TurnServiceImpl implements TurnService {
         ActiveTurnState state = new ActiveTurnState();
         activeTurns.put(turnPO.getId(), state);
         List<Long> safeAttachments = attachmentIds != null ? List.copyOf(attachmentIds) : Collections.emptyList();
-        turnExecutor.submit(() -> runTurnAsync(convDTO, turnPO, mode, handler, siteId, content, safeAttachments, state));
+        List<VisualSelectionDTO> safeSelections = selections != null ? List.copyOf(selections) : Collections.emptyList();
+        turnExecutor.submit(() -> runTurnAsync(
+                convDTO, turnPO, mode, handler, siteId, content, safeAttachments, safeSelections, state));
 
         return new SubmitTurnVO(turnPO.getId(), TurnStatusEnum.RUNNING.getCode());
     }
@@ -270,6 +291,7 @@ public class TurnServiceImpl implements TurnService {
             Long siteId,
             String content,
             List<Long> attachmentIds,
+            List<VisualSelectionDTO> selections,
             ActiveTurnState state) {
 
         long startMs = System.currentTimeMillis();
@@ -289,7 +311,7 @@ public class TurnServiceImpl implements TurnService {
         try {
             TurnExecutionContext execCtx = new TurnExecutionContext(
                     turnPO.getUserId(), convDTO.getId(), turnPO.getId(), convDTO.getSessionId(),
-                    mode, siteId, content, attachmentIds, mapper, state.stopRequested);
+                    mode, siteId, content, attachmentIds, selections, mapper, state.stopRequested);
             handler.execute(execCtx, state::setHandle);
             if (state.stopRequested.get()) {
                 finalStatus = TurnStatusEnum.STOPPED;

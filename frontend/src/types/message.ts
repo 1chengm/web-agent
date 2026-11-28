@@ -1,3 +1,4 @@
+import type { VisualSelectionTarget } from './selection';
 import type {
   ArtifactKind,
   ArtifactStreamStatus,
@@ -5,6 +6,11 @@ import type {
   FinishReason,
   UsagePayload,
 } from './sse';
+
+export interface SelectionBlock {
+  type: 'selection';
+  items: VisualSelectionTarget[];
+}
 
 export interface TextBlock {
   type: 'text';
@@ -67,7 +73,8 @@ export type MessageBlock =
   | StatusBlock
   | ToolCallBlock
   | ToolResultBlock
-  | ArtifactBlock;
+  | ArtifactBlock
+  | SelectionBlock;
 
 export interface ChatMessage {
   id: number;

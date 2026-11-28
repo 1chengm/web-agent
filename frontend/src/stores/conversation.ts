@@ -5,6 +5,7 @@ import type { Conversation, ForkConversationRequest } from '@/types/conversation
 import type { ChatMessage } from '@/types/message';
 import { useAuthStore } from './auth';
 import { usePptStore } from './ppt';
+import { useSelectionStore } from './selection';
 import { useSiteStore } from './site';
 import { useTurnStore } from './turn';
 
@@ -66,6 +67,7 @@ export const useConversationStore = defineStore('conversation', () => {
     error.value = null;
     useSiteStore().resetCanvas();
     usePptStore().resetCanvas();
+    useSelectionStore().reset();
   }
 
   async function selectConversation(id: number): Promise<void> {
@@ -82,6 +84,7 @@ export const useConversationStore = defineStore('conversation', () => {
       hasMoreMessages.value = false;
       useSiteStore().resetCanvas();
       usePptStore().resetCanvas();
+      useSelectionStore().reset();
     }
 
     try {
@@ -136,6 +139,7 @@ export const useConversationStore = defineStore('conversation', () => {
       hasMoreMessages.value = false;
       useSiteStore().resetCanvas();
       usePptStore().resetCanvas();
+      useSelectionStore().reset();
       error.value = err instanceof Error ? err.message : '加载会话详情失败';
     } finally {
       if (activeConversationId.value === id && _selectionNonce.value === requestNonce) {
@@ -295,6 +299,7 @@ export const useConversationStore = defineStore('conversation', () => {
     forking.value = false;
     error.value = null;
     usePptStore().resetCanvas();
+    useSelectionStore().reset();
   }
 
   return {

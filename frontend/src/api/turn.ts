@@ -1,3 +1,4 @@
+import type { VisualSelectionTarget } from '@/types/selection';
 import { apiRequest } from './client';
 
 export interface StartTurnResponse {
@@ -9,14 +10,29 @@ export interface StopTurnResponse {
   status: string;
 }
 
+export interface StartTurnOptions {
+  attachmentIds?: number[];
+  selections?: VisualSelectionTarget[];
+}
+
 export async function startTurn(
   conversationId: number,
   content: string,
-  attachmentIds?: number[],
+  attachmentIdsOrOptions?: number[] | StartTurnOptions,
 ): Promise<StartTurnResponse> {
   const body: Record<string, unknown> = { conversationId, content };
+  const attachmentIds = Array.isArray(attachmentIdsOrOptions)
+    ? attachmentIdsOrOptions
+    : attachmentIdsOrOptions?.attachmentIds;
+  const selections = Array.isArray(attachmentIdsOrOptions)
+    ? undefined
+    : attachmentIdsOrOptions?.selections;
+
   if (attachmentIds && attachmentIds.length > 0) {
     body.attachmentIds = attachmentIds;
+  }
+  if (selections && selections.length > 0) {
+    body.selections = selections;
   }
   const raw = await apiRequest<Record<string, unknown>>('/api/chat/turns', {
     method: 'POST',

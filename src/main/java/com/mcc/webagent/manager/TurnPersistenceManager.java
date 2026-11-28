@@ -240,17 +240,30 @@ public class TurnPersistenceManager {
             Long turnId,
             String content,
             OffsetDateTime now) {
+        saveUserMessageAndTouchConversation(conv, turnId, content, null, now);
+    }
+
+    public void saveUserMessageAndTouchConversation(
+            ConversationDTO conv,
+            Long turnId,
+            String content,
+            Map<String, Object> selectionBlock,
+            OffsetDateTime now) {
 
         Map<String, Object> userBlock = new LinkedHashMap<>(4);
         userBlock.put("type", MessageBlockTypeEnum.TEXT.getCode());
         userBlock.put("source", EventSourceEnum.MAIN.getCode());
         userBlock.put("text", content);
 
+        List<Map<String, Object>> messageBlocks = selectionBlock != null
+                ? List.of(selectionBlock, userBlock)
+                : List.of(userBlock);
+
         ChatMessagePO userMessage = new ChatMessagePO();
         userMessage.setConversationId(conv.getId());
         userMessage.setTurnId(turnId);
         userMessage.setRole(MessageRoleEnum.USER.getCode());
-        userMessage.setBlocks(List.of(userBlock));
+        userMessage.setBlocks(messageBlocks);
         userMessage.setTextPreview(truncatePreview(content));
         userMessage.setInherited(Boolean.FALSE);
         userMessage.setCreatedAt(now);

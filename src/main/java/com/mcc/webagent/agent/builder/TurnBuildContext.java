@@ -22,6 +22,7 @@ public class TurnBuildContext {
     private final AgentEventMapper eventMapper;
     private final AtomicBoolean stopRequested;
     private final AtomicReference<AgentRun<AgentEvent>> activeSubRun;
+    private final String selectedElementsContext;
 
     public TurnBuildContext(
             Long userId,
@@ -31,6 +32,18 @@ public class TurnBuildContext {
             AgentEventMapper eventMapper,
             AtomicBoolean stopRequested,
             AtomicReference<AgentRun<AgentEvent>> activeSubRun) {
+        this(userId, conversationId, turnId, siteId, eventMapper, stopRequested, activeSubRun, null);
+    }
+
+    public TurnBuildContext(
+            Long userId,
+            Long conversationId,
+            Long turnId,
+            Long siteId,
+            AgentEventMapper eventMapper,
+            AtomicBoolean stopRequested,
+            AtomicReference<AgentRun<AgentEvent>> activeSubRun,
+            String selectedElementsContext) {
         this.userId = userId;
         this.conversationId = conversationId;
         this.turnId = turnId;
@@ -38,6 +51,7 @@ public class TurnBuildContext {
         this.eventMapper = eventMapper;
         this.stopRequested = stopRequested;
         this.activeSubRun = activeSubRun;
+        this.selectedElementsContext = selectedElementsContext;
     }
 
     public Long getUserId() {
@@ -58,6 +72,10 @@ public class TurnBuildContext {
 
     public AgentEventMapper getEventMapper() {
         return eventMapper;
+    }
+
+    public String getSelectedElementsContext() {
+        return selectedElementsContext;
     }
 
     public boolean isStopRequested() {

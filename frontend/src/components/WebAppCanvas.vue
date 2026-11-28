@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   AlertCircle,
   Check,
@@ -12,6 +12,7 @@ import {
   Eye,
   Loader2,
   Monitor,
+  MousePointerClick,
   RefreshCw,
   Rocket,
   RotateCcw,
@@ -21,13 +22,138 @@ import {
   X,
 } from 'lucide-vue-next';
 import { useAuthStore } from '@/stores/auth';
+import { useSelectionStore } from '@/stores/selection';
 import { useSiteStore } from '@/stores/site';
+import {
+  createPreviewInspector,
+  type PreviewInspectorController,
+} from '@/utils/previewInspector';
 import CodeViewer from './CodeViewer.vue';
 
 type PreviewViewport = 'desktop' | 'tablet' | 'mobile';
 
 const authStore = useAuthStore();
 const siteStore = useSiteStore();
+const selectionStore = useSelectionStore();
+
+const previewIframeRef = ref<HTMLIFrameElement | null>(null);
+const inspectorUnavailable = ref(false);
+let inspectorController: PreviewInspectorController | null = null;
+
+const canInspect = computed(
+  () =>
+    siteStore.activeTab === 'preview' &&
+    siteStore.activePreviewUrl !== null &&
+    siteStore.isViewingLatestVersion,
+);
+
+const inspectDisabledTooltip = computed(() => {
+  if (!siteStore.isViewingLatestVersion) {
+    return '请切回最新版以点选修改';
+  }
+  if (inspectorUnavailable.value) {
+    return '当前预览页暂不支持同源元素检查';
+  }
+  return '开启后点击预览页中的任意元素以精准修改';
+});
+
+function detachInspector(): void {
+  if (inspectorController) {
+    inspectorController.detach();
+    inspectorController = null;
+  }
+}
+
+function attachInspectorIfReady(): void {
+  detachInspector();
+  inspectorUnavailable.value = false;
+
+  const iframe = previewIframeRef.value;
+  if (
+    !iframe ||
+    siteStore.activeTab !== 'preview' ||
+    !siteStore.site ||
+    siteStore.activePreviewVersion == null
+  ) {
+    return;
+  }
+
+  const controller = createPreviewInspector(iframe, {
+    siteId: siteStore.site.id,
+    version: siteStore.activePreviewVersion,
+    onSelect: (target) => {
+      selectionStore.toggleTarget(target);
+    },
+    onEscape: () => {
+      selectionStore.setInspectMode(false);
+    },
+    onError: () => {
+      inspectorUnavailable.value = true;
+      selectionStore.setInspectMode(false);
+    },
+  });
+
+  if (!controller) {
+    return;
+  }
+
+  inspectorController = controller;
+  controller.setInspectActive(selectionStore.inspectMode && canInspect.value);
+  controller.syncSelections(selectionStore.targets);
+}
+
+function handleIframeLoad(): void {
+  attachInspectorIfReady();
+}
+
+watch(
+  () => siteStore.isViewingLatestVersion,
+  (isLatest) => {
+    if (!isLatest && selectionStore.inspectMode) {
+      selectionStore.setInspectMode(false);
+    }
+  },
+);
+
+watch(
+  () => siteStore.activeTab,
+  (tab) => {
+    if (tab !== 'preview') {
+      selectionStore.setInspectMode(false);
+      detachInspector();
+    }
+  },
+);
+
+watch(
+  () => [siteStore.activePreviewUrl, siteStore.previewRefreshNonce],
+  () => {
+    detachInspector();
+    inspectorUnavailable.value = false;
+  },
+);
+
+watch(
+  () => selectionStore.inspectMode,
+  (active) => {
+    if (active && !canInspect.value) {
+      selectionStore.setInspectMode(false);
+      return;
+    }
+    if (active && !inspectorController && previewIframeRef.value) {
+      attachInspectorIfReady();
+    }
+    inspectorController?.setInspectActive(active && canInspect.value);
+  },
+);
+
+watch(
+  () => selectionStore.targets,
+  (targets) => {
+    inspectorController?.syncSelections(targets);
+  },
+  { deep: true },
+);
 
 const versionMenuOpen = ref(false);
 const versionDropdownRef = ref<HTMLElement | null>(null);
@@ -107,6 +233,9 @@ function handleDocumentKeydown(event: KeyboardEvent): void {
     } else if (rollbackMenuOpen.value) {
       event.stopPropagation();
       closeRollbackMenu(true);
+    } else if (selectionStore.inspectMode) {
+      event.stopPropagation();
+      selectionStore.setInspectMode(false);
     }
   }
 }
@@ -214,6 +343,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  detachInspector();
   document.removeEventListener('click', handleDocumentClick);
   document.removeEventListener('keydown', handleDocumentKeydown);
 });
@@ -609,6 +739,27 @@ async function handleRollback(version: number): Promise<void> {
             <Smartphone class="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </div>
+
+        <!-- Visual Element Selection Toggle (Latest Version Only) -->
+        <button
+          v-if="siteStore.activeTab === 'preview' && siteStore.activePreviewUrl"
+          type="button"
+          data-testid="canvas-inspect-toggle"
+          :disabled="!canInspect || inspectorUnavailable"
+          :aria-pressed="selectionStore.inspectMode && canInspect"
+          :title="inspectDisabledTooltip"
+          class="inline-flex min-h-7.5 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition hover:shadow-2xs disabled:cursor-not-allowed disabled:opacity-45"
+          :class="selectionStore.inspectMode && canInspect ? '' : 'wa-surface'"
+          :style="
+            selectionStore.inspectMode && canInspect
+              ? 'background-color: var(--wa-brand-soft); border-color: color-mix(in oklab, var(--wa-brand) 48%, transparent); color: var(--wa-brand-text)'
+              : 'color: var(--wa-text-primary)'
+          "
+          @click="selectionStore.toggleInspectMode()"
+        >
+          <MousePointerClick class="h-3.5 w-3.5" aria-hidden="true" />
+          <span>{{ selectionStore.inspectMode && canInspect ? '退出点选' : '选择元素' }}</span>
+        </button>
       </div>
 
       <!-- URL Address Bar & Refresh / Open Actions -->
@@ -657,6 +808,32 @@ async function handleRollback(version: number): Promise<void> {
           <ExternalLink class="h-3.5 w-3.5" aria-hidden="true" />
         </a>
       </div>
+    </div>
+
+    <!-- Active Inspect Mode Hint Bar -->
+    <div
+      v-if="selectionStore.inspectMode && canInspect"
+      data-testid="inspect-hint-bar"
+      role="status"
+      class="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-1.5 text-xs"
+      style="background-color: var(--wa-brand-soft); border-color: var(--wa-border); color: var(--wa-brand-text)"
+    >
+      <span class="flex items-center gap-1.5">
+        <MousePointerClick class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span>
+          {{
+            selectionStore.limitNotice ||
+            '已开启元素点选：悬停并点击预览页中的任意元素（最多 5 个，按 Esc 退出）'
+          }}
+        </span>
+      </span>
+      <button
+        type="button"
+        class="rounded-md px-2 py-0.5 font-medium transition hover:bg-black/[0.06] dark:hover:bg-white/[0.08]"
+        @click="selectionStore.setInspectMode(false)"
+      >
+        完成点选
+      </button>
     </div>
 
     <!-- Action Feedback Toast -->
@@ -708,10 +885,12 @@ async function handleRollback(version: number): Promise<void> {
         >
           <iframe
             :key="`${siteStore.activePreviewUrl}::${siteStore.previewRefreshNonce}`"
+            ref="previewIframeRef"
             data-testid="preview-iframe"
             :src="siteStore.activePreviewUrl"
             class="h-full w-full border-0 bg-white"
             title="Web App Preview"
+            @load="handleIframeLoad"
           />
         </div>
         <div

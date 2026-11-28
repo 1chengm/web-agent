@@ -12,6 +12,7 @@ import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.manager.AgentStateManager;
 import com.mcc.webagent.manager.TurnPersistenceManager;
+import com.mcc.webagent.manager.VisualSelectionContextManager;
 import com.mcc.webagent.model.dto.ConversationDTO;
 import com.mcc.webagent.model.po.ChatMessagePO;
 import com.mcc.webagent.model.po.ChatTurnPO;
@@ -79,6 +80,7 @@ class TurnServiceEditLastTest {
                 turnEventService,
                 persistenceManager,
                 agentStateManager,
+                Mockito.mock(VisualSelectionContextManager.class),
                 new ObjectMapper(),
                 turnExecutor);
     }

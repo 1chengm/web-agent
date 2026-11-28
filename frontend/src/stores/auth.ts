@@ -5,6 +5,7 @@ import { ApiError } from '@/api/client';
 import type { LoginRequest, RegisterRequest, User } from '@/types/auth';
 import { useConversationStore } from './conversation';
 import { usePptStore } from './ppt';
+import { useSelectionStore } from './selection';
 import { useSiteStore } from './site';
 import { useTurnStore } from './turn';
 
@@ -33,6 +34,7 @@ export const useAuthStore = defineStore('auth', () => {
     useConversationStore().resetState();
     useSiteStore().resetCanvas();
     usePptStore().resetCanvas();
+    useSelectionStore().reset();
   }
 
   async function hydrateSession(force = false): Promise<User | null> {

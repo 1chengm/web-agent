@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import { useAuthStore } from '@/stores/auth';
 import { useConversationStore } from '@/stores/conversation';
 import { usePptStore } from '@/stores/ppt';
+import { useSelectionStore } from '@/stores/selection';
 import { useSiteStore } from '@/stores/site';
 
 function jsonRes(status: number, body: unknown): Response {
@@ -331,5 +332,21 @@ describe('useConversationStore & conversation API normalizers', () => {
     expect(convStore.selectedDraftMode).toBe('ppt');
     expect(pptStore.isCanvasOpen).toBe(false);
     expect(pptStore.deck).toBeNull();
+
+    const selectionStore = useSelectionStore();
+    selectionStore.setInspectMode(true);
+    selectionStore.addTarget({
+      kind: 'ppt_block',
+      deckId: 801,
+      pageIndex: 1,
+      blockId: 'b1',
+      blockType: 'text',
+      textSnippet: '标题',
+    });
+    expect(selectionStore.count).toBe(1);
+
+    convStore.startNewDraft('chat');
+    expect(selectionStore.count).toBe(0);
+    expect(selectionStore.inspectMode).toBe(false);
   });
 });
