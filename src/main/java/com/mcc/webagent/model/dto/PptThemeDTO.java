@@ -49,6 +49,7 @@ public class PptThemeDTO {
         private String displayWeb;
         private String bodyWeb;
         private String pptxLatin;
+        private String pptxDisplayEastAsian;
         private String pptxEastAsian;
     }
 

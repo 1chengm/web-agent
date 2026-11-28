@@ -189,5 +189,20 @@ public class WebAgentProperties {
         private int maxSlideRepairAttempts = 1;
         private String defaultThemeId = "editorial";
         private int maxSlides = 20;
+        private Image image = new Image();
+
+        /**
+         * PPT 配图并发生成配置（默认使用阿里云百炼千问 {@code qwen-image-3.0-pro}，
+         * 未单独指定 endpoint / apiKey 时自动复用 {@code ppt} / {@code chat} 槽位的 OpenAI 兼容网关域名与密钥）。
+         */
+        @Data
+        public static class Image {
+            private boolean enabled = true;
+            private String model = "qwen-image-3.0-pro";
+            private String endpoint = "";
+            private String apiKey = "";
+            private int concurrency = 3;
+            private int timeoutSeconds = 60;
+        }
     }
 }

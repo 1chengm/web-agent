@@ -7,3 +7,8 @@ spring:
       - org.springframework.boot.data.redis.autoconfigure.DataRedisRepositoriesAutoConfiguration
       - com.baomidou.mybatisplus.autoconfigure.MybatisPlusAutoConfiguration
       - com.baomidou.mybatisplus.autoconfigure.DdlAutoConfiguration
+
+webagent:
+  ppt:
+    image:
+      enabled: false

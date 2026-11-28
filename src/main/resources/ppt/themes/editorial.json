@@ -18,6 +18,7 @@
     "displayWeb": "'Georgia', 'Songti SC', 'Noto Serif SC', serif",
     "bodyWeb": "'Inter', 'PingFang SC', 'Microsoft YaHei', sans-serif",
     "pptxLatin": "Georgia",
+    "pptxDisplayEastAsian": "宋体",
     "pptxEastAsian": "微软雅黑"
   },
   "shape": {

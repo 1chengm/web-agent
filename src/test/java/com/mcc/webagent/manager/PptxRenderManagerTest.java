@@ -7,11 +7,20 @@ import com.mcc.webagent.model.dto.PptBlockDTO;
 import com.mcc.webagent.model.dto.PptFlexNodeDTO;
 import com.mcc.webagent.model.dto.PptSlideDTO;
 import com.mcc.webagent.model.dto.PptThemeDTO;
+import com.mcc.webagent.strategy.PptImageProvider;
 import com.mcc.webagent.strategy.VectorPlaceholderImageProvider;
 import org.apache.poi.xslf.usermodel.XMLSlideShow;
+import org.apache.poi.xslf.usermodel.XSLFPictureShape;
+import org.apache.poi.xslf.usermodel.XSLFShape;
+import org.apache.poi.xslf.usermodel.XSLFSlide;
+import org.apache.poi.xslf.usermodel.XSLFTextShape;
 import org.junit.jupiter.api.Test;
 
+import javax.imageio.ImageIO;
+import java.awt.Color;
+import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.util.List;
 import java.util.Map;
 
@@ -20,7 +29,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class PptxRenderManagerTest {
 
     @Test
-    void rendersNativeTableFourChartTypesVectorImageAndSpeakerNotesWithVerifiedReadback() throws Exception {
+    void rendersNativeTableFourChartTypesTimelineCalloutAndEmbeddedPngWithoutCorruptNotes() throws Exception {
         PptCatalogManager catalog = new PptCatalogManager(new ObjectMapper(), new WebAgentProperties());
         catalog.init();
         PptThemeDTO theme = catalog.getThemeOrDefault("editorial");
@@ -29,26 +38,56 @@ class PptxRenderManagerTest {
                 new PptLayoutSolverManager(),
                 new VectorPlaceholderImageProvider());
 
+        byte[] samplePng = createSamplePng(160, 90);
+        Map<String, PptImageProvider.ImageAsset> preResolved = Map.of(
+                "1:b_image", new PptImageProvider.ImageAsset(samplePng, "image/png", "架构拓扑图"));
+
         PptSlideDTO slide1 = buildRichSlide(1, "bar");
-        PptSlideDTO slide2 = buildChartOnlySlide(2, "column");
-        PptSlideDTO slide3 = buildChartOnlySlide(3, "line");
-        PptSlideDTO slide4 = buildChartOnlySlide(4, "pie");
+        PptSlideDTO slide2 = buildTimelineAndCalloutSlide(2);
+        PptSlideDTO slide3 = buildChartOnlySlide(3, "column");
+        PptSlideDTO slide4 = buildChartOnlySlide(4, "line");
+        PptSlideDTO slide5 = buildChartOnlySlide(5, "pie");
 
         PptxRenderManager.RenderResult result = renderer.renderAndVerify(
-                "年度架构汇报", List.of(slide1, slide2, slide3, slide4), theme, Map.of());
+                "年度架构汇报", List.of(slide1, slide2, slide3, slide4, slide5), theme, preResolved);
 
         assertThat(result.pptxBytes()).isNotEmpty();
         assertThat(result.report().isPassed()).isTrue();
-        assertThat(result.report().getSlideCount()).isEqualTo(4);
+        assertThat(result.report().getSlideCount()).isEqualTo(5);
         assertThat(result.report().getWidthPt()).isEqualTo(960);
         assertThat(result.report().getHeightPt()).isEqualTo(540);
         assertThat(result.report().getTableCount()).isEqualTo(1);
         assertThat(result.report().getChartCount()).isEqualTo(4);
 
         try (XMLSlideShow readback = new XMLSlideShow(new ByteArrayInputStream(result.pptxBytes()))) {
-            assertThat(readback.getSlides()).hasSize(4);
-            assertThat(readback.getNotesSlide(readback.getSlides().get(0))).isNotNull();
+            assertThat(readback.getSlides()).hasSize(5);
+            // 不生成容易导致 Windows PowerPoint 弹窗修复的合成 notesSlide
+            for (XSLFSlide s : readback.getSlides()) {
+                assertThat(s.getNotes()).isNull();
+                for (XSLFShape sh : s.getShapes()) {
+                    if (sh instanceof XSLFTextShape ts && ts.getTextBody() != null) {
+                        assertThat(ts.getTextParagraphs()).isNotEmpty();
+                    }
+                }
+            }
+            // 第 1 页正确嵌入了 AI 生成 PNG 位图
+            long picCount = readback.getSlides().get(0).getShapes().stream()
+                    .filter(XSLFPictureShape.class::isInstance)
+                    .count();
+            assertThat(picCount).isEqualTo(1L);
         }
+    }
+
+    private static byte[] createSamplePng(int w, int h) throws Exception {
+        BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
+        for (int x = 0; x < w; x++) {
+            for (int y = 0; y < h; y++) {
+                img.setRGB(x, y, new Color(180, 67, 43).getRGB());
+            }
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ImageIO.write(img, "png", out);
+        return out.toByteArray();
     }
 
     private static PptSlideDTO buildRichSlide(int pageIndex, String chartType) {
@@ -94,9 +133,37 @@ class PptxRenderManagerTest {
         slide.setPageIndex(pageIndex);
         slide.setTitle("全要素原生渲染页");
         slide.setStatus(PptSlideStatusEnum.READY.getCode());
-        slide.setSpeakerNotes("重点介绍原生表格、原生图表与讲者备注同步导出能力。");
+        slide.setSpeakerNotes("重点介绍原生表格、原生图表与 AI 配图嵌入能力。");
         slide.setLayoutTree(root);
         slide.setBlocks(List.of(bullets, table, chart, image));
+        return slide;
+    }
+
+    private static PptSlideDTO buildTimelineAndCalloutSlide(int pageIndex) {
+        PptBlockDTO timeline = new PptBlockDTO();
+        timeline.setId("b_tl");
+        timeline.setType("timeline");
+        timeline.setTitle("能力跃迁时间线");
+        timeline.setItems(List.of("L0 启程", "L1 语言基础", "L2 并发与 JVM"));
+
+        PptBlockDTO callout = new PptBlockDTO();
+        callout.setId("b_co");
+        callout.setType("callout");
+        callout.setTitle("岗位定位");
+        callout.setText("L1-L2 初级开发 → L3 独立交付中级 → L4 高级/架构");
+
+        PptFlexNodeDTO root = new PptFlexNodeDTO();
+        root.setType("column");
+        root.setGapPt(16.0);
+        root.setRatios(List.of(1.6, 1.0));
+        root.setChildren(List.of(blockLeaf("b_tl"), blockLeaf("b_co")));
+
+        PptSlideDTO slide = new PptSlideDTO();
+        slide.setPageIndex(pageIndex);
+        slide.setTitle("全景路线图：能力跃迁");
+        slide.setStatus(PptSlideStatusEnum.READY.getCode());
+        slide.setLayoutTree(root);
+        slide.setBlocks(List.of(timeline, callout));
         return slide;
     }
 

@@ -188,9 +188,9 @@ public class PptServiceImpl implements PptService {
                 return toDeckVO(deck);
             }
 
-            // Stage 3: IMAGES（V1 矢量占位直通；V2 异步 AI 生图与补偿重试扩展点）
+            // Stage 3: IMAGES（Java 21 虚拟线程并发调用 qwen-image-3.0-pro 生图 + MinIO 持久化缓存 + 实时推图）
             Map<String, PptImageProvider.ImageAsset> resolvedImages =
-                    executeImagesStage(deck, slidesOutcome.slides(), theme);
+                    executeImagesStage(deck, slidesOutcome.slides(), theme, eventMapper, stopRequested);
 
             // Stage 4: RENDER（原生 POI 渲染 + 回读验证 + 上传 v{rev}.pptx + 原地更新唯一 artifact）
             executeRenderStage(deck, slidesOutcome.slides(), theme, resolvedImages, eventMapper);
@@ -237,7 +237,8 @@ public class PptServiceImpl implements PptService {
         }
 
         ensureStableArtifact(deck, null);
-        Map<String, PptImageProvider.ImageAsset> resolvedImages = executeImagesStage(deck, slides, theme);
+        Map<String, PptImageProvider.ImageAsset> resolvedImages =
+                executeImagesStage(deck, slides, theme, eventMapper, null);
         executeRenderStage(deck, slides, theme, resolvedImages, eventMapper);
         return toDeckVO(deck);
     }
@@ -260,7 +261,7 @@ public class PptServiceImpl implements PptService {
             PptThemeDTO theme = catalogManager.getThemeOrDefault(normalizedThemeId);
             ensureStableArtifact(deck, null);
             Map<String, PptImageProvider.ImageAsset> resolvedImages =
-                    executeImagesStage(deck, deck.getSlidesJson(), theme);
+                    executeImagesStage(deck, deck.getSlidesJson(), theme, eventMapper, null);
             executeRenderStage(deck, deck.getSlidesJson(), theme, resolvedImages, eventMapper);
         } else {
             int nextRev = nextRevision(deck);
@@ -693,10 +694,20 @@ public class PptServiceImpl implements PptService {
     }
 
     /**
-     * Stage 3: IMAGES（V1 矢量占位直通；V2 无缝替换为 AI 生图与单图补偿捞起）。
+     * Stage 3: IMAGES（Java 21 虚拟线程 + Semaphore 并发调用 {@code qwen-image-3.0-pro} 生成配图，
+     * 立即转存 MinIO 永久对象键并回填 {@code block.imageUrl} 推送实时预览，已有缓存图片直接复用避免重复生图）。
      */
     protected Map<String, PptImageProvider.ImageAsset> executeImagesStage(
             PptDeckPO deck, List<PptSlideDTO> slides, PptThemeDTO theme) {
+        return executeImagesStage(deck, slides, theme, null, null);
+    }
+
+    protected Map<String, PptImageProvider.ImageAsset> executeImagesStage(
+            PptDeckPO deck,
+            List<PptSlideDTO> slides,
+            PptThemeDTO theme,
+            AgentEventMapper eventMapper,
+            AtomicBoolean stopRequested) {
 
         OffsetDateTime now = OffsetDateTime.now();
         deck.setStage(PptStageEnum.IMAGES.getCode());
@@ -706,23 +717,160 @@ public class PptServiceImpl implements PptService {
                 .set(PptDeckPO::getStage, PptStageEnum.IMAGES.getCode())
                 .set(PptDeckPO::getUpdatedAt, now));
 
-        Map<String, PptImageProvider.ImageAsset> resolved = new LinkedHashMap<>();
-        if (slides == null || imageProvider == null) {
+        Map<String, PptImageProvider.ImageAsset> resolved = new ConcurrentHashMap<>();
+        if (slides == null || slides.isEmpty()) {
             return resolved;
         }
+
+        record ImageTask(PptSlideDTO slide, PptBlockDTO block, double widthPt, double heightPt) {
+        }
+
+        List<ImageTask> tasks = new ArrayList<>();
+        ObjectStorageManager storageManager = storageManagerProvider.getIfAvailable();
+        String bucket = properties.getMinio().getBucket();
+
         for (PptSlideDTO slide : slides) {
             if (slide == null || slide.getBlocks() == null) {
                 continue;
             }
+            Map<String, PptLayoutSolverManager.RectPt> rects = layoutSolver.solve(slide.getLayoutTree());
             for (PptBlockDTO block : slide.getBlocks()) {
-                if (block != null && "image".equalsIgnoreCase(block.getType())) {
-                    Optional<PptImageProvider.ImageAsset> asset =
-                            imageProvider.resolveImageBytes(block.getImagePrompt(), theme);
-                    asset.ifPresent(a -> resolved.put(slide.getPageIndex() + ":" + block.getId(), a));
+                if (block == null || !"image".equalsIgnoreCase(block.getType()) || block.getId() == null) {
+                    continue;
+                }
+                String cacheKey = slide.getPageIndex() + ":" + block.getId();
+                // 若已有持久化 MinIO 图片 URL，直接读回字节复用，不重复调生图接口
+                if (block.getImageUrl() != null && !block.getImageUrl().isBlank()) {
+                    Optional<PptImageProvider.ImageAsset> cached =
+                            loadCachedMinioImage(storageManager, bucket, block.getImageUrl(), block.getImageCaption());
+                    if (cached.isPresent()) {
+                        resolved.put(cacheKey, cached.get());
+                        continue;
+                    }
+                }
+                if (imageProvider != null && block.getImagePrompt() != null && !block.getImagePrompt().isBlank()) {
+                    PptLayoutSolverManager.RectPt r = rects.get(block.getId());
+                    double w = r != null ? r.width() : 420.0;
+                    double h = r != null ? r.height() : 260.0;
+                    tasks.add(new ImageTask(slide, block, w, h));
                 }
             }
         }
+
+        if (tasks.isEmpty()) {
+            return resolved;
+        }
+
+        if (eventMapper != null) {
+            eventMapper.emitStatus(
+                    com.mcc.webagent.common.enums.EventSourceEnum.PPT_MAKER,
+                    "正在并发生成 " + tasks.size() + " 张主题配图素材…");
+        }
+
+        int imageConcurrency = Math.max(1, properties.getPpt().getImage().getConcurrency());
+        Semaphore semaphore = new Semaphore(imageConcurrency);
+        AtomicBoolean anyImagePersisted = new AtomicBoolean(false);
+        int totalPages = slides.size();
+
+        try (ExecutorService vte = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<Future<?>> futures = new ArrayList<>(tasks.size());
+            for (ImageTask task : tasks) {
+                futures.add(vte.submit(() -> {
+                    if (isStopped(stopRequested)) {
+                        return;
+                    }
+                    boolean acquired = false;
+                    try {
+                        semaphore.acquire();
+                        acquired = true;
+                        if (isStopped(stopRequested)) {
+                            return;
+                        }
+                        Optional<PptImageProvider.ImageAsset> assetOpt = imageProvider.resolveImageBytes(
+                                task.block().getImagePrompt(), theme, task.widthPt(), task.heightPt());
+                        if (assetOpt.isEmpty()) {
+                            return;
+                        }
+                        PptImageProvider.ImageAsset asset = assetOpt.get();
+                        String cacheKey = task.slide().getPageIndex() + ":" + task.block().getId();
+                        resolved.put(cacheKey, asset);
+
+                        // 转存至 MinIO 永久键并回填 block.imageUrl，确保 Web 预览与后续重渲染长期有效
+                        if (storageManager != null && asset.bytes() != null && asset.bytes().length > 0) {
+                            String ext = (asset.contentType() != null && asset.contentType().contains("jpeg"))
+                                    ? "jpg" : "png";
+                            String safeBlockId = task.block().getId().replaceAll("[^a-zA-Z0-9_-]", "_");
+                            String objKey = "ppt/" + deck.getUserId() + "/" + deck.getId()
+                                    + "/images/p" + task.slide().getPageIndex() + "-" + safeBlockId + "." + ext;
+                            try {
+                                storageManager.ensureBucket(bucket);
+                                storageManager.putBytes(bucket, objKey, asset.bytes(),
+                                        asset.contentType() != null ? asset.contentType() : "image/png");
+                                task.block().setImageUrl("/api/files/view/" + objKey);
+                                anyImagePersisted.set(true);
+                                if (eventMapper != null) {
+                                    emitSlideReadyFrame(
+                                            eventMapper, deck, task.slide(), countCompletedSlides(slides), totalPages);
+                                }
+                            } catch (Exception uploadEx) {
+                                logger.warn("PPT AI 配图转存 MinIO 失败（PPTX 内嵌不受影响）：key={}, err={}",
+                                        objKey, uploadEx.getMessage());
+                            }
+                        }
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                    } finally {
+                        if (acquired) {
+                            semaphore.release();
+                        }
+                    }
+                }));
+            }
+            for (Future<?> f : futures) {
+                try {
+                    f.get();
+                } catch (Exception e) {
+                    logger.warn("并发配图任务执行异常（已降级矢量占位）：{}", e.getMessage());
+                }
+            }
+        }
+
+        if (anyImagePersisted.get()) {
+            OffsetDateTime imgTs = OffsetDateTime.now();
+            deck.setSlidesJson(slides);
+            deck.setUpdatedAt(imgTs);
+            pptDeckMapper.update(null, new LambdaUpdateWrapper<PptDeckPO>()
+                    .eq(PptDeckPO::getId, deck.getId())
+                    .set(PptDeckPO::getSlidesJson, slides, JSONB_TYPE_HANDLER_MAPPING)
+                    .set(PptDeckPO::getUpdatedAt, imgTs));
+        }
+
         return resolved;
+    }
+
+    private Optional<PptImageProvider.ImageAsset> loadCachedMinioImage(
+            ObjectStorageManager storageManager, String bucket, String imageUrl, String caption) {
+        if (storageManager == null || imageUrl == null || !imageUrl.startsWith("/api/files/view/")) {
+            return Optional.empty();
+        }
+        String objectKey = imageUrl.substring("/api/files/view/".length());
+        if (objectKey.isBlank() || objectKey.contains("..")) {
+            return Optional.empty();
+        }
+        try (java.io.InputStream in = storageManager.getObject(bucket, objectKey)) {
+            if (in == null) {
+                return Optional.empty();
+            }
+            byte[] bytes = in.readAllBytes();
+            if (bytes.length == 0) {
+                return Optional.empty();
+            }
+            String ct = objectKey.endsWith(".jpg") || objectKey.endsWith(".jpeg") ? "image/jpeg" : "image/png";
+            return Optional.of(new PptImageProvider.ImageAsset(bytes, ct, caption));
+        } catch (Exception e) {
+            logger.debug("回读已缓存 PPT 配图失败，将重新生成：key={}, err={}", objectKey, e.getMessage());
+            return Optional.empty();
+        }
     }
 
     /**

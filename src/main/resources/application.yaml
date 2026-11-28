@@ -101,3 +101,10 @@ webagent:
     max-slide-repair-attempts: ${WEBAGENT_PPT_MAX_SLIDE_REPAIR_ATTEMPTS:1}
     default-theme-id: ${WEBAGENT_PPT_DEFAULT_THEME_ID:editorial}
     max-slides: ${WEBAGENT_PPT_MAX_SLIDES:20}
+    image:
+      enabled: ${WEBAGENT_PPT_IMAGE_ENABLED:true}
+      model: ${WEBAGENT_PPT_IMAGE_MODEL:qwen-image-3.0-pro}
+      endpoint: ${WEBAGENT_PPT_IMAGE_ENDPOINT:}
+      api-key: ${WEBAGENT_PPT_IMAGE_API_KEY:}
+      concurrency: ${WEBAGENT_PPT_IMAGE_CONCURRENCY:3}
+      timeout-seconds: ${WEBAGENT_PPT_IMAGE_TIMEOUT_SECONDS:60}

@@ -32,4 +32,18 @@ public interface PptImageProvider {
      * @return 图片资源（可为空）
      */
     Optional<ImageAsset> resolveImageBytes(String prompt, PptThemeDTO theme);
+
+    /**
+     * 带目标槽位尺寸（pt）的配图生成方法，用于按槽位纵横比自适应选择生图分辨率。
+     *
+     * @param prompt   配图提示词
+     * @param theme    当前 PPT 主题
+     * @param widthPt  目标区块宽度（pt）
+     * @param heightPt 目标区块高度（pt）
+     * @return 图片资源（可为空）
+     */
+    default Optional<ImageAsset> resolveImageBytes(
+            String prompt, PptThemeDTO theme, double widthPt, double heightPt) {
+        return resolveImageBytes(prompt, theme);
+    }
 }

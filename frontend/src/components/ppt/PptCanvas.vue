@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   ChevronDown,
   Download,
-  FileEdit,
   Loader2,
   Palette,
   Play,
@@ -18,7 +17,6 @@ import { usePptStore } from '@/stores/ppt';
 import { useTurnStore } from '@/stores/turn';
 import type { PptSlideStatus } from '@/types/ppt';
 import PptOutlineEditor from './PptOutlineEditor.vue';
-import PptSlideEditDrawer from './PptSlideEditDrawer.vue';
 import PptSlideRenderer from './PptSlideRenderer.vue';
 
 const conversationStore = useConversationStore();
@@ -26,7 +24,6 @@ const pptStore = usePptStore();
 const turnStore = useTurnStore();
 
 const themeMenuOpen = ref(false);
-const editDrawerOpen = ref(false);
 
 onMounted(() => {
   void pptStore.ensureThemesLoaded();
@@ -186,19 +183,6 @@ async function handleResumePaused(): Promise<void> {
           </div>
         </div>
 
-        <!-- Edit Slide Button -->
-        <button
-          v-if="!isOutlineMode && pptStore.activeSlide && pptStore.deck?.status !== 'RUNNING'"
-          type="button"
-          data-testid="ppt-edit-slide-btn"
-          class="inline-flex min-h-8 items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition hover:shadow-2xs wa-surface"
-          style="color: var(--wa-text-primary)"
-          @click="editDrawerOpen = !editDrawerOpen"
-        >
-          <FileEdit class="h-3.5 w-3.5" aria-hidden="true" />
-          <span>微调本页</span>
-        </button>
-
         <!-- Resume Generation Button when PAUSED -->
         <button
           v-if="pptStore.deck?.status === 'PAUSED'"
@@ -212,16 +196,17 @@ async function handleResumePaused(): Promise<void> {
           <span>继续生成</span>
         </button>
 
-        <!-- Download .pptx Button -->
+        <!-- Download .pptx Button (aligned with WebAppCanvas download-source-btn style) -->
         <a
           v-if="pptStore.resolvedDownloadUrl"
           data-testid="ppt-download-link"
           :href="pptStore.resolvedDownloadUrl"
           download
-          class="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-gradient-to-r from-[#183153] to-[#0D6E76] px-3 py-1 text-xs font-semibold text-white shadow-xs transition hover:opacity-95"
+          class="inline-flex min-h-8 items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition hover:shadow-2xs wa-surface"
+          style="color: var(--wa-text-primary)"
         >
-          <Download class="h-3.5 w-3.5" aria-hidden="true" />
-          <span>下载 .pptx</span>
+          <Download class="h-3.5 w-3.5" style="color: var(--wa-brand)" aria-hidden="true" />
+          <span>下载 PPT</span>
         </a>
 
         <button
@@ -392,13 +377,6 @@ async function handleResumePaused(): Promise<void> {
             </div>
           </div>
         </div>
-
-        <!-- Structured Slide Edit Drawer -->
-        <PptSlideEditDrawer
-          v-if="editDrawerOpen && pptStore.activeSlide"
-          :slide="pptStore.activeSlide"
-          @close="editDrawerOpen = false"
-        />
       </template>
     </div>
   </div>
