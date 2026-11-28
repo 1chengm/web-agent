@@ -579,8 +579,21 @@ export const useTurnStore = defineStore('turn', () => {
     activeConversationId.value = conversationId;
     turnStatus.value = 'RUNNING';
     errorMessage.value = null;
+    if (afterSeq <= 0) {
+      streamingBlocks.value = [];
+      streamingUsage.value = null;
+      liveStatus.value = null;
+    }
     lastSeq.value = afterSeq;
+    persistActiveTurn(conversationId, turnId);
     ensureClient().start(turnId, afterSeq);
+  }
+
+  function ensureLiveConnection(): void {
+    if (activeTurnId.value == null) return;
+    if (connectionState.value === 'error' || connectionState.value === 'reconnecting') {
+      retryStream();
+    }
   }
 
   async function stopActiveTurn(): Promise<void> {
@@ -645,6 +658,7 @@ export const useTurnStore = defineStore('turn', () => {
     submitTurn,
     editLastTurn,
     resumeTurn,
+    ensureLiveConnection,
     stopActiveTurn,
     retryStream,
     handleFrame,

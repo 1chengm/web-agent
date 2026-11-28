@@ -92,7 +92,7 @@ webagent:
     consolidation-enabled: ${WEBAGENT_MEMORY_CONSOLIDATION_ENABLED:false}
     compaction-enabled: ${WEBAGENT_MEMORY_COMPACTION_ENABLED:false}
   turn:
-    stream-max-len: ${WEBAGENT_TURN_STREAM_MAX_LEN:5000}
+    stream-max-len: ${WEBAGENT_TURN_STREAM_MAX_LEN:20000}
     stream-ttl-seconds: ${WEBAGENT_TURN_STREAM_TTL_SECONDS:3600}
     heartbeat-interval-seconds: ${WEBAGENT_TURN_HEARTBEAT_SECONDS:15}
     max-content-length: ${WEBAGENT_TURN_MAX_CONTENT_LENGTH:100000}

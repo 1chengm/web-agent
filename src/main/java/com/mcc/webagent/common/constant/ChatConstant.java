@@ -71,7 +71,7 @@ public final class ChatConstant {
     /**
      * 单轮次 Redis Stream 默认最大保留条数。
      */
-    public static final long DEFAULT_STREAM_MAX_LEN = 5000L;
+    public static final long DEFAULT_STREAM_MAX_LEN = 20_000L;
 
     /**
      * 单轮次 Redis Stream 默认过期时间（秒）。

@@ -384,9 +384,9 @@ async function handleRollback(version: number): Promise<void> {
     data-testid="webapp-canvas"
     class="flex h-full min-w-0 flex-1 flex-col wa-surface"
   >
-    <!-- Top Header: Site Info & Publish / Rollback Actions (z-30 keeps rollback dropdown above sub-toolbar & iframe) -->
+    <!-- Top Header: Site Info & Publish / Rollback Actions (z-20 keeps dropdowns above sub-toolbar & iframe while staying below mobile sidebar z-50) -->
     <header
-      class="relative z-30 flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5 wa-glass-header"
+      class="relative z-20 flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2 sm:px-4 sm:py-2.5 wa-glass-header"
     >
       <div class="flex min-w-0 items-center gap-2.5">
         <h2 class="truncate text-sm font-semibold" style="color: var(--wa-text-primary)">

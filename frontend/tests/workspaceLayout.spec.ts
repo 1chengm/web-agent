@@ -122,6 +122,7 @@ describe('Sidebar, Composer & WorkspaceView Layout (Features #27–#28)', () => 
 
     const chatPane = wrapper.find('[data-testid="chat-pane"]');
     expect(chatPane.classes()).toContain('flex-1');
+    expect(chatPane.classes()).toContain('min-w-0');
     expect(wrapper.find('[data-testid="webapp-canvas"]').exists()).toBe(false);
 
     siteStore.site = {
@@ -285,5 +286,52 @@ describe('Sidebar, Composer & WorkspaceView Layout (Features #27–#28)', () => 
     await wrapper.vm.$nextTick();
     expect(wrapper.find('[data-testid="locked-mode-badge"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="fork-to-chat-btn"]').exists()).toBe(false);
+  });
+
+  it('WorkspaceView defaults sidebar closed on mobile viewports and stacks drawer above canvas header', async () => {
+    const prevWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 });
+    try {
+      const authStore = useAuthStore();
+      authStore.user = { id: 7, username: 'alice' };
+      authStore.hydrated = true;
+
+      const convStore = useConversationStore();
+      vi.spyOn(convStore, 'loadConversations').mockResolvedValue([]);
+
+      const siteStore = useSiteStore();
+      siteStore.site = {
+        id: 15,
+        userId: 7,
+        title: 'Demo Site',
+        currentVersion: 1,
+        previewVersion: 2,
+        status: 'READY',
+      };
+      siteStore.activePreviewVersion = 2;
+      siteStore.activePreviewUrl = '/sites-preview/7/15/v2/';
+      siteStore.isCanvasOpen = true;
+
+      const router = createAppRouter(createMemoryHistory());
+      await router.push('/');
+      await router.isReady();
+
+      const wrapper = mount(WorkspaceView, {
+        global: { plugins: [router] },
+      });
+
+      // Mobile starts with sidebar drawer collapsed
+      expect(wrapper.find('aside').exists()).toBe(false);
+
+      // Open drawer on mobile and ensure sidebar (z-50) layers strictly above WebAppCanvas header (z-20)
+      await wrapper.find('button[aria-label="展开侧边栏"]').trigger('click');
+      const sidebarEl = wrapper.find('aside');
+      const canvasHeader = wrapper.find('[data-testid="webapp-canvas"] header');
+      expect(sidebarEl.exists()).toBe(true);
+      expect(sidebarEl.classes()).toContain('z-50');
+      expect(canvasHeader.classes()).toContain('z-20');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: prevWidth });
+    }
   });
 });

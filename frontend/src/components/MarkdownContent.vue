@@ -61,7 +61,7 @@ function hasTokens(tokens: InlineToken[]): boolean {
 </script>
 
 <template>
-  <div class="space-y-3 text-[14.5px] leading-[1.75] break-words" style="color: var(--wa-text-primary)">
+  <div class="min-w-0 max-w-full space-y-3 text-[14.5px] leading-[1.75] break-words [overflow-wrap:anywhere]" style="color: var(--wa-text-primary)">
     <span
       v-if="prefixBadge"
       class="mr-1.5 inline-block rounded px-1.5 py-0.5 font-mono text-[10px] font-medium"
@@ -81,7 +81,7 @@ function hasTokens(tokens: InlineToken[]): boolean {
         <template v-for="(tok, tIdx) in node.tokens" :key="tIdx">
           <code
             v-if="tok.type === 'code'"
-            class="rounded-md px-1.5 py-0.5 font-mono text-[12.5px] wa-subtle"
+            class="rounded-md px-1.5 py-0.5 font-mono text-[12.5px] break-words [overflow-wrap:anywhere] wa-subtle"
           >{{ tok.text }}</code>
           <strong v-else-if="tok.type === 'strong'" class="font-semibold">{{ tok.text }}</strong>
           <em v-else-if="tok.type === 'em'" class="italic">{{ tok.text }}</em>
@@ -100,7 +100,7 @@ function hasTokens(tokens: InlineToken[]): boolean {
       <!-- Fenced Code Block -->
       <div
         v-else-if="node.type === 'code_block'"
-        class="overflow-hidden rounded-2xl border border-slate-800/90 wa-code-surface"
+        class="max-w-full overflow-hidden rounded-2xl border border-slate-800/90 wa-code-surface"
       >
         <div class="flex items-center justify-between border-b border-slate-800/90 bg-slate-900/90 px-3.5 py-2 text-[11px] text-slate-400">
           <span class="font-mono uppercase">{{ node.lang }}</span>
@@ -213,7 +213,7 @@ function hasTokens(tokens: InlineToken[]): boolean {
         <template v-for="(tok, tIdx) in node.tokens" :key="tIdx">
           <code
             v-if="tok.type === 'code'"
-            class="rounded-md px-1.5 py-0.5 font-mono text-[12.5px] wa-subtle"
+            class="rounded-md px-1.5 py-0.5 font-mono text-[12.5px] break-words [overflow-wrap:anywhere] wa-subtle"
           >{{ tok.text }}</code>
           <strong v-else-if="tok.type === 'strong'" class="font-semibold">{{ tok.text }}</strong>
           <em v-else-if="tok.type === 'em'" class="italic">{{ tok.text }}</em>

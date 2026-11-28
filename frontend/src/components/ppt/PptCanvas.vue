@@ -149,9 +149,9 @@ async function handleResumePaused(): Promise<void> {
     data-testid="ppt-canvas"
     class="flex h-full min-w-0 flex-1 flex-col wa-surface"
   >
-    <!-- Top Header Toolbar -->
+    <!-- Top Header Toolbar (z-20 keeps theme dropdown above slides while staying below mobile sidebar z-50) -->
     <header
-      class="relative z-30 flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5 wa-glass-header"
+      class="relative z-20 flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2 sm:px-4 sm:py-2.5 wa-glass-header"
     >
       <div class="flex min-w-0 items-center gap-2.5">
         <Presentation class="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />

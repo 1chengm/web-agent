@@ -116,19 +116,33 @@ export const useConversationStore = defineStore('conversation', () => {
         usePptStore().resetCanvas();
       }
 
-      // Seamlessly resume in-progress turn stream after page reload
+      // Seamlessly resume in-progress turn stream after page exit, reload, or cross-device switch.
+      // Server-reported activeTurn is the source of truth; sessionStorage acts only as fallback.
       const turnStore = useTurnStore();
-      const pendingTurnId = turnStore.getPersistedActiveTurnId(id);
+      const serverActiveTurnId = detail.activeTurn?.turnId ?? null;
+      const persistedTurnId = turnStore.getPersistedActiveTurnId(id);
       const lastMsg = msgPage.items[msgPage.items.length - 1];
-      if (
-        pendingTurnId != null &&
-        typeof EventSource !== 'undefined' &&
+      const fallbackTurnId =
+        persistedTurnId != null &&
         lastMsg?.role === 'user' &&
-        lastMsg.turnId === pendingTurnId
+        lastMsg.turnId === persistedTurnId
+          ? persistedTurnId
+          : null;
+      const resumeTargetTurnId = serverActiveTurnId ?? fallbackTurnId;
+      const alreadyFinalized =
+        resumeTargetTurnId != null &&
+        msgPage.items.some(
+          (m) => m.role === 'assistant' && m.turnId === resumeTargetTurnId,
+        );
+
+      if (
+        resumeTargetTurnId != null &&
+        !alreadyFinalized &&
+        typeof EventSource !== 'undefined'
       ) {
-        turnStore.resumeTurn(pendingTurnId, id, 0);
-      } else if (pendingTurnId != null) {
-        turnStore.clearPersistedActiveTurn(pendingTurnId);
+        turnStore.resumeTurn(resumeTargetTurnId, id, 0);
+      } else if (persistedTurnId != null) {
+        turnStore.clearPersistedActiveTurn(persistedTurnId);
       }
     } catch (err) {
       if (activeConversationId.value !== id || _selectionNonce.value !== requestNonce) {

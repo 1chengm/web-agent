@@ -127,7 +127,20 @@ export async function getConversationDetail(
   if (site && conversation.siteId == null) {
     conversation.siteId = site.id;
   }
-  return { conversation, latestArtifact, site };
+  const rawActiveTurn = isRecord(obj.activeTurn) ? obj.activeTurn : null;
+  const parsedTurnId =
+    rawActiveTurn && rawActiveTurn.turnId != null ? Number(rawActiveTurn.turnId) : null;
+  const activeTurn =
+    parsedTurnId != null && Number.isFinite(parsedTurnId) && parsedTurnId > 0
+      ? {
+          turnId: parsedTurnId,
+          status:
+            typeof rawActiveTurn?.status === 'string'
+              ? rawActiveTurn.status
+              : 'RUNNING',
+        }
+      : null;
+  return { conversation, latestArtifact, site, activeTurn };
 }
 
 export async function getConversationMessages(

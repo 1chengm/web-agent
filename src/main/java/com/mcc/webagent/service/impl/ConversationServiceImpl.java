@@ -32,6 +32,7 @@ import com.mcc.webagent.model.po.PptDeckPO;
 import com.mcc.webagent.model.po.SitePO;
 import com.mcc.webagent.model.request.CreateConversationRequest;
 import com.mcc.webagent.model.request.ForkConversationRequest;
+import com.mcc.webagent.model.vo.ActiveTurnVO;
 import com.mcc.webagent.model.vo.ConversationDetailVO;
 import com.mcc.webagent.model.vo.ConversationListVO;
 import com.mcc.webagent.model.vo.ConversationVO;
@@ -140,8 +141,9 @@ public class ConversationServiceImpl implements ConversationService {
         SiteDTO siteDTO = siteService.findByConversationId(conversationId);
         SiteVO siteVO = siteService.toSiteVO(siteDTO);
         LatestArtifactVO latestArtifact = loadLatestArtifact(convPO, siteDTO);
+        ActiveTurnVO activeTurn = loadActiveTurn(conversationId);
         ConversationVO convVO = toConversationVO(convPO, siteDTO != null ? siteDTO.getId() : null);
-        return new ConversationDetailVO(convVO, latestArtifact, siteVO);
+        return new ConversationDetailVO(convVO, latestArtifact, siteVO, activeTurn);
     }
 
     @Override
@@ -498,6 +500,22 @@ public class ConversationServiceImpl implements ConversationService {
         pptDeckMapper.update(null, new LambdaUpdateWrapper<PptDeckPO>()
                 .eq(PptDeckPO::getId, copiedDeck.getId())
                 .set(PptDeckPO::getArtifactId, newArtifact.getId()));
+    }
+
+    private ActiveTurnVO loadActiveTurn(Long conversationId) {
+        if (turnMapper == null) {
+            return null;
+        }
+        ChatTurnPO activeTurn = turnMapper.selectOne(
+                new LambdaQueryWrapper<ChatTurnPO>()
+                        .eq(ChatTurnPO::getConversationId, conversationId)
+                        .in(ChatTurnPO::getStatus, TurnStatusEnum.activeStatusCodes())
+                        .orderByDesc(ChatTurnPO::getId)
+                        .last("LIMIT 1"));
+        if (activeTurn == null) {
+            return null;
+        }
+        return new ActiveTurnVO(activeTurn.getId(), activeTurn.getStatus());
     }
 
     private LatestArtifactVO loadLatestArtifact(ChatConversationPO convPO, SiteDTO siteDTO) {

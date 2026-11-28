@@ -39,7 +39,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * {@link TurnEventService} 默认实现：Redis Stream（{@code turn:events:{id}}，MAXLEN ~5000，TTL 1h）
+ * {@link TurnEventService} 默认实现：Redis Stream（{@code turn:events:{id}}，MAXLEN ~20000，TTL 1h）
  * 结合内存实时扇出与 15 秒心跳，确保断线重连零丢帧、零重复。
  *
  * @author mcc

@@ -5,6 +5,7 @@ import { useConversationStore } from '@/stores/conversation';
 import { usePptStore } from '@/stores/ppt';
 import { useSelectionStore } from '@/stores/selection';
 import { useSiteStore } from '@/stores/site';
+import { useTurnStore } from '@/stores/turn';
 
 function jsonRes(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -348,5 +349,49 @@ describe('useConversationStore & conversation API normalizers', () => {
     convStore.startNewDraft('chat');
     expect(selectionStore.count).toBe(0);
     expect(selectionStore.inspectMode).toBe(false);
+  });
+
+  it('selectConversation() resumes server-reported activeTurn even when sessionStorage is empty', async () => {
+    const convStore = useConversationStore();
+    const turnStore = useTurnStore();
+    const resumeSpy = vi.spyOn(turnStore, 'resumeTurn').mockImplementation(() => {});
+    vi.stubGlobal('EventSource', vi.fn());
+    sessionStorage.clear();
+
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url.endsWith('/api/chat/conversations/88')) {
+        return Promise.resolve(
+          jsonRes(200, {
+            conversation: { id: 88, mode: 'web_app', title: '构建作品集', siteId: 99 },
+            latestArtifact: null,
+            site: { id: 99, userId: 7, title: '构建作品集', status: 'DRAFT' },
+            activeTurn: { turnId: 456, status: 'RUNNING' },
+          }),
+        );
+      }
+      if (url.includes('/api/chat/conversations/88/messages')) {
+        return Promise.resolve(
+          jsonRes(200, {
+            items: [
+              { id: 301, conversationId: 88, turnId: 456, role: 'user', blocks: [{ type: 'text', text: '做个作品集' }] },
+            ],
+            hasMore: false,
+          }),
+        );
+      }
+      if (url.endsWith('/api/sites/99')) {
+        return Promise.resolve(jsonRes(200, { id: 99, userId: 7, title: '构建作品集', status: 'DRAFT' }));
+      }
+      if (url.endsWith('/api/sites/99/versions')) {
+        return Promise.resolve(jsonRes(200, []));
+      }
+      return Promise.resolve(jsonRes(404, {}));
+    });
+
+    await convStore.selectConversation(88);
+
+    expect(resumeSpy).toHaveBeenCalledTimes(1);
+    expect(resumeSpy).toHaveBeenCalledWith(456, 88, 0);
   });
 });

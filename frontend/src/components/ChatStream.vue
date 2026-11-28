@@ -358,8 +358,8 @@ watch(
   <div
     ref="scrollContainer"
     data-testid="chat-stream"
-    class="relative overflow-x-hidden px-4 sm:px-6 wa-canvas-bg"
-    :class="props.centeredEmpty ? 'shrink-0 pt-4 pb-3' : 'flex-1 overflow-y-auto py-6'"
+    class="relative min-w-0 w-full max-w-full overflow-x-hidden px-3 sm:px-6 wa-canvas-bg"
+    :class="props.centeredEmpty ? 'shrink-0 pt-4 pb-3' : 'flex-1 overflow-y-auto py-5 sm:py-6'"
     @scroll.passive="handleScroll"
   >
     <div
@@ -442,7 +442,7 @@ watch(
             <rect x="18" y="19" width="2" height="2" fill="#F2C91D" />
           </svg>
           <h2
-            class="text-2xl font-semibold tracking-tight sm:text-[26px]"
+            class="text-xl font-semibold tracking-tight sm:text-[26px]"
             style="color: var(--wa-text-primary)"
           >
             {{
@@ -498,7 +498,7 @@ watch(
         <!-- User Bubble or Inline Edit Form for Last User Message -->
         <div
           v-if="msg.role === 'user'"
-          class="wa-msg-group flex flex-col items-end gap-1.5 wa-enter"
+          class="wa-msg-group flex min-w-0 max-w-full flex-col items-end gap-1.5 wa-enter"
         >
           <!-- Inline Edit State -->
           <div
@@ -563,7 +563,7 @@ watch(
           <!-- Read-only User Bubble -->
           <template v-else>
             <div
-              class="max-w-[85%] rounded-2xl px-4 py-3 text-[14.5px] leading-relaxed whitespace-pre-wrap break-words"
+              class="min-w-0 max-w-[90%] sm:max-w-[85%] rounded-2xl px-3.5 py-2.5 sm:px-4 sm:py-3 text-[14.5px] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]"
               style="background-color: var(--wa-user-bubble); color: var(--wa-text-primary)"
             >
               <!-- Read-only Uploaded Attachment Chips attached to this user turn -->
@@ -681,7 +681,7 @@ watch(
         </div>
 
         <!-- Assistant / Tool Message (Clean Borderless DeepSeek Flow) -->
-        <article v-else class="wa-msg-group flex flex-col gap-2.5 wa-enter">
+        <article v-else class="wa-msg-group flex min-w-0 max-w-full flex-col gap-2.5 wa-enter">
           <MessageBlockList
             :blocks="msg.blocks"
             :active-version="siteStore.activePreviewVersion"
@@ -786,7 +786,7 @@ watch(
       <div
         v-if="showLiveTurn"
         data-testid="live-turn-panel"
-        class="flex flex-col gap-3 wa-enter"
+        class="flex min-w-0 max-w-full flex-col gap-3 wa-enter"
       >
         <div class="flex items-center justify-between gap-2">
           <div

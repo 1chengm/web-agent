@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { AppWindow, PanelLeftOpen, PanelRight, Presentation } from 'lucide-vue-next';
 import ArtifactCanvas from '@/components/ArtifactCanvas.vue';
@@ -22,7 +22,11 @@ const siteStore = useSiteStore();
 const pptStore = usePptStore();
 const turnStore = useTurnStore();
 
-const sidebarOpen = ref(true);
+function isMobileViewport(): boolean {
+  return typeof window !== 'undefined' && window.innerWidth < 768;
+}
+
+const sidebarOpen = ref(!isMobileViewport());
 const profileOpen = ref(false);
 const composerRef = ref<InstanceType<typeof Composer> | null>(null);
 
@@ -79,9 +83,31 @@ async function syncConversationFromRoute(): Promise<void> {
   }
 }
 
+function handleVisibilityResume(): void {
+  if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+    return;
+  }
+  turnStore.ensureLiveConnection();
+}
+
 onMounted(async () => {
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibilityResume);
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', handleVisibilityResume);
+  }
   void conversationStore.loadConversations();
   await syncConversationFromRoute();
+});
+
+onBeforeUnmount(() => {
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', handleVisibilityResume);
+  }
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('online', handleVisibilityResume);
+  }
 });
 
 watch(
@@ -102,6 +128,9 @@ watch(
 );
 
 async function handleNewDraft(mode: DraftMode): Promise<void> {
+  if (isMobileViewport()) {
+    sidebarOpen.value = false;
+  }
   conversationStore.startNewDraft(mode);
   if (route.name !== 'workspace') {
     await router.push({ name: 'workspace' });
@@ -109,6 +138,9 @@ async function handleNewDraft(mode: DraftMode): Promise<void> {
 }
 
 async function handleSelectConversation(id: number): Promise<void> {
+  if (isMobileViewport()) {
+    sidebarOpen.value = false;
+  }
   if (route.params.conversationId !== String(id)) {
     await router.push({
       name: 'conversation',
@@ -140,19 +172,19 @@ function handleUsePrompt(prompt: string): void {
 </script>
 
 <template>
-  <div class="flex h-screen w-screen overflow-hidden wa-canvas-bg">
+  <div class="flex h-dvh w-full max-w-full overflow-hidden wa-canvas-bg">
     <a href="#workspace-heading" class="skip-link visually-hidden">跳转到主工作区</a>
 
     <!-- Left Sidebar (drawer on small viewports, fixed rail on md+) -->
     <div
       v-if="sidebarOpen"
-      class="fixed inset-0 z-20 bg-slate-950/35 backdrop-blur-[1px] md:hidden"
+      class="fixed inset-0 z-40 bg-slate-950/35 backdrop-blur-[1px] md:hidden"
       aria-hidden="true"
       @click="sidebarOpen = false"
     />
     <Sidebar
       v-if="sidebarOpen"
-      class="fixed inset-y-0 left-0 z-30 shadow-2xl md:static md:z-auto md:shadow-none"
+      class="fixed inset-y-0 left-0 z-50 shadow-2xl md:static md:z-auto md:shadow-none"
       @new-draft="handleNewDraft"
       @select-conversation="handleSelectConversation"
       @deleted-conversation="handleDeletedConversation"
@@ -170,7 +202,7 @@ function handleUsePrompt(prompt: string): void {
     <!-- Main Workspace Area -->
     <div class="flex min-w-0 flex-1 flex-col overflow-hidden">
       <!-- Compact Single-Row Top Bar -->
-      <header class="flex h-12 shrink-0 items-center justify-between gap-3 px-4 wa-glass-header">
+      <header class="flex h-12 shrink-0 items-center justify-between gap-2 px-3 sm:gap-3 sm:px-4 wa-glass-header">
         <div class="flex min-w-0 flex-1 items-center gap-2.5">
           <button
             v-if="!sidebarOpen"
@@ -234,15 +266,15 @@ function handleUsePrompt(prompt: string): void {
       </header>
 
       <!-- Adaptive Split Content -->
-      <main class="flex min-h-0 flex-1 overflow-hidden">
+      <main class="flex min-h-0 min-w-0 flex-1 overflow-hidden">
         <!-- Left/Center Chat Column -->
         <div
           data-testid="chat-pane"
-          class="flex min-h-0 flex-col transition-all duration-200 wa-canvas-bg"
+          class="flex min-h-0 min-w-0 flex-col overflow-hidden transition-all duration-200 wa-canvas-bg"
           :class="[
             isAnyCanvasOpen
               ? 'hidden lg:flex lg:w-[44%] lg:min-w-[380px] lg:max-w-[580px] lg:border-r'
-              : 'flex-1',
+              : 'w-full max-w-full flex-1',
             isEmptyCenteredLayout ? 'justify-center pb-14' : '',
           ]"
           :style="isAnyCanvasOpen ? 'border-color: var(--wa-border)' : undefined"

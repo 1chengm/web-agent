@@ -397,6 +397,31 @@ class ConversationServiceImplTest {
         assertThat(forked.getTitle()).contains("（PPT）");
     }
 
+    @Test
+    void getConversationDetailReturnsActiveTurnWhenRunning() {
+        ChatConversationPO conv = buildConversation(50L, 1L, false);
+        conv.setMode("web_app");
+        conv.setSessionId("chat-50");
+        conv.setTitle("作品集构建");
+        when(conversationMapper.selectById(50L)).thenReturn(conv);
+
+        ChatTurnPO runningTurn = new ChatTurnPO();
+        runningTurn.setId(777L);
+        runningTurn.setConversationId(50L);
+        runningTurn.setStatus("RUNNING");
+        when(turnMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(runningTurn);
+
+        ConversationDetailVO detail = service.getConversationDetail(1L, 50L);
+        assertThat(detail.getActiveTurn()).isNotNull();
+        assertThat(detail.getActiveTurn().getTurnId()).isEqualTo(777L);
+        assertThat(detail.getActiveTurn().getStatus()).isEqualTo("RUNNING");
+
+        // 无活跃轮次时返回 null
+        when(turnMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(null);
+        ConversationDetailVO idleDetail = service.getConversationDetail(1L, 50L);
+        assertThat(idleDetail.getActiveTurn()).isNull();
+    }
+
     private static ChatConversationPO buildConversation(Long id, Long userId, boolean deleted) {
         ChatConversationPO conv = new ChatConversationPO();
         conv.setId(id);

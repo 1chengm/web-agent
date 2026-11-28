@@ -28,10 +28,16 @@ export interface ForkConversationRequest {
   forkFromMessageId?: number;
 }
 
+export interface ActiveTurnSummary {
+  turnId: number;
+  status: string;
+}
+
 export interface ConversationDetailResponse {
   conversation: Conversation;
   latestArtifact: LatestArtifactDto | null;
   site: SiteInfo | null;
+  activeTurn: ActiveTurnSummary | null;
 }
 
 export interface PagedResult<T> {

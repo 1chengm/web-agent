@@ -263,8 +263,8 @@ function handleEnter(event: KeyboardEvent): void {
 </script>
 
 <template>
-  <div class="px-4 pt-1 pb-3 sm:px-6 wa-canvas-bg">
-    <div class="mx-auto w-full max-w-3xl space-y-2.5">
+  <div class="min-w-0 w-full max-w-full px-3 pt-1 pb-2.5 sm:px-6 sm:pb-3 wa-canvas-bg">
+    <div class="mx-auto w-full min-w-0 max-w-3xl space-y-2.5">
       <!-- Error / 409 Banner (preserves draft inputText) -->
       <div
         v-if="turnStore.errorMessage || uploadError"
@@ -343,7 +343,7 @@ function handleEnter(event: KeyboardEvent): void {
 
       <!-- Floating Rounded-3xl Composer Card -->
       <form
-        class="wa-composer-card rounded-3xl border px-4 pt-3 pb-2.5 transition"
+        class="wa-composer-card min-w-0 max-w-full rounded-3xl border px-3 pt-2.5 pb-2 sm:px-4 sm:pt-3 sm:pb-2.5 transition"
         @submit.prevent="handleSubmit"
       >
         <!-- Visual Selection Context Chips (WebApp elements / PPT blocks) -->
@@ -478,9 +478,9 @@ function handleEnter(event: KeyboardEvent): void {
         />
 
         <!-- Bottom Inline Controls Bar inside Card (DeepSeek-inspired pill layout) -->
-        <div class="mt-2 flex flex-wrap items-center justify-between gap-2 pt-1">
+        <div class="mt-2 flex items-end justify-between gap-2 pt-1">
           <!-- Left: Deep Thinking + Web Search Toggles + Active Mode Badge -->
-          <div class="flex flex-wrap items-center gap-1.5">
+          <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
             <button
               type="button"
               data-testid="toggle-thinking-btn"
@@ -567,7 +567,7 @@ function handleEnter(event: KeyboardEvent): void {
           </div>
 
           <!-- Right: Attachment Paperclip + Circular Send / Stop Button -->
-          <div class="flex items-center gap-2">
+          <div class="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <button
               v-if="showPptUpload"
               type="button"

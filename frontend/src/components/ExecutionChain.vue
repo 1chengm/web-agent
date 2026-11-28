@@ -326,7 +326,7 @@ function isMemoryTool(block: ToolCallBlock): boolean {
 
     <!-- Vertical Main-Agent Reasoning & Tool Timeline -->
     <div
-      class="mt-2 ml-2.5 space-y-2.5 border-l-2 pl-4 pb-1"
+      class="mt-2 ml-2 sm:ml-2.5 min-w-0 max-w-full space-y-2.5 border-l-2 pl-3 sm:pl-4 pb-1"
       style="border-color: var(--wa-rail)"
     >
       <template v-for="step in segment.steps" :key="step.key">
@@ -346,14 +346,14 @@ function isMemoryTool(block: ToolCallBlock): boolean {
               style="background-color: var(--wa-text-muted)"
               aria-hidden="true"
             />
-            <p class="min-w-0 flex-1 whitespace-pre-wrap break-words">{{ para }}</p>
+            <p class="min-w-0 flex-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{{ para }}</p>
           </div>
         </div>
 
         <!-- 2. Main Agent Status Milestone -->
         <div
           v-else-if="step.kind === 'status'"
-          class="flex items-center gap-2 text-xs"
+          class="flex min-w-0 items-center gap-2 text-xs"
           style="color: var(--wa-text-muted)"
         >
           <span
@@ -361,7 +361,7 @@ function isMemoryTool(block: ToolCallBlock): boolean {
             style="background-color: var(--wa-brand)"
             aria-hidden="true"
           />
-          <span>{{ step.text }}</span>
+          <span class="min-w-0 break-words [overflow-wrap:anywhere]">{{ step.text }}</span>
         </div>
 
         <!-- 3. Main Agent Lightweight Inline Tool Call (e.g. Memory / Search) -->
@@ -562,7 +562,7 @@ function isMemoryTool(block: ToolCallBlock): boolean {
 
             <!-- Nested Sub-Agent Internal Timeline -->
             <div
-              class="mt-2 ml-1.5 space-y-2 border-l-2 pl-3.5 pt-0.5 pb-0.5"
+              class="mt-2 ml-1 sm:ml-1.5 min-w-0 max-w-full space-y-2 border-l-2 pl-2.5 sm:pl-3.5 pt-0.5 pb-0.5"
               style="border-color: var(--wa-rail)"
             >
               <!-- Optional Delegated Prompt (collapsed by default) -->

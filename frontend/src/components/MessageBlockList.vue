@@ -35,7 +35,7 @@ function sourceBadgeClass(source: string): string {
 </script>
 
 <template>
-  <div class="space-y-3.5">
+  <div class="min-w-0 max-w-full space-y-3.5">
     <template v-for="(seg, idx) in segments" :key="seg.key">
       <!-- Unified DeepSeek-style Execution Chain (Thinking + Tool Calls + Nested Sub-Agent) -->
       <ExecutionChain

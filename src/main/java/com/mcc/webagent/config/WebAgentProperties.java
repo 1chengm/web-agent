@@ -174,7 +174,7 @@ public class WebAgentProperties {
      */
     @Data
     public static class Turn {
-        private long streamMaxLen = 5000L;
+        private long streamMaxLen = 20_000L;
         private long streamTtlSeconds = 3600L;
         private long heartbeatIntervalSeconds = 15L;
         private int maxContentLength = 100_000;

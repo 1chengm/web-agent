@@ -29,4 +29,13 @@ public class ConversationDetailVO {
      * 绑定的站点元数据（{@code chat} 模式下为 {@code null}）。
      */
     private SiteVO site;
+
+    /**
+     * 当前正在执行中的活跃轮次（空闲时为 {@code null}）。
+     */
+    private ActiveTurnVO activeTurn;
+
+    public ConversationDetailVO(ConversationVO conversation, LatestArtifactVO latestArtifact, SiteVO site) {
+        this(conversation, latestArtifact, site, null);
+    }
 }
