@@ -7,7 +7,7 @@ TAG="${1:?missing tag}"
 NAMESPACE="${2:?missing namespace}"
 APP_DIR="${3:-/root/web-agent}"
 
-mkdir -p "$APP_DIR/data/sites" "$APP_DIR/logs"
+mkdir -p "$APP_DIR/data/sites" "$APP_DIR/logs" "$APP_DIR/certs"
 cd "$APP_DIR"
 test -f docker-compose.prod.yml || { echo "缺少 docker-compose.prod.yml"; exit 1; }
 test -f .env || { echo "缺少 .env（请先参考 deploy/.env.example 在 $APP_DIR 创建 .env）"; exit 1; }
@@ -79,4 +79,4 @@ fi
 # 清理悬空旧层（不删除正在使用的 builder 镜像）
 docker image prune -f >/dev/null 2>&1 || true
 
-echo "部署成功: $TAG (http://118.24.57.135/)"
+echo "部署成功: $TAG (https://www.epsilon.beauty/ | http://118.24.57.135/)"

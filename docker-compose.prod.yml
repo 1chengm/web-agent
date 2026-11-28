@@ -3,6 +3,7 @@
 #   /root/web-agent/
 #   ├── docker-compose.prod.yml   # CI 每次部署自动同步最新版本
 #   ├── .env                      # 首次部署手工创建，之后 CI 只更新版本号（见 deploy/.env.example）
+#   ├── certs/                    # 1Panel 推送的 SSL 证书目录（fullchain.pem + privkey.pem）
 #   ├── data/                     # 持久化站点预览/发布静态产物（挂载到 backend:/data 与 frontend:/data:ro）
 #   └── logs/                     # 应用日志
 name: web-agent
@@ -38,6 +39,9 @@ services:
     volumes:
       # 与 backend 共享站点静态目录，Nginx 经 /_authz 鉴权后直出 /sites/ 与 /sites-preview/
       - ./data:/data:ro
+      # 只读挂载宿主机证书目录（1Panel 推送 fullchain.pem & privkey.pem 至 /root/web-agent/certs）
+      - ${SSL_CERT_DIR:-./certs}:/etc/nginx/certs:ro
     ports:
       - "80:80"
+      - "443:443"
     restart: unless-stopped
