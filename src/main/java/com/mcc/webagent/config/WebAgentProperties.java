@@ -83,7 +83,7 @@ public class WebAgentProperties {
      */
     @Data
     public static class ModelSlot {
-        private String provider = "dashscope";
+        private String provider = "openai";
         private String model = "";
         private String baseUrl = "";
         private String apiKey = "";

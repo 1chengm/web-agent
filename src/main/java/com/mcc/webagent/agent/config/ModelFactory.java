@@ -23,6 +23,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class ModelFactory {
 
     private static final String OPENAI_API_ENV_KEY = "OPENAI-API";
+    private static final String OPENAI_STANDARD_ENV_KEY = "OPENAI_API_KEY";
 
     private final WebAgentProperties properties;
     private final Environment environment;
@@ -64,14 +65,24 @@ public class ModelFactory {
     }
 
     /**
-     * 判断指定槽位名是否已配置。
+     * 判断指定槽位名是否已完整可用（包含非空 {@code model} 且存在可解析的非空 API Key）。
+     * 避免默认配置中的占位槽位（如未单独配密钥的 {@code ppt}/{@code memory}）阻断自动回退至 {@code chat} 槽位。
      *
      * @param slotName 槽位名称
-     * @return 已配置返回 {@code true}
+     * @return 已配置且具备可用 API Key 时返回 {@code true}
      */
     public boolean hasSlot(String slotName) {
         Map<String, WebAgentProperties.ModelSlot> slots = properties.getModels().getSlots();
-        return slots != null && slots.containsKey(slotName);
+        if (slots == null || !slots.containsKey(slotName)) {
+            return false;
+        }
+        WebAgentProperties.ModelSlot slot = slots.get(slotName);
+        if (slot == null || slot.getModel() == null || slot.getModel().isBlank()) {
+            return false;
+        }
+        ModelProviderEnum provider = ModelProviderEnum.fromCode(slot.getProvider())
+                .orElse(ModelProviderEnum.OPENAI);
+        return !resolveApiKey(provider, slot).isBlank();
     }
 
     /**
@@ -87,7 +98,7 @@ public class ModelFactory {
     private Model buildModel(String slotName) {
         WebAgentProperties.ModelSlot slot = resolveSlot(slotName);
         ModelProviderEnum provider = ModelProviderEnum.fromCode(slot.getProvider())
-                .orElse(ModelProviderEnum.DASHSCOPE);
+                .orElse(ModelProviderEnum.OPENAI);
         String modelName = slot.getModel();
         if (modelName == null || modelName.isBlank()) {
             throw new IllegalStateException("模型槽位未配置 model：" + slotName);
@@ -104,9 +115,9 @@ public class ModelFactory {
                         .apiKey(apiKey)
                         .modelName(modelName)
                         .stream(true);
-                String baseUrl = slot.getBaseUrl();
-                if (baseUrl != null && !baseUrl.isBlank()) {
-                    builder.baseUrl(baseUrl.trim());
+                String baseUrl = resolveOpenAiBaseUrl(slotName, slot);
+                if (!baseUrl.isBlank()) {
+                    builder.baseUrl(baseUrl);
                 }
                 return builder.build();
             }
@@ -125,19 +136,35 @@ public class ModelFactory {
         }
     }
 
+    private String resolveOpenAiBaseUrl(String slotName, WebAgentProperties.ModelSlot slot) {
+        if (slot.getBaseUrl() != null && !slot.getBaseUrl().isBlank()) {
+            return slot.getBaseUrl().trim();
+        }
+        if (!ModelSlotEnum.CHAT.getCode().equals(slotName)) {
+            Map<String, WebAgentProperties.ModelSlot> slots = properties.getModels().getSlots();
+            WebAgentProperties.ModelSlot chatSlot = slots != null ? slots.get(ModelSlotEnum.CHAT.getCode()) : null;
+            if (chatSlot != null && chatSlot.getBaseUrl() != null && !chatSlot.getBaseUrl().isBlank()) {
+                return chatSlot.getBaseUrl().trim();
+            }
+        }
+        return "";
+    }
+
     private String resolveApiKey(ModelProviderEnum provider, WebAgentProperties.ModelSlot slot) {
         String slotKey = slot.getApiKey();
         if (slotKey != null && !slotKey.isBlank()) {
             return slotKey.trim();
         }
         if (provider == ModelProviderEnum.OPENAI) {
-            String openAiEnv = environment != null ? environment.getProperty(OPENAI_API_ENV_KEY) : null;
-            if (openAiEnv != null && !openAiEnv.isBlank()) {
-                return openAiEnv.trim();
-            }
-            String sysEnv = System.getenv(OPENAI_API_ENV_KEY);
-            if (sysEnv != null && !sysEnv.isBlank()) {
-                return sysEnv.trim();
+            for (String envKey : new String[]{OPENAI_STANDARD_ENV_KEY, OPENAI_API_ENV_KEY}) {
+                String fromEnv = environment != null ? environment.getProperty(envKey) : null;
+                if (fromEnv != null && !fromEnv.isBlank()) {
+                    return fromEnv.trim();
+                }
+                String sysEnv = System.getenv(envKey);
+                if (sysEnv != null && !sysEnv.isBlank()) {
+                    return sysEnv.trim();
+                }
             }
         }
         return firstNonBlank(properties.getDashscope().getApiKey(), "");

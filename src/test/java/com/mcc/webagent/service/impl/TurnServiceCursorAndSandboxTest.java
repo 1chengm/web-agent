@@ -120,8 +120,15 @@ class TurnServiceCursorAndSandboxTest {
         chatSlot.setBaseUrl("https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1");
         props.getModels().getSlots().put(ModelSlotEnum.CHAT.getCode(), chatSlot);
 
+        WebAgentProperties.ModelSlot pptPlaceholder = new WebAgentProperties.ModelSlot();
+        pptPlaceholder.setProvider(ModelProviderEnum.DASHSCOPE.getCode());
+        pptPlaceholder.setModel("qwen-plus");
+        props.getModels().getSlots().put(ModelSlotEnum.PPT.getCode(), pptPlaceholder);
+
         MockEnvironment env = new MockEnvironment().withProperty("OPENAI-API", "sk-dev-test-token-123456");
         ModelFactory modelFactory = new ModelFactory(props, env);
+        assertThat(modelFactory.hasSlot(ModelSlotEnum.CHAT)).isTrue();
+        assertThat(modelFactory.hasSlot(ModelSlotEnum.PPT)).isFalse();
         assertThat(modelFactory.getModel(ModelSlotEnum.CHAT)).isInstanceOf(OpenAIChatModel.class);
     }
 }
