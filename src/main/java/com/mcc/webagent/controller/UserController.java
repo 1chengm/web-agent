@@ -4,11 +4,15 @@ import com.mcc.webagent.common.result.Result;
 import com.mcc.webagent.common.util.JwtUtils;
 import com.mcc.webagent.common.util.UserContextUtils;
 import com.mcc.webagent.model.dto.UserAuthDTO;
+import com.mcc.webagent.model.request.DeleteDailyMemoryRequest;
 import com.mcc.webagent.model.request.DeleteUserRequest;
+import com.mcc.webagent.model.request.UpdateUserMemoryRequest;
 import com.mcc.webagent.model.request.UpdateUserRequest;
 import com.mcc.webagent.model.vo.AuthVO;
 import com.mcc.webagent.model.vo.DeleteUserVO;
+import com.mcc.webagent.model.vo.UserMemoryVO;
 import com.mcc.webagent.model.vo.UserVO;
+import com.mcc.webagent.service.UserMemoryService;
 import com.mcc.webagent.service.UserService;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
@@ -32,6 +36,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class UserController {
 
     private final UserService userService;
+    private final UserMemoryService userMemoryService;
     private final JwtUtils jwtUtils;
 
     /**
@@ -94,5 +99,29 @@ public class UserController {
         DeleteUserVO vo = userService.deleteUser(UserContextUtils.requireUserId(), request);
         response.addHeader(HttpHeaders.SET_COOKIE, jwtUtils.buildClearCookie().toString());
         return Result.ok(vo);
+    }
+
+    /**
+     * 查询当前登录用户的 User 级长期记忆（{@code MEMORY.md} 与按日归档记忆列表）。
+     */
+    @GetMapping("/memory")
+    public Result<UserMemoryVO> getMemory() {
+        return Result.ok(userMemoryService.getUserMemory(UserContextUtils.requireUserId()));
+    }
+
+    /**
+     * 手动覆盖保存或清空当前登录用户的核心长期记忆（{@code MEMORY.md}）。
+     */
+    @PostMapping("/memory/update")
+    public Result<UserMemoryVO> updateMemory(@RequestBody(required = false) UpdateUserMemoryRequest request) {
+        return Result.ok(userMemoryService.updateUserMemory(UserContextUtils.requireUserId(), request));
+    }
+
+    /**
+     * 删除当前登录用户的单条按日归档记忆文件（{@code memory/YYYY-MM-DD.md}）。
+     */
+    @PostMapping("/memory/daily/delete")
+    public Result<UserMemoryVO> deleteDailyMemory(@RequestBody(required = false) DeleteDailyMemoryRequest request) {
+        return Result.ok(userMemoryService.deleteDailyMemory(UserContextUtils.requireUserId(), request));
     }
 }

@@ -396,17 +396,22 @@ function blockBoxStyle(rect: RectPt, block: PptBlock): Record<string, string> {
         <!-- IMAGE / VECTOR PLACEHOLDER -->
         <div
           v-else-if="block.type === 'image'"
-          class="flex min-h-0 flex-1 flex-col items-center justify-center rounded-lg border border-dashed p-4 text-center"
-          :style="{
-            borderColor: theme.accentColor,
-            backgroundColor: theme.accentSoftColor,
-          }"
+          class="flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden rounded-lg text-center"
+          :class="block.imageUrl ? 'p-0' : 'border border-dashed p-4'"
+          :style="
+            block.imageUrl
+              ? undefined
+              : {
+                  borderColor: theme.accentColor,
+                  backgroundColor: theme.accentSoftColor,
+                }
+          "
         >
           <img
             v-if="block.imageUrl"
             :src="block.imageUrl"
             :alt="block.caption || block.imagePrompt || '幻灯片配图'"
-            class="h-full w-full rounded object-cover"
+            class="h-full w-full rounded-lg object-cover"
           />
           <template v-else>
             <ImageIcon class="mb-2 h-8 w-8 opacity-75" :style="{ color: theme.accentColor }" />

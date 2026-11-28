@@ -90,7 +90,7 @@ class QwenImageProviderTest {
                 .contains("阶段二：JVM 原理与内存模型")
                 .contains("深邃午夜蓝背景")
                 .contains("简体中文标签")
-                .contains("绝不留空线框")
+                .contains("绝不出现空线框")
                 .doesNotContain("no text");
 
         PptThemeDTO editorial = new PptThemeDTO();
@@ -99,6 +99,6 @@ class QwenImageProviderTest {
         assertThat(coverPrompt)
                 .contains("暖米白杂志纸质背景")
                 .contains("2.5D")
-                .contains("无多余乱码与水印");
+                .contains("无多余杂字与水印");
     }
 }

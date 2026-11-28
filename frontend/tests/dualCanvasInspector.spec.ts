@@ -6,6 +6,7 @@ import ChatStream from '@/components/ChatStream.vue';
 import CodeViewer from '@/components/CodeViewer.vue';
 import Composer from '@/components/Composer.vue';
 import PptCanvas from '@/components/ppt/PptCanvas.vue';
+import ProfileDialog from '@/components/ProfileDialog.vue';
 import WebAppCanvas from '@/components/WebAppCanvas.vue';
 import { createAppRouter } from '@/router';
 import { useAuthStore } from '@/stores/auth';
@@ -339,5 +340,139 @@ describe('Dual-Canvas Visual Selection (WebAppCanvas, CodeViewer, PptCanvas, Com
 
     await wrapper.find('[data-testid="history-selection-chip-1"]').trigger('click');
     expect(jumpSpy).toHaveBeenCalledWith('src/components/PricingCard.vue', 18);
+  });
+
+  it('ChatStream renders cleanly when a persisted web_element selection omits textSnippet (e.g. clicked <svg>)', () => {
+    const convStore = useConversationStore();
+    convStore.activeConversationId = 21;
+    convStore.activeConversation = {
+      id: 21,
+      mode: 'web_app',
+      parentConversationId: null,
+      forkFromMessageId: null,
+      title: '摄影作品集',
+      sessionId: 'chat-21',
+      lastMessageAt: '2026-11-28T13:52:28Z',
+      messageCount: 1,
+    };
+    convStore.messages = [
+      {
+        id: 135,
+        conversationId: 21,
+        turnId: 99,
+        role: 'user',
+        blocks: [
+          {
+            type: 'selection',
+            items: [
+              {
+                kind: 'web_element',
+                siteId: 14,
+                version: 1,
+                tagName: 'svg',
+                selector: '#hero > svg',
+              } as unknown as import('@/types/selection').VisualSelectionTarget,
+            ],
+          },
+          { type: 'text', text: '把这个删除' },
+        ],
+        createdAt: '2026-11-28T13:51:36Z',
+      },
+    ];
+
+    const wrapper = mount(ChatStream);
+    expect(wrapper.find('[data-testid="chat-stream"]').exists()).toBe(true);
+    expect(wrapper.text()).toContain('把这个删除');
+    expect(wrapper.find('[data-testid="history-selection-chip-1"]').exists()).toBe(true);
+  });
+
+  it('ProfileDialog supports click-to-upload avatar and User-level long-term memory editing & daily deletion without account delete button', async () => {
+    const authStore = useAuthStore();
+    authStore.user = { id: 2, username: 'mengcheng', avatarUrl: '/api/files/view/avatars/a.png' };
+
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url.endsWith('/api/users/memory')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              code: 0,
+              data: {
+                content: '- 偏好 Java 21',
+                maxChars: 32768,
+                updatedAt: '2026-11-28T14:00:00Z',
+                dailyFiles: [
+                  { filename: '2026-11-28.md', date: '2026-11-28', content: '讨论 PPT 配图', updatedAt: '2026-11-28T14:00:00Z' },
+                ],
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+      }
+      if (url.endsWith('/api/users/memory/update')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              code: 0,
+              data: {
+                content: '- 偏好 Java 21 与 Vue 3',
+                maxChars: 32768,
+                updatedAt: '2026-11-28T14:05:00Z',
+                dailyFiles: [
+                  { filename: '2026-11-28.md', date: '2026-11-28', content: '讨论 PPT 配图', updatedAt: '2026-11-28T14:00:00Z' },
+                ],
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+      }
+      if (url.endsWith('/api/users/memory/daily/delete')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              code: 0,
+              data: {
+                content: '- 偏好 Java 21 与 Vue 3',
+                maxChars: 32768,
+                updatedAt: '2026-11-28T14:05:00Z',
+                dailyFiles: [],
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify({}), { status: 200 }));
+    });
+
+    const wrapper = mount(ProfileDialog, {
+      props: { open: true },
+      global: { stubs: { Teleport: true } },
+    });
+
+    // Basic tab: clickable avatar button exists, no account deletion button
+    expect(wrapper.find('[data-testid="profile-avatar-btn"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="profile-delete-btn"]').exists()).toBe(false);
+
+    // Switch to Long-Term Memory tab
+    await wrapper.find('[data-testid="profile-tab-memory"]').trigger('click');
+    await flushPromises();
+
+    const editor = wrapper.find('[data-testid="memory-content-textarea"]');
+    expect((editor.element as HTMLTextAreaElement).value).toBe('- 偏好 Java 21');
+
+    await editor.setValue('- 偏好 Java 21 与 Vue 3');
+    await wrapper.find('[data-testid="memory-save-btn"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('长期记忆已保存');
+
+    // Expand daily memories and delete one entry
+    await wrapper.find('[data-testid="daily-memory-toggle"]').trigger('click');
+    expect(wrapper.find('[data-testid="daily-memory-item-2026-11-28.md"]').exists()).toBe(true);
+    await wrapper.find('[data-testid="daily-memory-delete-2026-11-28.md"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="daily-memory-item-2026-11-28.md"]').exists()).toBe(false);
   });
 });

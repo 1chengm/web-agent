@@ -116,7 +116,8 @@ function handleSelectionChipClick(target: VisualSelectionTarget): void {
   pptStore.toggleCanvas(true);
 }
 
-function formatChipSnippet(text: string): string {
+function formatChipSnippet(text?: string | null): string {
+  if (!text) return '';
   const cleaned = text.replace(/\s+/g, ' ').trim();
   if (!cleaned) return '';
   return cleaned.length > 22 ? `${cleaned.slice(0, 21)}…` : cleaned;

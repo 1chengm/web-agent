@@ -44,7 +44,8 @@ public class QwenImageProvider implements PptImageProvider {
             "/api/v1/services/aigc/multimodal-generation/generation";
     private static final String DEFAULT_DASHSCOPE_HOST = "https://dashscope.aliyuncs.com";
     private static final String DEFAULT_NEGATIVE_PROMPT =
-            "watermark, logo, signature, blurry, distorted, low quality, messy garbled text, typos, ugly empty wireframe boxes";
+            "watermark, logo, signature, blurry, distorted, low quality, messy garbled text, typos, "
+                    + "ugly empty wireframe boxes, thin blank outline, empty rectangles, plain white grid, crude sketch";
     private static final int MAX_IMAGE_BYTES = 12 * 1024 * 1024;
 
     private final WebAgentProperties properties;
@@ -304,11 +305,11 @@ public class QwenImageProvider implements PptImageProvider {
         sb.append("视觉主题与配色规范：").append(paletteGuide).append("。");
 
         if (isTechnicalDiagram) {
-            sb.append("版式要求：设计为清晰精致的专业中文技术信息图/结构示意图，使用圆角卡片、清晰图标、有方向性的连接箭头和直观层级排布，")
-                    .append("每个核心模块必须标注简洁准确的简体中文标签（字迹锐利清晰、排版对齐、绝不留空线框），画面饱满平衡，无水印。");
+            sb.append("美术规范：专业级 Keynote/麦肯锡中文技术信息图与分层架构图，采用实色浅底圆角模块卡片（柔和微阴影与清晰色彩层次分区）、现代精致线性图标、有方向性的彩色连接箭头与严格网格对齐。")
+                    .append("每个模块必须清晰排布准确的简体中文标签与简短副标题（字体锐利现代、高对比度、绝不出现空线框或乱码），画面充实美观、比例协调、无水印。");
         } else {
-            sb.append("画面风格：高级商业编辑部插画或精致 2.5D 等距概念视觉，主体明确、细节丰富、柔和棚拍光影与景深层次，")
-                    .append("构图适配 PPT 卡片比例，视觉干净高级，无多余乱码与水印。");
+            sb.append("美术规范：国际设计杂志级商业插画或精致 2.5D 等距立体视觉，主体造型饱满立体、色彩克制高级、具备细腻材质纹理与柔和棚拍光影景深，")
+                    .append("画面充实不空洞、直接适配 PPT 视觉卡片，无多余杂字与水印。");
         }
         return sb.toString();
     }

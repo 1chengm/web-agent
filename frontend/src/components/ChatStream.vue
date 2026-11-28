@@ -198,7 +198,8 @@ function formatAttachmentBytes(bytes?: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function formatHistorySelectionSnippet(text: string): string {
+function formatHistorySelectionSnippet(text?: string | null): string {
+  if (!text) return '';
   const cleaned = text.replace(/\s+/g, ' ').trim();
   if (!cleaned) return '';
   return cleaned.length > 20 ? `${cleaned.slice(0, 19)}…` : cleaned;

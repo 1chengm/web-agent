@@ -229,10 +229,18 @@ export function normalizeMessageBlocks(
     }
 
     if (rawType === 'selection' && Array.isArray(item.items)) {
-      const validItems = item.items.filter(
-        (entry): entry is Record<string, unknown> =>
-          isRecord(entry) && (entry.kind === 'web_element' || entry.kind === 'ppt_block'),
-      );
+      const validItems = item.items
+        .filter(
+          (entry): entry is Record<string, unknown> =>
+            isRecord(entry) && (entry.kind === 'web_element' || entry.kind === 'ppt_block'),
+        )
+        .map((entry) => ({
+          ...entry,
+          textSnippet: typeof entry.textSnippet === 'string' ? entry.textSnippet : '',
+          htmlSnippet: typeof entry.htmlSnippet === 'string' ? entry.htmlSnippet : '',
+          selector: typeof entry.selector === 'string' ? entry.selector : '',
+          tagName: typeof entry.tagName === 'string' ? entry.tagName : 'element',
+        }));
       if (validItems.length > 0) {
         result.push({
           type: 'selection',

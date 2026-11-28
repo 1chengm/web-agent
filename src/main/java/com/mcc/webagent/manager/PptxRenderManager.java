@@ -632,7 +632,9 @@ public class PptxRenderManager {
         int pageIndex = slideDto.getPageIndex();
         String cacheKey = pageIndex + ":" + block.getId();
         Optional<PptImageProvider.ImageAsset> resolved = Optional.ofNullable(imageCache.get(cacheKey));
-        if (resolved.isEmpty() && imageProvider != null) {
+        // 仅在未传入预解析缓存（独立渲染调用）时才触发兜底生图，避免与 executeImagesStage 重复调用生图接口
+        if (resolved.isEmpty() && imageCache.isEmpty() && imageProvider != null
+                && (block.getImageUrl() == null || block.getImageUrl().isBlank())) {
             PptImageProvider.ImagePromptContext ctx = new PptImageProvider.ImagePromptContext(
                     deckTitle, slideDto.getTitle(), List.of(), block.getImageCaption(), block.getImagePrompt());
             resolved = imageProvider.resolveImageBytes(ctx, theme, rect.width(), rect.height());

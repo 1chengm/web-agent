@@ -108,6 +108,7 @@ public class PptServiceImpl implements PptService {
     private final WebAgentProperties properties;
     @Qualifier("jackson2ObjectMapper")
     private final ObjectMapper jackson2;
+    private final ConcurrentHashMap<Long, Object> deckEditLocks = new ConcurrentHashMap<>(16);
 
     @Override
     public List<PptThemeDTO> listThemes() {
@@ -213,35 +214,39 @@ public class PptServiceImpl implements PptService {
             String instruction,
             AgentEventMapper eventMapper) {
 
-        PptDeckPO deck = requireOwnedDeckByConversation(userId, conversationId);
-        List<PptSlideDTO> slides = deck.getSlidesJson() != null
-                ? new ArrayList<>(deck.getSlidesJson())
-                : new ArrayList<>();
-        if (slides.isEmpty()) {
-            throw BusinessException.badRequest("当前演示文稿尚未生成幻灯片页面，请先生成完整 PPT");
+        PptDeckPO initialDeck = requireOwnedDeckByConversation(userId, conversationId);
+        Object lock = deckEditLocks.computeIfAbsent(initialDeck.getId(), k -> new Object());
+        synchronized (lock) {
+            PptDeckPO deck = requireOwnedDeckByConversation(userId, conversationId);
+            List<PptSlideDTO> slides = deck.getSlidesJson() != null
+                    ? new ArrayList<>(deck.getSlidesJson())
+                    : new ArrayList<>();
+            if (slides.isEmpty()) {
+                throw BusinessException.badRequest("当前演示文稿尚未生成幻灯片页面，请先生成完整 PPT");
+            }
+            int targetIdx = findSlideListIndex(slides, pageIndex);
+            if (targetIdx < 0) {
+                throw BusinessException.badRequest("指定页码不存在：" + pageIndex);
+            }
+
+            PptThemeDTO theme = catalogManager.getThemeOrDefault(deck.getThemeId());
+            PptSlideDTO existingSlide = slides.get(targetIdx);
+            PptOutlineDTO.SlideOutlineItem outlineItem = findOutlineItem(deck.getOutlineJson(), pageIndex);
+
+            PptSlideDTO updatedSlide = rewriteSingleSlideWithRepair(
+                    deck, existingSlide, outlineItem, theme, instruction, eventMapper);
+            slides.set(targetIdx, updatedSlide);
+
+            if (eventMapper != null) {
+                emitSlideReadyFrame(eventMapper, deck, updatedSlide, countCompletedSlides(slides), slides.size());
+            }
+
+            ensureStableArtifact(deck, null);
+            Map<String, PptImageProvider.ImageAsset> resolvedImages =
+                    executeImagesStage(deck, slides, theme, eventMapper, null);
+            executeRenderStage(deck, slides, theme, resolvedImages, eventMapper);
+            return toDeckVO(deck);
         }
-        int targetIdx = findSlideListIndex(slides, pageIndex);
-        if (targetIdx < 0) {
-            throw BusinessException.badRequest("指定页码不存在：" + pageIndex);
-        }
-
-        PptThemeDTO theme = catalogManager.getThemeOrDefault(deck.getThemeId());
-        PptSlideDTO existingSlide = slides.get(targetIdx);
-        PptOutlineDTO.SlideOutlineItem outlineItem = findOutlineItem(deck.getOutlineJson(), pageIndex);
-
-        PptSlideDTO updatedSlide = rewriteSingleSlideWithRepair(
-                deck, existingSlide, outlineItem, theme, instruction, eventMapper);
-        slides.set(targetIdx, updatedSlide);
-
-        if (eventMapper != null) {
-            emitSlideReadyFrame(eventMapper, deck, updatedSlide, countCompletedSlides(slides), slides.size());
-        }
-
-        ensureStableArtifact(deck, null);
-        Map<String, PptImageProvider.ImageAsset> resolvedImages =
-                executeImagesStage(deck, slides, theme, eventMapper, null);
-        executeRenderStage(deck, slides, theme, resolvedImages, eventMapper);
-        return toDeckVO(deck);
     }
 
     @Override
@@ -251,33 +256,37 @@ public class PptServiceImpl implements PptService {
             String themeId,
             AgentEventMapper eventMapper) {
 
-        PptDeckPO deck = requireOwnedDeckByConversation(userId, conversationId);
-        if (!catalogManager.hasTheme(themeId)) {
-            throw BusinessException.badRequest("不支持的主题 ID：" + themeId);
-        }
-        String normalizedThemeId = themeId.trim();
-        deck.setThemeId(normalizedThemeId);
-
-        if (hasRenderedOrGeneratedSlides(deck)) {
-            PptThemeDTO theme = catalogManager.getThemeOrDefault(normalizedThemeId);
-            ensureStableArtifact(deck, null);
-            Map<String, PptImageProvider.ImageAsset> resolvedImages =
-                    executeImagesStage(deck, deck.getSlidesJson(), theme, eventMapper, null);
-            executeRenderStage(deck, deck.getSlidesJson(), theme, resolvedImages, eventMapper);
-        } else {
-            int nextRev = nextRevision(deck);
-            deck.setRevision(nextRev);
-            deck.setUpdatedAt(OffsetDateTime.now());
-            pptDeckMapper.update(null, new LambdaUpdateWrapper<PptDeckPO>()
-                    .eq(PptDeckPO::getId, deck.getId())
-                    .set(PptDeckPO::getThemeId, normalizedThemeId)
-                    .set(PptDeckPO::getRevision, nextRev)
-                    .set(PptDeckPO::getUpdatedAt, deck.getUpdatedAt()));
-            if (eventMapper != null) {
-                emitOutlineFrame(eventMapper, deck);
+        PptDeckPO initialDeck = requireOwnedDeckByConversation(userId, conversationId);
+        Object lock = deckEditLocks.computeIfAbsent(initialDeck.getId(), k -> new Object());
+        synchronized (lock) {
+            PptDeckPO deck = requireOwnedDeckByConversation(userId, conversationId);
+            if (!catalogManager.hasTheme(themeId)) {
+                throw BusinessException.badRequest("不支持的主题 ID：" + themeId);
             }
+            String normalizedThemeId = themeId.trim();
+            deck.setThemeId(normalizedThemeId);
+
+            if (hasRenderedOrGeneratedSlides(deck)) {
+                PptThemeDTO theme = catalogManager.getThemeOrDefault(normalizedThemeId);
+                ensureStableArtifact(deck, null);
+                Map<String, PptImageProvider.ImageAsset> resolvedImages =
+                        executeImagesStage(deck, deck.getSlidesJson(), theme, eventMapper, null);
+                executeRenderStage(deck, deck.getSlidesJson(), theme, resolvedImages, eventMapper);
+            } else {
+                int nextRev = nextRevision(deck);
+                deck.setRevision(nextRev);
+                deck.setUpdatedAt(OffsetDateTime.now());
+                pptDeckMapper.update(null, new LambdaUpdateWrapper<PptDeckPO>()
+                        .eq(PptDeckPO::getId, deck.getId())
+                        .set(PptDeckPO::getThemeId, normalizedThemeId)
+                        .set(PptDeckPO::getRevision, nextRev)
+                        .set(PptDeckPO::getUpdatedAt, deck.getUpdatedAt()));
+                if (eventMapper != null) {
+                    emitOutlineFrame(eventMapper, deck);
+                }
+            }
+            return toDeckVO(deck);
         }
-        return toDeckVO(deck);
     }
 
     @Override
@@ -805,13 +814,14 @@ public class PptServiceImpl implements PptService {
                         String cacheKey = task.slide().getPageIndex() + ":" + task.block().getId();
                         resolved.put(cacheKey, asset);
 
-                        // 转存至 MinIO 永久键并回填 block.imageUrl，确保 Web 预览与后续重渲染长期有效
+                        // 转存至 MinIO 带时间戳不可变对象键（避免浏览器 7 天强缓存覆盖同 URL 导致页面看不到重画新图）
                         if (storageManager != null && asset.bytes() != null && asset.bytes().length > 0) {
                             String ext = (asset.contentType() != null && asset.contentType().contains("jpeg"))
                                     ? "jpg" : "png";
                             String safeBlockId = task.block().getId().replaceAll("[^a-zA-Z0-9_-]", "_");
                             String objKey = "ppt/" + deck.getUserId() + "/" + deck.getId()
-                                    + "/images/p" + task.slide().getPageIndex() + "-" + safeBlockId + "." + ext;
+                                    + "/images/p" + task.slide().getPageIndex() + "-" + safeBlockId
+                                    + "-" + System.currentTimeMillis() + "." + ext;
                             try {
                                 storageManager.ensureBucket(bucket);
                                 storageManager.putBytes(bucket, objKey, asset.bytes(),
@@ -864,6 +874,10 @@ public class PptServiceImpl implements PptService {
             return Optional.empty();
         }
         String objectKey = imageUrl.substring("/api/files/view/".length());
+        int queryIdx = objectKey.indexOf('?');
+        if (queryIdx >= 0) {
+            objectKey = objectKey.substring(0, queryIdx);
+        }
         if (objectKey.isBlank() || objectKey.contains("..")) {
             return Optional.empty();
         }
@@ -1553,7 +1567,10 @@ public class PptServiceImpl implements PptService {
                 1. layoutTree 最大嵌套深度 <= 3，所有叶子 blockId 必须与 blocks[].id 精确对应。
                 2. 控制文字密度防止溢出：单页总字数 <= 220 字，单个 bullets 块 <= 5 条，每条 <= 32 字。
                 3. 仅在有真实数据对比时使用 chart（chartType 仅限 bar/column/line/pie）或 table。
-                4. 当包含 image 块时，imagePrompt 必须写 45~85 字的高质量中文视觉提示词：明确画面主体、构图层次、具体要展示的中文概念模块/节点名称（若是架构/原理/路线示意图）或生动意象（若是封面/概念插画），与当前页内容高度契合，禁止写笼统空泛的短词或“空框示意”。
+                4. 当包含 image 块时，imagePrompt 必须写 55~95 字的高完成度中文视觉美术指令：
+                   - 严禁出现“细线框 / 极细线条 / 空框 / 缩略图 / 大面积留白 / 无任何文字 / 无多余装饰”等简陋线框描述！
+                   - 若是架构/原理/内存分区/流程图：明确描述「现代商业信息图风格、饱和协调的实色圆角卡片模块、精致矢量图标、清晰彩色流向箭头」，并逐一列出图中每个核心模块要标注的准确简体中文名称。
+                   - 若是封面/愿景/概念插画：明确描述「高级 2.5D 等距立体插画或精致玻璃拟态/杂志商业插画、具体主体元素、饱满构图与柔和棚拍光影层次」。
                 """;
     }
 
