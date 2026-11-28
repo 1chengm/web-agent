@@ -97,7 +97,7 @@ describe('useAuthStore', () => {
         id: 10,
         mode: 'web_app',
         parentConversationId: null,
-        seedContext: null,
+        forkFromMessageId: null,
         title: 'Coffee App',
         sessionId: 'chat-10',
         lastMessageAt: '2026-01-01T00:00:00Z',

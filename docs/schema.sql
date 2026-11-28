@@ -38,9 +38,9 @@ create table if not exists chat_conversation (
     agent_id               text        not null default 'chat',
     -- mode 表示前端交互模式：chat / web_app（MVP）| ppt / deep_research（后期）
     mode                   text        not null default 'chat',
-    -- 从已有对话一键派生新模式会话时，记录源会话 ID 与首轮注入摘要（首轮消费后可清空或标记）
+    -- 从已有对话分叉派生会话时，记录源会话 ID 与分叉锚点消息 ID
     parent_conversation_id bigint      references chat_conversation (id),
-    seed_context           text,
+    fork_from_message_id   bigint,
     title                  text        not null default '新对话',
     session_id             text        not null,        -- = "chat-" + id，对应 RuntimeContext.sessionId
     last_message_at        timestamptz not null default now(),
@@ -72,11 +72,13 @@ create table if not exists chat_turn (
     prompt_tokens     int         not null default 0,         -- 本轮汇总输入 token
     completion_tokens int         not null default 0,         -- 本轮汇总输出 token
     usage_detail      jsonb       not null default '{}',      -- 分模型槽位用量 {"chat":{...},"builder":{...}}
-    tool_call_count   int         not null default 0,
-    elapsed_ms        bigint,
-    error_code        text,
-    created_at        timestamptz not null default now(),
-    finished_at       timestamptz
+    tool_call_count     int         not null default 0,
+    elapsed_ms          bigint,
+    error_code          text,
+    before_context_size int,                                  -- 本轮执行前 AgentState.context.size() 水位
+    after_context_size  int,                                  -- 本轮执行后 AgentState.context.size() 水位
+    created_at          timestamptz not null default now(),
+    finished_at         timestamptz
 );
 
 -- 同一会话只允许一个活跃轮次（RUNNING 或等待人工确认 WAITING_INPUT）
@@ -99,6 +101,7 @@ create table if not exists chat_message (
     blocks          jsonb       not null default '[]',  -- [{type:text|thinking|tool_call|tool_result|status|artifact, ...}]
     text_preview    text,
     finish_reason   text,                               -- stop / interrupted / error
+    inherited       boolean     not null default false, -- 是否为 Fork 克隆继承的历史消息
     created_at      timestamptz not null default now()
 );
 
@@ -248,3 +251,13 @@ create index if not exists idx_tool_log_user_time on tool_call_log (user_id, cre
 -- · 站点静态文件不进 PG，落宿主机 /data/sites/{user_id}/{site_id}/v{n}/ 与 MinIO 归档；
 -- · 沙箱源码工作区走 AgentScope 轻量快照（<1MB，排除 node_modules），不进业务表；
 -- · MEMORY.md / memory/ 由 agentscope_store 承载，不在此重复建模。
+--
+-- =====================================================================
+-- 5. 已有环境幂等增量迁移 SQL（启动时 TurnPersistenceManager 亦会自动幂等执行）
+-- =====================================================================
+-- ALTER TABLE chat_conversation ADD COLUMN IF NOT EXISTS fork_from_message_id bigint;
+-- ALTER TABLE chat_message ADD COLUMN IF NOT EXISTS inherited boolean NOT NULL DEFAULT false;
+-- ALTER TABLE chat_turn ADD COLUMN IF NOT EXISTS before_context_size int;
+-- ALTER TABLE chat_turn ADD COLUMN IF NOT EXISTS after_context_size int;
+-- -- 可选：确认旧数据不再依赖 seed_context 后手动回收列
+-- -- ALTER TABLE chat_conversation DROP COLUMN IF EXISTS seed_context;

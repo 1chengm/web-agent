@@ -77,6 +77,7 @@ export interface ChatMessage {
   blocks: MessageBlock[];
   textPreview?: string | null;
   finishReason?: FinishReason | null;
+  inherited?: boolean;
   usage?: UsagePayload | null;
   createdAt: string;
 }

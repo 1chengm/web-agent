@@ -3,6 +3,7 @@ package com.mcc.webagent.controller;
 import com.mcc.webagent.common.constant.HttpHeaderConstant;
 import com.mcc.webagent.common.result.Result;
 import com.mcc.webagent.common.util.UserContextUtils;
+import com.mcc.webagent.model.request.EditLastTurnRequest;
 import com.mcc.webagent.model.request.SubmitTurnRequest;
 import com.mcc.webagent.model.vo.StopTurnVO;
 import com.mcc.webagent.model.vo.SubmitTurnVO;
@@ -37,6 +38,11 @@ public class TurnController {
     @PostMapping
     public Result<SubmitTurnVO> submitTurn(@RequestBody(required = false) SubmitTurnRequest request) {
         return Result.ok(turnService.submitTurn(UserContextUtils.requireUserId(), request));
+    }
+
+    @PostMapping("/edit-last")
+    public Result<SubmitTurnVO> editLastTurn(@RequestBody(required = false) EditLastTurnRequest request) {
+        return Result.ok(turnService.editLastTurn(UserContextUtils.requireUserId(), request));
     }
 
     @GetMapping(value = "/{id}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)

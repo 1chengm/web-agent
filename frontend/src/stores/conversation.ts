@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
 import * as conversationApi from '@/api/conversation';
-import type { Conversation } from '@/types/conversation';
+import type { Conversation, ForkConversationRequest } from '@/types/conversation';
 import type { ChatMessage } from '@/types/message';
 import { useAuthStore } from './auth';
 import { useSiteStore } from './site';
@@ -25,18 +25,6 @@ export const useConversationStore = defineStore('conversation', () => {
 
   const currentMode = computed(() => activeConversation.value?.mode ?? selectedDraftMode.value);
   const isWebAppMode = computed(() => currentMode.value === 'web_app');
-  const canForkToWebApp = computed(
-    () =>
-      activeConversation.value !== null &&
-      activeConversation.value.mode === 'chat' &&
-      messages.value.length > 0,
-  );
-  const canForkToChat = computed(
-    () =>
-      activeConversation.value !== null &&
-      activeConversation.value.mode === 'web_app' &&
-      messages.value.length > 0,
-  );
 
   function upsertConversation(conv: Conversation): void {
     const idx = conversations.value.findIndex((c) => c.id === conv.id);
@@ -209,40 +197,37 @@ export const useConversationStore = defineStore('conversation', () => {
     return created;
   }
 
-  async function forkActiveConversation(
-    targetMode: 'chat' | 'web_app' = 'web_app',
+  async function forkConversationById(
+    id: number,
+    options?: ForkConversationRequest,
   ): Promise<Conversation | null> {
-    if (!activeConversation.value || forking.value) return null;
+    if (forking.value) return null;
 
-    _selectionNonce.value += 1;
     forking.value = true;
     error.value = null;
     try {
-      const forked = await conversationApi.forkConversation(
-        activeConversation.value.id,
-        targetMode,
-      );
-      useTurnStore().detachStream();
+      const forked = await conversationApi.forkConversation(id, options);
       upsertConversation(forked);
-      activeConversationId.value = forked.id;
-      activeConversation.value = forked;
-      messages.value = [];
-      hasMoreMessages.value = false;
-
-      const authStore = useAuthStore();
-      useSiteStore().hydrateFromConversation(
-        forked,
-        null,
-        null,
-        authStore.user?.id ?? null,
-      );
-
+      await selectConversation(forked.id);
       return forked;
     } catch (err) {
-      error.value = err instanceof Error ? err.message : '派生新会话失败';
+      error.value = err instanceof Error ? err.message : '分叉会话失败';
       return null;
     } finally {
       forking.value = false;
+    }
+  }
+
+  function truncateMessagesFrom(messageId: number): void {
+    const idx = messages.value.findIndex((m) => m.id === messageId);
+    if (idx < 0) return;
+    messages.value = messages.value.slice(0, idx);
+    if (activeConversation.value) {
+      activeConversation.value = {
+        ...activeConversation.value,
+        messageCount: messages.value.length,
+      };
+      upsertConversation(activeConversation.value);
     }
   }
 
@@ -315,14 +300,13 @@ export const useConversationStore = defineStore('conversation', () => {
     selectionNonce,
     currentMode,
     isWebAppMode,
-    canForkToWebApp,
-    canForkToChat,
     loadConversations,
     startNewDraft,
     selectConversation,
     loadOlderMessages,
     ensureConversationForSubmit,
-    forkActiveConversation,
+    forkConversationById,
+    truncateMessagesFrom,
     deleteConversation,
     appendMessage,
     upsertConversation,

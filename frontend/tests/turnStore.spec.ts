@@ -60,6 +60,79 @@ describe('useTurnStore & src/utils/blocks.ts', () => {
     expect(StubEventSource.lastUrl).toBe('/api/chat/turns/1001/events');
   });
 
+  it('editLastTurn() calls POST /api/chat/turns/edit-last, truncates old last Q&A, appends edited prompt, and starts SSE', async () => {
+    const convStore = useConversationStore();
+    const turnStore = useTurnStore();
+    convStore.activeConversationId = 12;
+    convStore.activeConversation = {
+      id: 12,
+      mode: 'chat',
+      parentConversationId: null,
+      forkFromMessageId: null,
+      title: 'Test',
+      sessionId: 'chat-12',
+      lastMessageAt: '2026-01-01T00:00:00Z',
+      messageCount: 4,
+    };
+    convStore.messages = [
+      {
+        id: 10,
+        conversationId: 12,
+        turnId: 1,
+        role: 'user',
+        blocks: [{ type: 'text', text: 'First Q' }],
+        createdAt: '2026-01-01T00:00:00Z',
+      },
+      {
+        id: 11,
+        conversationId: 12,
+        turnId: 1,
+        role: 'assistant',
+        blocks: [{ type: 'text', text: 'First A' }],
+        createdAt: '2026-01-01T00:00:00Z',
+      },
+      {
+        id: 12,
+        conversationId: 12,
+        turnId: 2,
+        role: 'user',
+        blocks: [{ type: 'text', text: 'Old Second Q' }],
+        createdAt: '2026-01-01T00:00:00Z',
+      },
+      {
+        id: 13,
+        conversationId: 12,
+        turnId: 2,
+        role: 'assistant',
+        blocks: [{ type: 'text', text: 'Old Second A' }],
+        createdAt: '2026-01-01T00:00:00Z',
+      },
+    ];
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ turnId: 2002 }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    const ok = await turnStore.editLastTurn(12, 'Revised Second Q', 12);
+    expect(ok).toBe(true);
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/chat/turns/edit-last',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ conversationId: 12, content: 'Revised Second Q', messageId: 12 }),
+      }),
+    );
+    expect(convStore.messages).toHaveLength(3);
+    expect(convStore.messages[2].role).toBe('user');
+    expect((convStore.messages[2].blocks[0] as { text: string }).text).toBe('Revised Second Q');
+    expect(turnStore.activeTurnId).toBe(2002);
+    expect(turnStore.turnStatus).toBe('RUNNING');
+    expect(StubEventSource.lastUrl).toBe('/api/chat/turns/2002/events');
+  });
+
   it('reconciles deltas, pairs tool_start/tool_result by source, auto-opens WebAppCanvas on ready artifact, and finalizes turn_end', () => {
     const convStore = useConversationStore();
     const turnStore = useTurnStore();

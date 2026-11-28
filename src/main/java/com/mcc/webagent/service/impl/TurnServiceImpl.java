@@ -10,6 +10,7 @@ import com.mcc.webagent.agent.mode.TurnExecutionHandle;
 import com.mcc.webagent.common.constant.ChatConstant;
 import com.mcc.webagent.common.constant.HttpHeaderConstant;
 import com.mcc.webagent.common.enums.AgentModeEnum;
+import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.enums.EventSourceEnum;
 import com.mcc.webagent.common.enums.FinishReasonEnum;
 import com.mcc.webagent.common.enums.ModelSlotEnum;
@@ -17,10 +18,13 @@ import com.mcc.webagent.common.enums.SseEventTypeEnum;
 import com.mcc.webagent.common.enums.TurnStatusEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.config.WebAgentProperties;
+import com.mcc.webagent.manager.AgentStateManager;
 import com.mcc.webagent.manager.TurnPersistenceManager;
 import com.mcc.webagent.model.dto.ConversationDTO;
 import com.mcc.webagent.model.dto.SiteDTO;
+import com.mcc.webagent.model.po.ChatMessagePO;
 import com.mcc.webagent.model.po.ChatTurnPO;
+import com.mcc.webagent.model.request.EditLastTurnRequest;
 import com.mcc.webagent.model.request.SubmitTurnRequest;
 import com.mcc.webagent.model.vo.StopTurnVO;
 import com.mcc.webagent.model.vo.SubmitTurnVO;
@@ -40,14 +44,15 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * {@link TurnService} 默认实现：通过 {@link TurnPersistenceManager} 解耦数据持久化，
- * 依赖 {@link TurnStatusEnum} 与 {@link FinishReasonEnum} 管理完整轮次状态机。
+ * {@link TurnService} 默认实现：通过 {@link TurnPersistenceManager} 与 {@link AgentStateManager}
+ * 解耦数据持久化与 AgentScope 状态水位管理，支持普通对话轮次提交与最后一条提问回滚重答。
  *
  * @author mcc
  * @since 2026-11-24
@@ -66,6 +71,7 @@ public class TurnServiceImpl implements TurnService {
     private final ModelFactory modelFactory;
     private final TurnEventService turnEventService;
     private final TurnPersistenceManager persistenceManager;
+    private final AgentStateManager agentStateManager;
     @Qualifier("jackson2ObjectMapper")
     private final ObjectMapper jackson2;
     @Qualifier("turnExecutor")
@@ -96,28 +102,61 @@ public class TurnServiceImpl implements TurnService {
 
     @Override
     public SubmitTurnVO submitTurn(Long userId, SubmitTurnRequest request) {
-        validateSubmitRequest(request);
+        if (request == null || request.getConversationId() == null) {
+            throw BusinessException.badRequest("conversationId 与 content 为必填参数");
+        }
+        validateContent(request.getContent());
 
         ConversationDTO convDTO = conversationService.requireOwnedConversation(userId, request.getConversationId());
-        AgentModeEnum mode = AgentModeEnum.fromCode(convDTO.getMode())
-                .orElseThrow(() -> BusinessException.badRequest("不支持的会话模式：" + convDTO.getMode()));
+        AgentModeEnum mode = resolveMode(convDTO);
+        AgentModeHandler handler = modeRegistry.requireHandler(mode);
+        return launchTurn(userId, convDTO, mode, handler, request.getContent());
+    }
+
+    @Override
+    public SubmitTurnVO editLastTurn(Long userId, EditLastTurnRequest request) {
+        if (request == null || request.getConversationId() == null) {
+            throw BusinessException.badRequest("conversationId 与 content 为必填参数");
+        }
+        validateContent(request.getContent());
+
+        ConversationDTO convDTO = conversationService.requireOwnedConversation(userId, request.getConversationId());
+        AgentModeEnum mode = resolveMode(convDTO);
         AgentModeHandler handler = modeRegistry.requireHandler(mode);
 
-        OffsetDateTime now = OffsetDateTime.now();
-        String modelId = modelFactory.hasSlot(ModelSlotEnum.CHAT) ? modelFactory.getModelName(ModelSlotEnum.CHAT) : null;
-        ChatTurnPO turnPO = persistenceManager.insertRunningTurn(convDTO.getId(), userId, mode, modelId, now);
+        if (persistenceManager.hasActiveTurn(convDTO.getId())) {
+            throw BusinessException.of(ErrorCodeEnum.TURN_ACTIVE_CONFLICT);
+        }
 
-        Long siteId = resolveOrCreateSiteId(mode, userId, convDTO);
-        persistenceManager.saveUserMessageAndTouchConversation(convDTO, turnPO.getId(), request.getContent(), now);
+        ChatMessagePO lastUserMsg = persistenceManager.findLastUserMessage(convDTO.getId());
+        if (lastUserMsg == null) {
+            throw BusinessException.badRequest("当前会话没有可编辑的用户提问");
+        }
+        if (request.getMessageId() != null
+                && request.getMessageId() > 0L
+                && !Objects.equals(lastUserMsg.getId(), request.getMessageId())) {
+            throw BusinessException.badRequest("仅支持编辑最后一条用户提问并重新回答");
+        }
 
-        int startSeq = publishTurnStartFrame(turnPO.getId(), convDTO.getId(), mode);
-        turnPO.setLastSeq(startSeq);
+        Integer beforeContextSize = null;
+        if (lastUserMsg.getTurnId() != null) {
+            ChatTurnPO prevTurn = persistenceManager.findTurnById(lastUserMsg.getTurnId());
+            if (prevTurn != null) {
+                beforeContextSize = prevTurn.getBeforeContextSize();
+            }
+        }
+        List<ChatMessagePO> remainingMessages =
+                persistenceManager.listMessagesBefore(convDTO.getId(), lastUserMsg.getId());
 
-        ActiveTurnState state = new ActiveTurnState();
-        activeTurns.put(turnPO.getId(), state);
-        turnExecutor.submit(() -> runTurnAsync(convDTO, turnPO, mode, handler, siteId, request.getContent(), state));
+        agentStateManager.rewindStateBeforeLastTurn(
+                userId,
+                convDTO.getSessionId(),
+                beforeContextSize,
+                remainingMessages);
+        handler.evictStateCache(userId, convDTO.getSessionId());
+        persistenceManager.rewindMessagesFrom(convDTO, lastUserMsg.getId());
 
-        return new SubmitTurnVO(turnPO.getId(), TurnStatusEnum.RUNNING.getCode());
+        return launchTurn(userId, convDTO, mode, handler, request.getContent());
     }
 
     @Override
@@ -155,11 +194,38 @@ public class TurnServiceImpl implements TurnService {
         return Math.max(headerVal, queryVal);
     }
 
-    private void validateSubmitRequest(SubmitTurnRequest request) {
-        if (request == null || request.getConversationId() == null) {
-            throw BusinessException.badRequest("conversationId 与 content 为必填参数");
-        }
-        String content = request.getContent();
+    private SubmitTurnVO launchTurn(
+            Long userId,
+            ConversationDTO convDTO,
+            AgentModeEnum mode,
+            AgentModeHandler handler,
+            String content) {
+
+        OffsetDateTime now = OffsetDateTime.now();
+        String modelId = modelFactory.hasSlot(ModelSlotEnum.CHAT) ? modelFactory.getModelName(ModelSlotEnum.CHAT) : null;
+        int beforeContextSize = agentStateManager.getContextSize(userId, convDTO.getSessionId());
+        ChatTurnPO turnPO = persistenceManager.insertRunningTurn(
+                convDTO.getId(), userId, mode, modelId, beforeContextSize, now);
+
+        Long siteId = resolveOrCreateSiteId(mode, userId, convDTO);
+        persistenceManager.saveUserMessageAndTouchConversation(convDTO, turnPO.getId(), content, now);
+
+        int startSeq = publishTurnStartFrame(turnPO.getId(), convDTO.getId(), mode);
+        turnPO.setLastSeq(startSeq);
+
+        ActiveTurnState state = new ActiveTurnState();
+        activeTurns.put(turnPO.getId(), state);
+        turnExecutor.submit(() -> runTurnAsync(convDTO, turnPO, mode, handler, siteId, content, state));
+
+        return new SubmitTurnVO(turnPO.getId(), TurnStatusEnum.RUNNING.getCode());
+    }
+
+    private AgentModeEnum resolveMode(ConversationDTO convDTO) {
+        return AgentModeEnum.fromCode(convDTO.getMode())
+                .orElseThrow(() -> BusinessException.badRequest("不支持的会话模式：" + convDTO.getMode()));
+    }
+
+    private void validateContent(String content) {
         if (content == null || content.isBlank()) {
             throw BusinessException.badRequest("消息内容不能为空");
         }
@@ -209,7 +275,6 @@ public class TurnServiceImpl implements TurnService {
                                 turnPO, source, callId, toolName, args, status,
                                 outputChars, offloaded, exitCode, costMs, errorMsg));
 
-        boolean injectSeed = persistenceManager.shouldInjectSeedContext(convDTO, turnPO.getId());
         TurnStatusEnum finalStatus = TurnStatusEnum.DONE;
         FinishReasonEnum finishReason = FinishReasonEnum.STOP;
         String errorCode = null;
@@ -217,7 +282,7 @@ public class TurnServiceImpl implements TurnService {
         try {
             TurnExecutionContext execCtx = new TurnExecutionContext(
                     turnPO.getUserId(), convDTO.getId(), turnPO.getId(), convDTO.getSessionId(),
-                    mode, siteId, content, convDTO.getSeedContext(), injectSeed, mapper, state.stopRequested);
+                    mode, siteId, content, mapper, state.stopRequested);
             handler.execute(execCtx, state::setHandle);
             if (state.stopRequested.get()) {
                 finalStatus = TurnStatusEnum.STOPPED;
@@ -264,6 +329,7 @@ public class TurnServiceImpl implements TurnService {
             Long assistantMsgId = persistenceManager.saveAssistantMessageAndTouchConversation(
                     convDTO.getId(), turnPO.getId(), blocks, mapper.textPreview(), finishReason, finishedAt);
 
+            int afterContextSize = agentStateManager.getContextSize(turnPO.getUserId(), convDTO.getSessionId());
             persistenceManager.finalizeTurnRecord(
                     turnPO.getId(),
                     finalStatus,
@@ -273,6 +339,7 @@ public class TurnServiceImpl implements TurnService {
                     mapper.toolCallCount(),
                     elapsedMs,
                     errorCode,
+                    afterContextSize,
                     finishedAt);
 
             int lastSeq = publishTurnEndFrame(turnPO.getId(), assistantMsgId, finishReason);

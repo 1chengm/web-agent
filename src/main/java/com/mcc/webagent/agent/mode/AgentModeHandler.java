@@ -35,4 +35,13 @@ public interface AgentModeHandler {
      * @param onHandleReady 中断句柄回调
      */
     void execute(TurnExecutionContext ctx, Consumer<TurnExecutionHandle> onHandleReady);
+
+    /**
+     * 驱逐指定用户与会话在 JVM 内存中的 AgentScope 状态缓存，确保下次运行从持久化存储重新加载。
+     *
+     * @param userId    所属用户 ID
+     * @param sessionId AgentScope 会话标识
+     */
+    default void evictStateCache(Long userId, String sessionId) {
+    }
 }

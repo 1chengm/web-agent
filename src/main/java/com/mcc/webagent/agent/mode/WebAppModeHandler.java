@@ -122,7 +122,7 @@ public class WebAppModeHandler extends AbstractHarnessModeHandler {
 
         Msg inputMsg = Msg.builder()
                 .role(MsgRole.USER)
-                .textContent(ctx.buildPromptWithOptionalSeed())
+                .textContent(ctx.userContent())
                 .build();
 
         AgentRun<AgentEvent> run = agent.prepareRun(List.of(inputMsg), runtimeContext);

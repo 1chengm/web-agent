@@ -237,7 +237,7 @@ describe('Iteration 1 Challenger & Reviewer Regression Suite', () => {
       id: 10,
       mode: 'chat',
       parentConversationId: null,
-      seedContext: null,
+      forkFromMessageId: null,
       title: 'Chat',
       sessionId: 'chat-10',
       lastMessageAt: '',
@@ -306,7 +306,7 @@ describe('Iteration 1 Challenger & Reviewer Regression Suite', () => {
       id: 10,
       mode: 'web_app',
       parentConversationId: null,
-      seedContext: null,
+      forkFromMessageId: null,
       title: 'Conv 10',
       sessionId: 'chat-10',
       lastMessageAt: '',
@@ -384,7 +384,7 @@ describe('Iteration 1 Challenger & Reviewer Regression Suite', () => {
     expect(convStore.activeConversation?.id).toBe(40);
   });
 
-  it('[C1-7] WorkspaceView composer fork-to-webapp-btn is disabled while turnStore.isRunning is true and header has no duplicate fork button', async () => {
+  it('[C1-7] WorkspaceView hides removed composer fork button and hides edit-last-user-msg-btn while turnStore.isRunning is true', async () => {
     const authStore = useAuthStore();
     authStore.user = { id: 7, username: 'alice' };
     authStore.hydrated = true;
@@ -396,7 +396,7 @@ describe('Iteration 1 Challenger & Reviewer Regression Suite', () => {
       id: 10,
       mode: 'chat',
       parentConversationId: null,
-      seedContext: null,
+      forkFromMessageId: null,
       title: 'Chat',
       sessionId: 'chat-10',
       lastMessageAt: '',
@@ -422,13 +422,12 @@ describe('Iteration 1 Challenger & Reviewer Regression Suite', () => {
 
     const wrapper = mount(WorkspaceView, { global: { plugins: [router] } });
     expect(wrapper.find('[data-testid="header-fork-btn"]').exists()).toBe(false);
-    const btn = wrapper.find('[data-testid="fork-to-webapp-btn"]');
-    expect(btn.exists()).toBe(true);
-    expect((btn.element as HTMLButtonElement).disabled).toBe(true);
+    expect(wrapper.find('[data-testid="fork-to-webapp-btn"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="edit-last-user-msg-btn"]').exists()).toBe(false);
 
     turnStore.turnStatus = 'DONE';
     await wrapper.vm.$nextTick();
-    expect((btn.element as HTMLButtonElement).disabled).toBe(false);
+    expect(wrapper.find('[data-testid="edit-last-user-msg-btn"]').exists()).toBe(true);
     wrapper.unmount();
   });
 
@@ -449,7 +448,7 @@ describe('Iteration 1 Challenger & Reviewer Regression Suite', () => {
         id: 1,
         mode: 'web_app',
         parentConversationId: null,
-        seedContext: null,
+        forkFromMessageId: null,
         title: 'App 1',
         sessionId: 's1',
         siteId: 15,
@@ -844,7 +843,7 @@ describe('Iteration 2 Challenger & Reviewer Remediation Regression Suite', () =>
         id: 2,
         mode: 'web_app',
         parentConversationId: null,
-        seedContext: null,
+        forkFromMessageId: null,
         title: 'Conv 2',
         sessionId: 's2',
         siteId: 99,

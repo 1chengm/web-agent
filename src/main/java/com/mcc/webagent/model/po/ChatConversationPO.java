@@ -44,9 +44,9 @@ public class ChatConversationPO {
     private Long parentConversationId;
 
     /**
-     * 派生后首轮注入的结构化上下文摘要。
+     * 分叉锚点消息 ID（记录从父会话哪条消息分叉而来）。
      */
-    private String seedContext;
+    private Long forkFromMessageId;
 
     /**
      * 会话展示标题。

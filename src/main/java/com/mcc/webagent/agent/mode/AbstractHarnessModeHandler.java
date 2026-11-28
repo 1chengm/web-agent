@@ -148,6 +148,14 @@ public abstract class AbstractHarnessModeHandler implements AgentModeHandler {
         }
     }
 
+    @Override
+    public void evictStateCache(Long userId, String sessionId) {
+        HarnessAgent agent = cachedAgent;
+        if (agent != null && userId != null && sessionId != null && !sessionId.isBlank()) {
+            agent.clearStateCache(String.valueOf(userId), sessionId);
+        }
+    }
+
     /**
      * 容器关闭时优雅释放 {@link HarnessAgent} 资源。
      */

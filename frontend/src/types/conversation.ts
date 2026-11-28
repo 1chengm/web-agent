@@ -7,7 +7,7 @@ export interface Conversation {
   agentId?: string;
   mode: AgentMode;
   parentConversationId: number | null;
-  seedContext: string | null;
+  forkFromMessageId: number | null;
   title: string;
   sessionId: string;
   siteId?: number | null;
@@ -24,7 +24,8 @@ export interface CreateConversationRequest {
 }
 
 export interface ForkConversationRequest {
-  targetMode: 'chat' | 'web_app';
+  targetMode?: 'chat' | 'web_app';
+  forkFromMessageId?: number;
 }
 
 export interface ConversationDetailResponse {

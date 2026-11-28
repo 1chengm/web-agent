@@ -18,7 +18,7 @@ public class ConversationDTO {
     private String agentId;
     private String mode;
     private Long parentConversationId;
-    private String seedContext;
+    private Long forkFromMessageId;
     private String title;
     private String sessionId;
     private OffsetDateTime lastMessageAt;

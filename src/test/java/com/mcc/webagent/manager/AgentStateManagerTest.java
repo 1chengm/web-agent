@@ -1,0 +1,182 @@
+package com.mcc.webagent.manager;
+
+import com.mcc.webagent.model.po.ChatMessagePO;
+import io.agentscope.core.message.Msg;
+import io.agentscope.core.message.MsgRole;
+import io.agentscope.core.message.TextBlock;
+import io.agentscope.core.message.ToolResultBlock;
+import io.agentscope.core.message.ToolUseBlock;
+import io.agentscope.core.state.AgentState;
+import io.agentscope.core.state.AgentStateStore;
+import io.agentscope.harness.agent.DistributedStore;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
+import org.springframework.beans.factory.ObjectProvider;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * {@link AgentStateManager} 状态水位读取、无损 Fork 克隆/切片/跨模式清洗及编辑回滚单元测试。
+ *
+ * @author web-agent
+ * @since 2026-11-28
+ */
+class AgentStateManagerTest {
+
+    private AgentStateStore stateStore;
+    private AgentStateManager manager;
+
+    @BeforeEach
+    @SuppressWarnings("unchecked")
+    void setUp() {
+        stateStore = Mockito.mock(AgentStateStore.class);
+        DistributedStore distributedStore = Mockito.mock(DistributedStore.class);
+        when(distributedStore.agentStateStore()).thenReturn(stateStore);
+        ObjectProvider<DistributedStore> provider = Mockito.mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(distributedStore);
+        manager = new AgentStateManager(provider);
+    }
+
+    @Test
+    void getContextSizeReturnsCountOrZeroWhenMissing() {
+        AgentState state = AgentState.builder()
+                .userId("1")
+                .sessionId("chat-10")
+                .context(List.of(userMsg("q1"), assistantMsg("a1")))
+                .build();
+        when(stateStore.get("1", "chat-10", "agent_state", AgentState.class))
+                .thenReturn(Optional.of(state));
+        when(stateStore.get("1", "chat-empty", "agent_state", AgentState.class))
+                .thenReturn(Optional.empty());
+
+        assertThat(manager.getContextSize(1L, "chat-10")).isEqualTo(2);
+        assertThat(manager.getContextSize(1L, "chat-empty")).isZero();
+    }
+
+    @Test
+    void cloneStateForForkSlicesSameModeAndSanitizesCrossMode() {
+        Msg toolAssistant = Msg.builder()
+                .role(MsgRole.ASSISTANT)
+                .content(List.of(
+                        TextBlock.builder().text("正在调用工具").build(),
+                        new ToolUseBlock("c1", "build_site", Map.of("title", "demo"))))
+                .build();
+        Msg toolResult = Msg.builder()
+                .role(MsgRole.TOOL)
+                .content(List.of(ToolResultBlock.text("ok")))
+                .build();
+        AgentState source = AgentState.builder()
+                .userId("1")
+                .sessionId("chat-10")
+                .summary("old-summary")
+                .context(List.of(userMsg("q1"), toolAssistant, toolResult, assistantMsg("done")))
+                .build();
+        when(stateStore.get("1", "chat-10", "agent_state", AgentState.class))
+                .thenReturn(Optional.of(source));
+
+        // 同模式切片保留前 2 条（原样保留 ToolUseBlock）
+        manager.cloneStateForFork(1L, "chat-10", "chat-20", 2, false, List.of());
+
+        ArgumentCaptor<AgentState> sameModeCaptor = ArgumentCaptor.forClass(AgentState.class);
+        verify(stateStore).save(eq("1"), eq("chat-20"), eq("agent_state"), sameModeCaptor.capture());
+        AgentState sameModeSaved = sameModeCaptor.getValue();
+        assertThat(sameModeSaved.getSummary()).isEqualTo("old-summary");
+        assertThat(sameModeSaved.getContext()).hasSize(2);
+        assertThat(sameModeSaved.getContext().get(1).hasContentBlocks(ToolUseBlock.class)).isTrue();
+
+        // 跨模式全量克隆清洗工具块与 TOOL 消息
+        manager.cloneStateForFork(1L, "chat-10", "chat-21", null, true, List.of());
+
+        ArgumentCaptor<AgentState> crossModeCaptor = ArgumentCaptor.forClass(AgentState.class);
+        verify(stateStore).save(eq("1"), eq("chat-21"), eq("agent_state"), crossModeCaptor.capture());
+        AgentState crossModeSaved = crossModeCaptor.getValue();
+        assertThat(crossModeSaved.getContext()).hasSize(3);
+        assertThat(crossModeSaved.getContext()).noneMatch(m -> m.getRole() == MsgRole.TOOL);
+        assertThat(crossModeSaved.getContext().get(1).hasContentBlocks(ToolUseBlock.class)).isFalse();
+        assertThat(crossModeSaved.getContext().get(1).getTextContent()).isEqualTo("正在调用工具");
+    }
+
+    @Test
+    void cloneStateForForkRebuildsFromHistoryWhenSourceStateMissing() {
+        when(stateStore.get("1", "chat-10", "agent_state", AgentState.class))
+                .thenReturn(Optional.empty());
+        ChatMessagePO m1 = historyMsg("user", "原始问题");
+        ChatMessagePO m2 = historyMsg("assistant", "原始回答");
+
+        manager.cloneStateForFork(1L, "chat-10", "chat-30", null, false, List.of(m1, m2));
+
+        ArgumentCaptor<AgentState> captor = ArgumentCaptor.forClass(AgentState.class);
+        verify(stateStore).save(eq("1"), eq("chat-30"), eq("agent_state"), captor.capture());
+        assertThat(captor.getValue().getContext()).hasSize(2);
+        assertThat(captor.getValue().getContext().get(0).getRole()).isEqualTo(MsgRole.USER);
+        assertThat(captor.getValue().getContext().get(0).getTextContent()).isEqualTo("原始问题");
+        assertThat(captor.getValue().getContext().get(1).getRole()).isEqualTo(MsgRole.ASSISTANT);
+    }
+
+    @Test
+    void rewindStateBeforeLastTurnUsesWatermarkThenFallbackUserThenRebuild() {
+        // 1. 优先使用 beforeContextSize 截断
+        AgentState stateWithFour = AgentState.builder()
+                .userId("1")
+                .sessionId("chat-1")
+                .summary("sum")
+                .context(List.of(userMsg("q1"), assistantMsg("a1"), userMsg("q2"), assistantMsg("a2")))
+                .build();
+        when(stateStore.get("1", "chat-1", "agent_state", AgentState.class))
+                .thenReturn(Optional.of(stateWithFour));
+
+        manager.rewindStateBeforeLastTurn(1L, "chat-1", 2, List.of());
+
+        ArgumentCaptor<AgentState> cap1 = ArgumentCaptor.forClass(AgentState.class);
+        verify(stateStore).save(eq("1"), eq("chat-1"), eq("agent_state"), cap1.capture());
+        assertThat(cap1.getValue().getSummary()).isEqualTo("sum");
+        assertThat(cap1.getValue().getContext()).hasSize(2);
+
+        // 2. 缺失 beforeContextSize 时反向定位最后一条 USER 消息截断
+        when(stateStore.get("1", "chat-2", "agent_state", AgentState.class))
+                .thenReturn(Optional.of(stateWithFour));
+        manager.rewindStateBeforeLastTurn(1L, "chat-2", null, List.of());
+
+        ArgumentCaptor<AgentState> cap2 = ArgumentCaptor.forClass(AgentState.class);
+        verify(stateStore).save(eq("1"), eq("chat-2"), eq("agent_state"), cap2.capture());
+        assertThat(cap2.getValue().getContext()).hasSize(2);
+        assertThat(cap2.getValue().getContext().get(1).getTextContent()).isEqualTo("a1");
+
+        // 3. 状态缺失时从 remainingMessages 重建
+        when(stateStore.get("1", "chat-3", "agent_state", AgentState.class))
+                .thenReturn(Optional.empty());
+        manager.rewindStateBeforeLastTurn(1L, "chat-3", null,
+                List.of(historyMsg("user", "保留问"), historyMsg("assistant", "保留答")));
+
+        ArgumentCaptor<AgentState> cap3 = ArgumentCaptor.forClass(AgentState.class);
+        verify(stateStore).save(eq("1"), eq("chat-3"), eq("agent_state"), cap3.capture());
+        assertThat(cap3.getValue().getContext()).hasSize(2);
+        assertThat(cap3.getValue().getContext().get(0).getTextContent()).isEqualTo("保留问");
+    }
+
+    private static Msg userMsg(String text) {
+        return Msg.builder().role(MsgRole.USER).textContent(text).build();
+    }
+
+    private static Msg assistantMsg(String text) {
+        return Msg.builder().role(MsgRole.ASSISTANT).textContent(text).build();
+    }
+
+    private static ChatMessagePO historyMsg(String role, String text) {
+        ChatMessagePO po = new ChatMessagePO();
+        po.setRole(role);
+        po.setBlocks(List.of(Map.of("type", "text", "text", text)));
+        po.setTextPreview(text);
+        return po;
+    }
+}

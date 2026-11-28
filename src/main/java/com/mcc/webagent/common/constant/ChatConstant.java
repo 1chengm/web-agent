@@ -29,16 +29,6 @@ public final class ChatConstant {
     public static final String DEFAULT_FORK_TITLE = "派生会话";
 
     /**
-     * 从空白会话派生时的默认种子上下文。
-     */
-    public static final String EMPTY_FORK_SEED_CONTEXT = "派生自空白会话（无历史对话内容）。";
-
-    /**
-     * 源消息无法提取文本时的兜底种子上下文。
-     */
-    public static final String GENERIC_FORK_SEED_CONTEXT = "派生自历史会话。";
-
-    /**
      * 会话标题最大长度。
      */
     public static final int MAX_TITLE_LENGTH = 200;
@@ -72,11 +62,6 @@ public final class ChatConstant {
      * 历史消息最大分页条数。
      */
     public static final int MAX_MESSAGE_LIMIT = 100;
-
-    /**
-     * 派生会话摘要时最多采样的源消息条数。
-     */
-    public static final int FORK_SAMPLE_MESSAGE_LIMIT = 40;
 
     /**
      * 单轮用户输入内容默认最大长度。

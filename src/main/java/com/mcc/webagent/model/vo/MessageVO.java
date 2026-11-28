@@ -51,6 +51,11 @@ public class MessageVO {
     private String finishReason;
 
     /**
+     * 是否为 Fork 深拷贝继承的历史消息。
+     */
+    private Boolean inherited;
+
+    /**
      * 创建时间。
      */
     private OffsetDateTime createdAt;

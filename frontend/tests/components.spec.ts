@@ -50,16 +50,17 @@ describe('Components: ChatStream, VersionCard, WebAppCanvas, CodeViewer (Feature
     vi.restoreAllMocks();
   });
 
-  it('ChatStream renders seedContext banner, source-grouped activity cards, Stop button, and clickable VersionCards', async () => {
+  it('ChatStream renders fork divider for inherited messages, source-grouped activity cards, Stop button, and clickable VersionCards', async () => {
     const authStore = useAuthStore();
     authStore.user = { id: 7, username: 'alice' };
 
     const convStore = useConversationStore();
+    convStore.activeConversationId = 25;
     convStore.activeConversation = {
       id: 25,
       mode: 'web_app',
       parentConversationId: 10,
-      seedContext: '用户希望制作一个包含菜单和预约的精品咖啡馆官网。',
+      forkFromMessageId: 1,
       title: '咖啡馆官网',
       sessionId: 'chat-25',
       lastMessageAt: '2026-01-01T00:00:00Z',
@@ -69,8 +70,18 @@ describe('Components: ChatStream, VersionCard, WebAppCanvas, CodeViewer (Feature
       {
         id: 1,
         conversationId: 25,
+        turnId: null,
+        role: 'user',
+        inherited: true,
+        blocks: [{ type: 'text', text: '做一个精品咖啡馆官网' }],
+        createdAt: '2026-01-01T00:00:00Z',
+      },
+      {
+        id: 2,
+        conversationId: 25,
         turnId: 100,
         role: 'assistant',
+        inherited: false,
         blocks: [
           { type: 'status', source: 'web-builder', text: '正在构建…' },
           {
@@ -126,11 +137,11 @@ describe('Components: ChatStream, VersionCard, WebAppCanvas, CodeViewer (Feature
 
     const wrapper = mount(ChatStream);
 
-    // seedContext banner
-    const banner = wrapper.find('[data-testid="fork-context-banner"]');
-    expect(banner.exists()).toBe(true);
-    await banner.find('button').trigger('click');
-    expect(banner.text()).toContain('精品咖啡馆官网');
+    // Old seedContext banner is gone; minimal fork divider renders below inherited message
+    expect(wrapper.find('[data-testid="fork-context-banner"]').exists()).toBe(false);
+    const divider = wrapper.find('[data-testid="fork-divider"]');
+    expect(divider.exists()).toBe(true);
+    expect(divider.text()).toContain('从会话 #10 分叉至此');
 
     // web-builder source badge & stop button
     expect(wrapper.find('[data-testid="activity-group-web-builder"]').text()).toContain(
@@ -142,6 +153,74 @@ describe('Components: ChatStream, VersionCard, WebAppCanvas, CodeViewer (Feature
     await wrapper.find('[data-testid="version-card-v1"]').trigger('click');
     expect(siteStore.activePreviewVersion).toBe(1);
     expect(siteStore.activePreviewUrl).toBe('/sites-preview/7/15/v1/');
+  });
+
+  it('ChatStream renders inline edit button ONLY on the last user message and submits via editLastTurn', async () => {
+    const convStore = useConversationStore();
+    const turnStore = useTurnStore();
+    convStore.activeConversationId = 30;
+    convStore.activeConversation = {
+      id: 30,
+      mode: 'chat',
+      parentConversationId: null,
+      forkFromMessageId: null,
+      title: '多轮对话',
+      sessionId: 'chat-30',
+      lastMessageAt: '2026-01-01T00:00:00Z',
+      messageCount: 4,
+    };
+    convStore.messages = [
+      {
+        id: 10,
+        conversationId: 30,
+        turnId: 1,
+        role: 'user',
+        blocks: [{ type: 'text', text: '第一轮问题' }],
+        createdAt: '2026-01-01T00:00:00Z',
+      },
+      {
+        id: 11,
+        conversationId: 30,
+        turnId: 1,
+        role: 'assistant',
+        blocks: [{ type: 'text', text: '第一轮回答' }],
+        createdAt: '2026-01-01T00:00:00Z',
+      },
+      {
+        id: 12,
+        conversationId: 30,
+        turnId: 2,
+        role: 'user',
+        blocks: [{ type: 'text', text: '第二轮原始问题' }],
+        createdAt: '2026-01-01T00:00:00Z',
+      },
+      {
+        id: 13,
+        conversationId: 30,
+        turnId: 2,
+        role: 'assistant',
+        blocks: [{ type: 'text', text: '第二轮旧回答' }],
+        createdAt: '2026-01-01T00:00:00Z',
+      },
+    ];
+
+    const editSpy = vi.spyOn(turnStore, 'editLastTurn').mockResolvedValue(true);
+    const wrapper = mount(ChatStream);
+
+    // Strictly only 1 edit button (on the last user message, NOT on earlier user messages)
+    const editBtns = wrapper.findAll('[data-testid="edit-last-user-msg-btn"]');
+    expect(editBtns).toHaveLength(1);
+
+    await editBtns[0].trigger('click');
+    const textarea = wrapper.find('[data-testid="edit-last-user-textarea"]');
+    expect(textarea.exists()).toBe(true);
+    expect((textarea.element as HTMLTextAreaElement).value).toBe('第二轮原始问题');
+
+    await textarea.setValue('第二轮修改后的问题');
+    await wrapper.find('[data-testid="edit-last-user-submit-btn"]').trigger('click');
+
+    expect(editSpy).toHaveBeenCalledWith(30, '第二轮修改后的问题', 12);
+    expect(wrapper.find('[data-testid="edit-last-user-textarea"]').exists()).toBe(false);
   });
 
   it('VersionCard highlights active preview and published badges', () => {

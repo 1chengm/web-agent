@@ -30,7 +30,7 @@ describe('Sidebar, Composer & WorkspaceView Layout (Features #27–#28)', () => 
     vi.restoreAllMocks();
   });
 
-  it('Sidebar renders clean single new-chat pill, conversation list with delete action, and triggers logout', async () => {
+  it('Sidebar renders clean single new-chat pill, overflow action menu with fork/delete, and triggers logout', async () => {
     const authStore = useAuthStore();
     authStore.user = { id: 7, username: 'alice' };
     authStore.hydrated = true;
@@ -42,7 +42,7 @@ describe('Sidebar, Composer & WorkspaceView Layout (Features #27–#28)', () => 
         id: 1,
         mode: 'chat',
         parentConversationId: null,
-        seedContext: null,
+        forkFromMessageId: null,
         title: '普通问答',
         sessionId: 'chat-1',
         lastMessageAt: '2026-01-01T00:00:00Z',
@@ -52,7 +52,7 @@ describe('Sidebar, Composer & WorkspaceView Layout (Features #27–#28)', () => 
         id: 2,
         mode: 'web_app',
         parentConversationId: 1,
-        seedContext: 'seed',
+        forkFromMessageId: 10,
         title: '咖啡馆官网',
         sessionId: 'chat-2',
         lastMessageAt: '2026-01-01T00:00:00Z',
@@ -60,14 +60,40 @@ describe('Sidebar, Composer & WorkspaceView Layout (Features #27–#28)', () => 
       },
     ];
 
+    const forkSpy = vi.spyOn(convStore, 'forkConversationById').mockResolvedValue({
+      id: 99,
+      mode: 'chat',
+      parentConversationId: 1,
+      forkFromMessageId: 12,
+      title: '普通问答 （分支）',
+      sessionId: 'chat-99',
+      lastMessageAt: '2026-01-02T00:00:00Z',
+      messageCount: 2,
+    });
+
     const wrapper = mount(Sidebar);
     expect(wrapper.find('[data-testid="conv-item-1"]').text()).toContain('普通问答');
     expect(wrapper.find('[data-testid="conv-item-2"]').text()).toContain('咖啡馆官网');
-    // Sidebar no longer exposes separate '应用' or M4 placeholders (moved to composer pills)
+    // Sidebar no longer exposes separate '应用', M4 placeholders, or bare delete button
     expect(wrapper.find('[data-testid="new-webapp-btn"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="future-mode-ppt"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="future-mode-research"]').exists()).toBe(false);
-    expect(wrapper.find('[data-testid="delete-conv-btn-1"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="delete-conv-btn-1"]').exists()).toBe(false);
+
+    // Open overflow action menu on conv 1 and fork
+    const moreBtn = wrapper.find('[data-testid="conv-more-btn-1"]');
+    expect(moreBtn.exists()).toBe(true);
+    await moreBtn.trigger('click');
+    const menu = wrapper.find('[data-testid="conv-action-menu"]');
+    expect(menu.exists()).toBe(true);
+    await wrapper.find('[data-testid="menu-fork-conv-btn"]').trigger('click');
+    expect(forkSpy).toHaveBeenCalledWith(1);
+    expect(wrapper.emitted('select-conversation')?.[0]).toEqual([99]);
+
+    // Open overflow menu on conv 2 and open delete confirmation dialog
+    await wrapper.find('[data-testid="conv-more-btn-2"]').trigger('click');
+    await wrapper.find('[data-testid="menu-delete-conv-btn"]').trigger('click');
+    expect(wrapper.find('[data-testid="delete-conv-dialog"]').text()).toContain('咖啡馆官网');
 
     await wrapper.find('[data-testid="logout-btn"]').trigger('click');
     expect(wrapper.emitted('logout')).toBeTruthy();
@@ -112,7 +138,7 @@ describe('Sidebar, Composer & WorkspaceView Layout (Features #27–#28)', () => 
     expect(chatPane.classes()).toContain('lg:w-[44%]');
   });
 
-  it('Composer toggles draft mode capsules, invokes fork in chat mode, swaps Send/Stop, guards IME, and preserves input on 409', async () => {
+  it('Composer toggles draft mode capsules, hides removed cross-mode fork buttons, swaps Send/Stop, guards IME, and preserves input on 409', async () => {
     const authStore = useAuthStore();
     authStore.user = { id: 7, username: 'alice' };
     authStore.hydrated = true;
@@ -143,7 +169,7 @@ describe('Sidebar, Composer & WorkspaceView Layout (Features #27–#28)', () => 
       id: 10,
       mode: 'web_app',
       parentConversationId: null,
-      seedContext: null,
+      forkFromMessageId: null,
       title: '你好',
       sessionId: 'chat-10',
       lastMessageAt: '2026-01-01T00:00:00Z',
@@ -173,13 +199,13 @@ describe('Sidebar, Composer & WorkspaceView Layout (Features #27–#28)', () => 
     await stopBtn.trigger('click');
     expect(stopSpy).toHaveBeenCalledTimes(1);
 
-    // Fork button in active chat conversation
+    // Cross-mode fork buttons removed from composer in active chat & web_app conversations
     turnStore.turnStatus = 'IDLE';
     convStore.activeConversation = {
       id: 10,
       mode: 'chat',
       parentConversationId: null,
-      seedContext: null,
+      forkFromMessageId: null,
       title: 'Chat',
       sessionId: 'chat-10',
       lastMessageAt: '2026-01-01T00:00:00Z',
@@ -195,14 +221,15 @@ describe('Sidebar, Composer & WorkspaceView Layout (Features #27–#28)', () => 
         createdAt: '2026-01-01T00:00:00Z',
       },
     ];
-    const forkSpy = vi
-      .spyOn(convStore, 'forkActiveConversation')
-      .mockResolvedValue(null);
     await wrapper.vm.$nextTick();
+    expect(wrapper.find('[data-testid="fork-to-webapp-btn"]').exists()).toBe(false);
 
-    const forkBtn = wrapper.find('[data-testid="fork-to-webapp-btn"]');
-    expect(forkBtn.exists()).toBe(true);
-    await forkBtn.trigger('click');
-    expect(forkSpy).toHaveBeenCalledWith('web_app');
+    convStore.activeConversation = {
+      ...convStore.activeConversation,
+      mode: 'web_app',
+    };
+    await wrapper.vm.$nextTick();
+    expect(wrapper.find('[data-testid="locked-mode-badge"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="fork-to-chat-btn"]').exists()).toBe(false);
   });
 });

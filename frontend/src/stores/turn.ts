@@ -410,6 +410,72 @@ export const useTurnStore = defineStore('turn', () => {
     }
   }
 
+  async function editLastTurn(
+    conversationId: number,
+    content: string,
+    messageId?: number,
+  ): Promise<boolean> {
+    if (isRunning.value) return false;
+
+    streamEpoch += 1;
+    const capturedEpoch = streamEpoch;
+    turnStatus.value = 'SUBMITTING';
+    errorMessage.value = null;
+    streamingBlocks.value = [];
+    streamingUsage.value = null;
+    liveStatus.value = null;
+    lastSeq.value = 0;
+
+    try {
+      const serverMessageId = messageId != null && messageId > 0 ? messageId : undefined;
+      const res = await turnApi.editLastTurn(conversationId, content, serverMessageId);
+      if (streamEpoch !== capturedEpoch) return false;
+
+      const convStore = useConversationStore();
+      if (messageId != null) {
+        convStore.truncateMessagesFrom(messageId);
+      } else {
+        for (let i = convStore.messages.length - 1; i >= 0; i -= 1) {
+          if (convStore.messages[i].role === 'user') {
+            convStore.truncateMessagesFrom(convStore.messages[i].id);
+            break;
+          }
+        }
+      }
+
+      const editedUserMessage: ChatMessage = {
+        id: nextOptimisticMessageId(),
+        conversationId,
+        turnId: res.turnId,
+        role: 'user',
+        blocks: [{ type: 'text', source: 'main', text: content }],
+        textPreview: content.slice(0, 500),
+        inherited: false,
+        createdAt: new Date().toISOString(),
+      };
+      convStore.appendMessage(editedUserMessage);
+
+      activeTurnId.value = res.turnId;
+      activeConversationId.value = conversationId;
+      turnStatus.value = 'RUNNING';
+      persistActiveTurn(conversationId, res.turnId);
+
+      ensureClient().start(res.turnId, 0);
+      return true;
+    } catch (err) {
+      if (streamEpoch !== capturedEpoch) return false;
+      turnStatus.value = 'ERROR';
+      if (err instanceof ApiError && err.status === 409) {
+        errorMessage.value =
+          err.message || '当前会话已有正在运行的任务，请等待完成或先停止当前任务。';
+      } else {
+        errorMessage.value =
+          err instanceof Error ? err.message : '编辑并重新回答失败，请稍后重试。';
+      }
+      return false;
+    }
+  }
+
   function resumeTurn(
     turnId: number,
     conversationId: number,
@@ -478,6 +544,7 @@ export const useTurnStore = defineStore('turn', () => {
     errorMessage,
     isRunning,
     submitTurn,
+    editLastTurn,
     resumeTurn,
     stopActiveTurn,
     retryStream,

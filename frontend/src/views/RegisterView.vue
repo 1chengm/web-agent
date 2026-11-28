@@ -9,9 +9,9 @@ import {
   EyeOff,
   Layers,
   Loader2,
-  Sparkles,
   Zap,
 } from 'lucide-vue-next';
+import BrandLogo from '@/components/BrandLogo.vue';
 import ThemeToggle from '@/components/ThemeToggle.vue';
 import { useAuthStore } from '@/stores/auth';
 
@@ -136,11 +136,7 @@ async function handleSubmit(): Promise<void> {
       <div class="mx-auto w-full max-w-md lg:col-span-5">
         <div class="rounded-3xl border p-7 shadow-xl shadow-slate-900/5 sm:p-8 wa-elevated wa-enter">
           <div class="mb-6 flex items-center gap-3.5">
-            <div
-              class="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500 to-indigo-600 text-white shadow-md shadow-emerald-500/20"
-            >
-              <Sparkles class="h-5 w-5" aria-hidden="true" />
-            </div>
+            <BrandLogo size-class="h-11 w-11 rounded-2xl shadow-md" />
             <div>
               <h1 class="text-xl font-bold tracking-tight" style="color: var(--wa-text-primary)">
                 注册账号

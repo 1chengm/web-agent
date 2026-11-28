@@ -4,9 +4,7 @@ import {
   AlertCircle,
   ArrowUp,
   Compass,
-  GitFork,
   Hammer,
-  Loader2,
   Presentation,
   Square,
   X,
@@ -52,16 +50,6 @@ defineExpose({ setDraftText });
 function handleCompositionEnd(event: CompositionEvent): void {
   isComposing.value = false;
   lastCompositionEndAt.value = event.timeStamp;
-}
-
-async function handleFork(targetMode: 'chat' | 'web_app'): Promise<void> {
-  const forked = await conversationStore.forkActiveConversation(targetMode);
-  if (forked) {
-    await router.push({
-      name: 'conversation',
-      params: { conversationId: String(forked.id) },
-    });
-  }
 }
 
 async function handleSubmit(): Promise<void> {
@@ -232,9 +220,8 @@ function handleEnter(event: KeyboardEvent): void {
 
         <!-- Bottom Inline Controls Bar inside Card -->
         <div class="mt-2 flex flex-wrap items-center justify-between gap-2 pt-1">
-          <!-- Left: Active Special Mode Chip (Kimi-style) or Cross-Mode Fork Action -->
+          <!-- Left: Active Special Mode Chip (draft web_app toggle or active web_app badge) -->
           <div class="flex flex-wrap items-center gap-1.5">
-            <!-- Draft mode: show active blue chip when web_app is toggled on (click × to exit back to chat) -->
             <button
               v-if="isDraftWebApp"
               type="button"
@@ -249,51 +236,15 @@ function handleEnter(event: KeyboardEvent): void {
               <X class="h-3 w-3 opacity-75" aria-hidden="true" />
             </button>
 
-            <!-- Active chat conversation: only fork-to-webapp action (no redundant '纯对话模式' badge) -->
-            <button
-              v-else-if="conversationStore.canForkToWebApp"
-              type="button"
-              data-testid="fork-to-webapp-btn"
-              :disabled="conversationStore.forking || turnStore.isRunning"
-              class="inline-flex min-h-7.5 items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium transition hover:bg-emerald-500/18 disabled:cursor-not-allowed disabled:opacity-50"
-              style="color: var(--wa-emerald-text)"
-              @click="handleFork('web_app')"
-            >
-              <Loader2
-                v-if="conversationStore.forking"
-                class="h-3.5 w-3.5 animate-spin"
-                aria-hidden="true"
-              />
-              <GitFork v-else class="h-3.5 w-3.5" aria-hidden="true" />
-              <span>基于此对话构建应用</span>
-            </button>
-
-            <!-- Active web_app conversation: compact active mode tag + fork-to-chat -->
-            <template
+            <span
               v-else-if="conversationStore.activeConversation?.mode === 'web_app'"
+              data-testid="locked-mode-badge"
+              class="inline-flex min-h-7.5 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium"
+              style="background-color: var(--wa-brand-soft); color: var(--wa-brand-text)"
             >
-              <span
-                data-testid="locked-mode-badge"
-                class="inline-flex min-h-7.5 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium"
-                style="background-color: var(--wa-brand-soft); color: var(--wa-brand-text)"
-              >
-                <Hammer class="h-3.5 w-3.5" aria-hidden="true" />
-                <span>构建应用</span>
-              </span>
-
-              <button
-                v-if="conversationStore.canForkToChat"
-                type="button"
-                data-testid="fork-to-chat-btn"
-                :disabled="conversationStore.forking || turnStore.isRunning"
-                class="inline-flex min-h-7.5 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition hover:bg-black/[0.04] disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/[0.05]"
-                style="border-color: var(--wa-border); color: var(--wa-text-secondary)"
-                @click="handleFork('chat')"
-              >
-                <GitFork class="h-3.5 w-3.5" aria-hidden="true" />
-                <span>派生纯对话</span>
-              </button>
-            </template>
+              <Hammer class="h-3.5 w-3.5" aria-hidden="true" />
+              <span>构建应用</span>
+            </span>
           </div>
 
           <!-- Right: Circular Send / Stop Button -->

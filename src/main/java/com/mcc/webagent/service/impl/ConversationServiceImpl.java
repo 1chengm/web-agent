@@ -2,19 +2,17 @@ package com.mcc.webagent.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import com.mcc.webagent.agent.config.ModelFactory;
 import com.mcc.webagent.common.constant.ChatConstant;
 import com.mcc.webagent.common.enums.AgentModeEnum;
 import com.mcc.webagent.common.enums.ArtifactKindEnum;
 import com.mcc.webagent.common.enums.ArtifactStatusEnum;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
-import com.mcc.webagent.common.enums.MessageBlockTypeEnum;
-import com.mcc.webagent.common.enums.ModelSlotEnum;
 import com.mcc.webagent.common.enums.TurnStatusEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.common.util.BeanCopyUtils;
 import com.mcc.webagent.common.util.SitePathUtils;
 import com.mcc.webagent.config.WebAgentProperties;
+import com.mcc.webagent.manager.AgentStateManager;
 import com.mcc.webagent.mapper.ArtifactMapper;
 import com.mcc.webagent.mapper.ChatConversationMapper;
 import com.mcc.webagent.mapper.ChatMessageMapper;
@@ -40,19 +38,11 @@ import com.mcc.webagent.model.vo.MessageVO;
 import com.mcc.webagent.model.vo.SiteVO;
 import com.mcc.webagent.service.ConversationService;
 import com.mcc.webagent.service.SiteService;
-import io.agentscope.core.message.ContentBlock;
-import io.agentscope.core.message.Msg;
-import io.agentscope.core.message.MsgRole;
-import io.agentscope.core.message.TextBlock;
-import io.agentscope.core.model.ChatResponse;
-import io.agentscope.core.model.GenerateOptions;
-import io.agentscope.core.model.Model;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
-import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -66,7 +56,7 @@ import java.util.UUID;
 
 /**
  * {@link ConversationService} 默认实现：通过 {@link BeanCopyUtils} 完成 PO 到 DTO/VO 转换，
- * 全程使用枚举消除状态与模式硬编码。
+ * 并基于 {@link AgentStateManager} 实现零 LLM 延迟的无损会话分叉（Fork）。
  *
  * @author mcc
  * @since 2026-11-24
@@ -76,10 +66,6 @@ import java.util.UUID;
 public class ConversationServiceImpl implements ConversationService {
 
     private static final Logger logger = LoggerFactory.getLogger(ConversationServiceImpl.class);
-    private static final int MAX_TRANSCRIPT_CHARS = 8000;
-    private static final int FALLBACK_TRANSCRIPT_CHARS = 3000;
-    private static final int MIN_SUMMARY_CHARS = 10;
-    private static final long FORK_SUMMARY_TIMEOUT_SECONDS = 25L;
 
     private final ChatConversationMapper conversationMapper;
     private final ChatMessageMapper messageMapper;
@@ -88,13 +74,13 @@ public class ConversationServiceImpl implements ConversationService {
     private final SiteMapper siteMapper;
     private final SiteService siteService;
     private final WebAgentProperties properties;
-    private final ModelFactory modelFactory;
+    private final AgentStateManager agentStateManager;
 
     @Override
     public ConversationVO createConversation(Long userId, CreateConversationRequest request) {
         AgentModeEnum mode = resolveCreateMode(request != null ? request.getMode() : null);
         String title = normalizeTitle(request != null ? request.getTitle() : null, ChatConstant.DEFAULT_CONVERSATION_TITLE);
-        ChatConversationPO convPO = insertConversationRecord(userId, mode, null, null, title);
+        ChatConversationPO convPO = insertConversationRecord(userId, mode, null, null, 0, title);
 
         Long siteId = null;
         if (mode == AgentModeEnum.WEB_APP) {
@@ -187,30 +173,61 @@ public class ConversationServiceImpl implements ConversationService {
 
     @Override
     public ConversationVO forkConversation(Long userId, Long sourceConversationId, ForkConversationRequest request) {
-        String rawTargetMode = request != null ? request.getTargetMode() : null;
-        Optional<AgentModeEnum> targetOpt = AgentModeEnum.fromCode(rawTargetMode);
-        if (targetOpt.isEmpty() || !targetOpt.get().isMvpEnabled()) {
-            throw BusinessException.badRequest("不支持的派生目标模式：" + rawTargetMode);
-        }
-        AgentModeEnum targetMode = targetOpt.get();
         ChatConversationPO source = requireOwnedConversationPO(userId, sourceConversationId);
+        AgentModeEnum targetMode = resolveForkTargetMode(source.getMode(), request);
+        boolean crossMode = !targetMode.matches(source.getMode());
 
-        List<ChatMessagePO> recentDesc = messageMapper.selectList(
+        List<ChatMessagePO> allSourceMessages = messageMapper.selectList(
                 new LambdaQueryWrapper<ChatMessagePO>()
                         .eq(ChatMessagePO::getConversationId, source.getId())
-                        .orderByDesc(ChatMessagePO::getId)
-                        .last("LIMIT " + ChatConstant.FORK_SAMPLE_MESSAGE_LIMIT));
-        List<ChatMessagePO> chronological = new ArrayList<>(recentDesc);
-        Collections.reverse(chronological);
+                        .orderByAsc(ChatMessagePO::getId));
 
-        String seedContext = summarizeSeedContext(chronological);
-        String suffix = targetMode == AgentModeEnum.WEB_APP ? "（应用）" : "（对话）";
+        Long requestedAnchorId = request != null ? request.getForkFromMessageId() : null;
+        List<ChatMessagePO> messagesToClone = sliceSourceMessages(allSourceMessages, requestedAnchorId);
+        Long actualForkFromMessageId = messagesToClone.isEmpty()
+                ? null
+                : messagesToClone.get(messagesToClone.size() - 1).getId();
+
+        Integer sliceLimit = resolveForkSliceLimit(messagesToClone);
+
+        String suffix = crossMode
+                ? (targetMode == AgentModeEnum.WEB_APP ? "（应用）" : "（对话）")
+                : "（分支）";
         String baseTitle = source.getTitle() != null && !source.getTitle().isBlank()
                 ? source.getTitle()
                 : ChatConstant.DEFAULT_CONVERSATION_TITLE;
         String forkedTitle = normalizeTitle(baseTitle + " " + suffix, ChatConstant.DEFAULT_FORK_TITLE);
 
-        ChatConversationPO forked = insertConversationRecord(userId, targetMode, source.getId(), seedContext, forkedTitle);
+        ChatConversationPO forked = insertConversationRecord(
+                userId,
+                targetMode,
+                source.getId(),
+                actualForkFromMessageId,
+                messagesToClone.size(),
+                forkedTitle);
+
+        for (ChatMessagePO srcMsg : messagesToClone) {
+            ChatMessagePO copy = new ChatMessagePO();
+            copy.setConversationId(forked.getId());
+            copy.setTurnId(null);
+            copy.setRole(srcMsg.getRole());
+            copy.setBlocks(deepCopyBlocks(srcMsg.getBlocks()));
+            copy.setTextPreview(srcMsg.getTextPreview());
+            copy.setFinishReason(srcMsg.getFinishReason());
+            copy.setInherited(Boolean.TRUE);
+            copy.setCreatedAt(srcMsg.getCreatedAt() != null ? srcMsg.getCreatedAt() : OffsetDateTime.now());
+            messageMapper.insert(copy);
+        }
+
+        if (agentStateManager != null) {
+            agentStateManager.cloneStateForFork(
+                    userId,
+                    source.getSessionId(),
+                    forked.getSessionId(),
+                    sliceLimit,
+                    crossMode,
+                    messagesToClone);
+        }
 
         Long siteId = null;
         if (targetMode == AgentModeEnum.WEB_APP) {
@@ -283,11 +300,71 @@ public class ConversationServiceImpl implements ConversationService {
         return mode;
     }
 
+    private AgentModeEnum resolveForkTargetMode(String sourceMode, ForkConversationRequest request) {
+        String rawTargetMode = (request != null && request.getTargetMode() != null && !request.getTargetMode().isBlank())
+                ? request.getTargetMode()
+                : sourceMode;
+        Optional<AgentModeEnum> targetOpt = AgentModeEnum.fromCode(rawTargetMode);
+        if (targetOpt.isEmpty() || !targetOpt.get().isMvpEnabled()) {
+            throw BusinessException.badRequest("不支持的派生目标模式：" + rawTargetMode);
+        }
+        return targetOpt.get();
+    }
+
+    private static List<ChatMessagePO> sliceSourceMessages(
+            List<ChatMessagePO> allMessages,
+            Long requestedAnchorId) {
+        if (allMessages == null || allMessages.isEmpty()) {
+            if (requestedAnchorId != null) {
+                throw BusinessException.badRequest("指定的分叉消息不存在或不属于源会话：" + requestedAnchorId);
+            }
+            return Collections.emptyList();
+        }
+        if (requestedAnchorId == null) {
+            return allMessages;
+        }
+        int anchorIdx = -1;
+        for (int i = 0; i < allMessages.size(); i++) {
+            if (Objects.equals(allMessages.get(i).getId(), requestedAnchorId)) {
+                anchorIdx = i;
+                break;
+            }
+        }
+        if (anchorIdx < 0) {
+            throw BusinessException.badRequest("指定的分叉消息不存在或不属于源会话：" + requestedAnchorId);
+        }
+        return new ArrayList<>(allMessages.subList(0, anchorIdx + 1));
+    }
+
+    private Integer resolveForkSliceLimit(List<ChatMessagePO> clonedMessages) {
+        if (clonedMessages == null || clonedMessages.isEmpty()) {
+            return null;
+        }
+        ChatMessagePO lastCloned = clonedMessages.get(clonedMessages.size() - 1);
+        if (lastCloned.getTurnId() == null) {
+            return null;
+        }
+        ChatTurnPO turn = turnMapper.selectById(lastCloned.getTurnId());
+        return turn != null ? turn.getAfterContextSize() : null;
+    }
+
+    private static List<Map<String, Object>> deepCopyBlocks(List<Map<String, Object>> blocks) {
+        if (blocks == null || blocks.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<Map<String, Object>> copied = new ArrayList<>(blocks.size());
+        for (Map<String, Object> block : blocks) {
+            copied.add(block != null ? new LinkedHashMap<>(block) : Collections.emptyMap());
+        }
+        return copied;
+    }
+
     private ChatConversationPO insertConversationRecord(
             Long userId,
             AgentModeEnum mode,
             Long parentConversationId,
-            String seedContext,
+            Long forkFromMessageId,
+            int initialMessageCount,
             String title) {
 
         OffsetDateTime now = OffsetDateTime.now();
@@ -296,11 +373,11 @@ public class ConversationServiceImpl implements ConversationService {
         convPO.setAgentId(mode.getAgentId());
         convPO.setMode(mode.getCode());
         convPO.setParentConversationId(parentConversationId);
-        convPO.setSeedContext(seedContext);
+        convPO.setForkFromMessageId(forkFromMessageId);
         convPO.setTitle(title);
         convPO.setSessionId(ChatConstant.TEMP_SESSION_ID_PREFIX + UUID.randomUUID());
         convPO.setLastMessageAt(now);
-        convPO.setMessageCount(0);
+        convPO.setMessageCount(initialMessageCount);
         convPO.setArchived(Boolean.FALSE);
         convPO.setDeleted(Boolean.FALSE);
         convPO.setCreatedAt(now);
@@ -310,97 +387,6 @@ public class ConversationServiceImpl implements ConversationService {
         convPO.setSessionId(ChatConstant.SESSION_ID_PREFIX + convPO.getId());
         conversationMapper.updateById(convPO);
         return convPO;
-    }
-
-    private String summarizeSeedContext(List<ChatMessagePO> messages) {
-        if (messages == null || messages.isEmpty()) {
-            return ChatConstant.EMPTY_FORK_SEED_CONTEXT;
-        }
-        String rawTranscript = buildTranscript(messages);
-        if (rawTranscript.isEmpty()) {
-            return ChatConstant.GENERIC_FORK_SEED_CONTEXT;
-        }
-
-        try {
-            ModelSlotEnum slot = modelFactory.hasSlot(ModelSlotEnum.MEMORY)
-                    ? ModelSlotEnum.MEMORY
-                    : ModelSlotEnum.CHAT;
-            Model model = modelFactory.getModel(slot);
-            String prompt = """
-                    请将以下前序对话浓缩为结构化需求与上下文摘要，供派生后的新模式会话首轮自动衔接。
-                    务必完整保留所有专有名词、品牌名、特定标识/口令、功能点与用户偏好，字数控制在 600 字以内。
-
-                    前序对话：
-                    """ + rawTranscript;
-
-            List<ChatResponse> responses = model.stream(
-                            List.of(Msg.builder().role(MsgRole.USER).textContent(prompt).build()),
-                            Collections.emptyList(),
-                            GenerateOptions.builder().build())
-                    .collectList()
-                    .block(Duration.ofSeconds(FORK_SUMMARY_TIMEOUT_SECONDS));
-
-            String summary = collectResponseText(responses);
-            if (summary.length() >= MIN_SUMMARY_CHARS) {
-                return summary;
-            }
-        } catch (Exception e) {
-            logger.warn("派生会话模型摘要失败，降级使用原始对话节选：{}", e.getMessage());
-        }
-        return rawTranscript.length() > FALLBACK_TRANSCRIPT_CHARS
-                ? rawTranscript.substring(0, FALLBACK_TRANSCRIPT_CHARS)
-                : rawTranscript;
-    }
-
-    private static String buildTranscript(List<ChatMessagePO> messages) {
-        StringBuilder transcript = new StringBuilder();
-        for (ChatMessagePO m : messages) {
-            String text = extractMessageText(m);
-            if (text.isBlank()) {
-                continue;
-            }
-            transcript.append('[').append(m.getRole()).append("]: ").append(text).append('\n');
-            if (transcript.length() > MAX_TRANSCRIPT_CHARS) {
-                break;
-            }
-        }
-        return transcript.toString().trim();
-    }
-
-    private static String collectResponseText(List<ChatResponse> responses) {
-        if (responses == null || responses.isEmpty()) {
-            return "";
-        }
-        StringBuilder sb = new StringBuilder();
-        for (ChatResponse resp : responses) {
-            if (resp.getContent() == null) {
-                continue;
-            }
-            for (ContentBlock block : resp.getContent()) {
-                if (block instanceof TextBlock tb && tb.getText() != null) {
-                    sb.append(tb.getText());
-                }
-            }
-        }
-        return sb.toString().trim();
-    }
-
-    private static String extractMessageText(ChatMessagePO message) {
-        if (message.getBlocks() != null && !message.getBlocks().isEmpty()) {
-            StringBuilder sb = new StringBuilder();
-            for (Map<String, Object> block : message.getBlocks()) {
-                if (MessageBlockTypeEnum.TEXT.matches(block.get("type")) && block.get("text") != null) {
-                    if (!sb.isEmpty()) {
-                        sb.append('\n');
-                    }
-                    sb.append(block.get("text"));
-                }
-            }
-            if (!sb.isEmpty()) {
-                return sb.toString().trim();
-            }
-        }
-        return message.getTextPreview() != null ? message.getTextPreview().trim() : "";
     }
 
     private LatestArtifactVO loadLatestArtifact(ChatConversationPO convPO, SiteDTO siteDTO) {

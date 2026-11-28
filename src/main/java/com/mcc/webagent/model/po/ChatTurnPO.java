@@ -88,6 +88,16 @@ public class ChatTurnPO {
     private String errorCode;
 
     /**
+     * 本轮执行前 AgentScope {@code AgentState.getContext().size()} 上下文水位。
+     */
+    private Integer beforeContextSize;
+
+    /**
+     * 本轮执行后 AgentScope {@code AgentState.getContext().size()} 上下文水位。
+     */
+    private Integer afterContextSize;
+
+    /**
      * 创建时间。
      */
     private OffsetDateTime createdAt;

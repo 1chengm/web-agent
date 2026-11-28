@@ -5,16 +5,14 @@ import {
   AppWindow,
   ArrowDown,
   Check,
-  ChevronDown,
-  ChevronRight,
   Copy,
   GitFork,
   Loader2,
   Pencil,
   RefreshCw,
-  Sparkles,
   Square,
 } from 'lucide-vue-next';
+import BrandLogo from '@/components/BrandLogo.vue';
 import { useAuthStore } from '@/stores/auth';
 import { useConversationStore } from '@/stores/conversation';
 import { useSiteStore } from '@/stores/site';
@@ -34,8 +32,15 @@ const turnStore = useTurnStore();
 const siteStore = useSiteStore();
 
 const scrollContainer = ref<HTMLElement | null>(null);
-const forkBannerExpanded = ref(false);
 const showScrollBottom = ref(false);
+
+const editingMessageId = ref<number | null>(null);
+const editDraft = ref('');
+const editError = ref<string | null>(null);
+const isEditSubmitting = ref(false);
+const isEditComposing = ref(false);
+const lastEditCompositionEndAt = ref<number | null>(null);
+const editTextareaRef = ref<HTMLTextAreaElement | null>(null);
 
 const copyState = reactive<Record<string, 'copied' | 'failed' | undefined>>({});
 const copyAnnouncement = reactive<Record<string, string>>({});
@@ -46,6 +51,36 @@ onBeforeUnmount(() => {
     clearTimeout(timer);
   }
   copyTimers.clear();
+});
+
+watch(
+  () => conversationStore.activeConversationId,
+  () => {
+    editingMessageId.value = null;
+    editDraft.value = '';
+    editError.value = null;
+    isEditSubmitting.value = false;
+  },
+);
+
+const lastUserMessageId = computed<number | null>(() => {
+  const list = conversationStore.messages;
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    if (list[i].role === 'user') {
+      return list[i].id;
+    }
+  }
+  return null;
+});
+
+const lastInheritedMessageId = computed<number | null>(() => {
+  const list = conversationStore.messages;
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    if (list[i].inherited) {
+      return list[i].id;
+    }
+  }
+  return null;
 });
 
 const starterPrompts = computed(() => {
@@ -96,6 +131,68 @@ function getMessagePlainText(msg: ChatMessage): string {
     .map((b) => (b as { text: string }).text)
     .join('\n');
   return fromBlocks || msg.textPreview || '';
+}
+
+async function startInlineEdit(msg: ChatMessage): Promise<void> {
+  if (turnStore.isRunning || msg.id !== lastUserMessageId.value) return;
+  editingMessageId.value = msg.id;
+  editDraft.value = getMessagePlainText(msg);
+  editError.value = null;
+  await nextTick();
+  editTextareaRef.value?.focus();
+}
+
+function cancelInlineEdit(): void {
+  if (isEditSubmitting.value) return;
+  editingMessageId.value = null;
+  editDraft.value = '';
+  editError.value = null;
+}
+
+function handleEditCompositionEnd(event: CompositionEvent): void {
+  isEditComposing.value = false;
+  lastEditCompositionEndAt.value = event.timeStamp;
+}
+
+function handleEditEnter(event: KeyboardEvent, msg: ChatMessage): void {
+  if (event.shiftKey) return;
+  event.preventDefault();
+
+  if (
+    isEditComposing.value ||
+    event.isComposing ||
+    event.keyCode === 229 ||
+    (lastEditCompositionEndAt.value !== null &&
+      event.timeStamp > 0 &&
+      Math.abs(event.timeStamp - lastEditCompositionEndAt.value) < 50)
+  ) {
+    return;
+  }
+
+  void submitInlineEdit(msg);
+}
+
+async function submitInlineEdit(msg: ChatMessage): Promise<void> {
+  const trimmed = editDraft.value.trim();
+  const convId = conversationStore.activeConversationId ?? msg.conversationId;
+  if (!trimmed || convId == null || isEditSubmitting.value || turnStore.isRunning) {
+    return;
+  }
+
+  isEditSubmitting.value = true;
+  editError.value = null;
+  try {
+    const ok = await turnStore.editLastTurn(convId, trimmed, msg.id);
+    if (ok) {
+      editingMessageId.value = null;
+      editDraft.value = '';
+      editError.value = null;
+    } else {
+      editError.value = turnStore.errorMessage || '编辑并重新回答失败，请稍后重试';
+    }
+  } finally {
+    isEditSubmitting.value = false;
+  }
 }
 
 async function handleCopyMessage(key: string, text: string): Promise<void> {
@@ -176,46 +273,6 @@ watch(
     @scroll.passive="handleScroll"
   >
     <div class="mx-auto flex w-full max-w-3xl min-w-0 flex-col space-y-6 pb-4">
-      <!-- Forked Seed Context Banner -->
-      <div
-        v-if="conversationStore.activeConversation?.seedContext"
-        data-testid="fork-context-banner"
-        class="rounded-2xl border text-xs wa-enter"
-        style="
-          background-color: var(--wa-brand-soft);
-          border-color: color-mix(in oklab, var(--wa-brand) 22%, transparent);
-          color: var(--wa-brand-text);
-        "
-      >
-        <button
-          type="button"
-          :aria-expanded="forkBannerExpanded"
-          class="flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left font-medium"
-          @click="forkBannerExpanded = !forkBannerExpanded"
-        >
-          <span class="flex items-center gap-2">
-            <GitFork class="h-3.5 w-3.5" aria-hidden="true" />
-            <span>已注入派生上下文</span>
-            <span
-              v-if="conversationStore.activeConversation.parentConversationId != null"
-              class="rounded-full px-2 py-0.5 font-mono text-[11px] wa-surface"
-              style="color: var(--wa-text-secondary)"
-            >
-              来源会话 #{{ conversationStore.activeConversation.parentConversationId }}
-            </span>
-          </span>
-          <ChevronDown v-if="forkBannerExpanded" class="h-3.5 w-3.5" aria-hidden="true" />
-          <ChevronRight v-else class="h-3.5 w-3.5" aria-hidden="true" />
-        </button>
-        <div
-          v-if="forkBannerExpanded"
-          class="border-t px-4 py-3 whitespace-pre-wrap leading-relaxed"
-          style="border-color: var(--wa-border); color: var(--wa-text-primary)"
-        >
-          {{ conversationStore.activeConversation.seedContext }}
-        </div>
-      </div>
-
       <!-- Load Older Messages -->
       <div v-if="conversationStore.hasMoreMessages" class="flex justify-center">
         <button
@@ -250,20 +307,13 @@ watch(
       >
         <div class="mb-4 flex items-center gap-3">
           <div
+            v-if="conversationStore.currentMode === 'web_app'"
             class="flex h-11 w-11 items-center justify-center rounded-2xl text-white shadow-sm"
-            :style="
-              conversationStore.currentMode === 'web_app'
-                ? 'background: linear-gradient(135deg, #10b981, #0d9488)'
-                : 'background-color: var(--wa-brand)'
-            "
+            style="background: linear-gradient(135deg, #10b981, #0d9488)"
           >
-            <AppWindow
-              v-if="conversationStore.currentMode === 'web_app'"
-              class="h-5 w-5"
-              aria-hidden="true"
-            />
-            <Sparkles v-else class="h-5 w-5" aria-hidden="true" />
+            <AppWindow class="h-5 w-5" aria-hidden="true" />
           </div>
+          <BrandLogo v-else size-class="h-11 w-11 rounded-2xl shadow-sm" />
           <h2
             class="text-2xl font-semibold tracking-tight sm:text-[26px]"
             style="color: var(--wa-text-primary)"
@@ -280,7 +330,7 @@ watch(
           {{
             conversationStore.currentMode === 'web_app'
               ? '主 Agent 会自动激活 Web 构建器 Sub-Agent，在独立沙箱中编写并打包 Vue 3 应用，生成实时预览。'
-              : '支持深度思考、工具调用链路追踪与跨会话长期记忆，也可一键派生进入应用构建。'
+              : '支持深度思考、工具调用链路追踪与跨会话长期记忆，随时为你解答问题。'
           }}
         </p>
 
@@ -307,68 +357,133 @@ watch(
 
       <!-- Message History -->
       <template v-for="msg in conversationStore.messages" :key="msg.id">
-        <!-- User Bubble (DeepSeek Soft Blue Pill + Compact Action Icons Below) -->
+        <!-- User Bubble or Inline Edit Form for Last User Message -->
         <div
           v-if="msg.role === 'user'"
           class="wa-msg-group flex flex-col items-end gap-1.5 wa-enter"
         >
+          <!-- Inline Edit State -->
           <div
-            class="max-w-[85%] rounded-2xl px-4 py-3 text-[14.5px] leading-relaxed whitespace-pre-wrap break-words"
-            style="background-color: var(--wa-user-bubble); color: var(--wa-text-primary)"
+            v-if="editingMessageId === msg.id"
+            data-testid="edit-last-user-box"
+            class="w-full max-w-[88%] rounded-2xl border p-3 shadow-xs wa-elevated"
+            style="border-color: var(--wa-composer-focus-border)"
           >
-            {{ getMessagePlainText(msg) }}
-          </div>
+            <label :for="`edit-user-msg-${msg.id}`" class="visually-hidden">编辑最后一条提问</label>
+            <textarea
+              :id="`edit-user-msg-${msg.id}`"
+              :ref="
+                (el) => {
+                  editTextareaRef = (el as HTMLTextAreaElement | null) ?? null;
+                }
+              "
+              v-model="editDraft"
+              data-testid="edit-last-user-textarea"
+              rows="3"
+              class="wa-autogrow-textarea w-full bg-transparent text-[14.5px] leading-relaxed outline-none"
+              style="color: var(--wa-text-primary)"
+              @compositionstart="isEditComposing = true"
+              @compositionend="handleEditCompositionEnd"
+              @keydown.enter="handleEditEnter($event, msg)"
+              @keydown.esc.prevent="cancelInlineEdit"
+            />
 
-          <div class="wa-msg-hover-actions flex items-center gap-1 pr-1">
-            <span class="relative inline-flex items-center">
+            <p
+              v-if="editError"
+              role="alert"
+              data-testid="edit-last-user-error"
+              class="mt-2 rounded-xl bg-red-500/10 px-3 py-1.5 text-xs text-red-600 dark:text-red-400"
+            >
+              {{ editError }}
+            </p>
+
+            <div class="mt-2.5 flex items-center justify-end gap-2">
               <button
                 type="button"
-                :aria-label="
-                  copyState[`user-${msg.id}`] === 'copied'
-                    ? '已复制用户消息'
-                    : '复制这条用户消息'
-                "
-                :data-copied="copyState[`user-${msg.id}`] === 'copied' ? '' : undefined"
-                :data-failed="copyState[`user-${msg.id}`] === 'failed' ? '' : undefined"
-                title="复制"
+                data-testid="edit-last-user-cancel-btn"
+                :disabled="isEditSubmitting"
+                class="inline-flex min-h-8 items-center justify-center rounded-xl border px-3 py-1 text-xs font-medium transition hover:bg-black/[0.04] disabled:opacity-50 dark:hover:bg-white/[0.05] wa-surface"
+                style="color: var(--wa-text-secondary)"
+                @click="cancelInlineEdit"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                data-testid="edit-last-user-submit-btn"
+                :disabled="!editDraft.trim() || isEditSubmitting || turnStore.isRunning"
+                class="inline-flex min-h-8 items-center justify-center gap-1.5 rounded-xl px-3.5 py-1 text-xs font-semibold shadow-2xs transition disabled:cursor-not-allowed disabled:opacity-40"
+                style="background-color: var(--wa-brand); color: var(--wa-brand-fg)"
+                @click="submitInlineEdit(msg)"
+              >
+                <Loader2 v-if="isEditSubmitting" class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                <span>发送并重新回答</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Read-only User Bubble -->
+          <template v-else>
+            <div
+              class="max-w-[85%] rounded-2xl px-4 py-3 text-[14.5px] leading-relaxed whitespace-pre-wrap break-words"
+              style="background-color: var(--wa-user-bubble); color: var(--wa-text-primary)"
+            >
+              {{ getMessagePlainText(msg) }}
+            </div>
+
+            <div class="wa-msg-hover-actions flex items-center gap-1 pr-1">
+              <span class="relative inline-flex items-center">
+                <button
+                  type="button"
+                  :aria-label="
+                    copyState[`user-${msg.id}`] === 'copied'
+                      ? '已复制用户消息'
+                      : '复制这条用户消息'
+                  "
+                  :data-copied="copyState[`user-${msg.id}`] === 'copied' ? '' : undefined"
+                  :data-failed="copyState[`user-${msg.id}`] === 'failed' ? '' : undefined"
+                  title="复制"
+                  class="inline-flex min-h-7 min-w-7 items-center justify-center rounded-lg p-1.5 transition hover:bg-black/[0.05] dark:hover:bg-white/[0.06]"
+                  style="color: var(--wa-text-muted)"
+                  @click="handleCopyMessage(`user-${msg.id}`, getMessagePlainText(msg))"
+                >
+                  <Check
+                    v-if="copyState[`user-${msg.id}`] === 'copied'"
+                    class="h-3.5 w-3.5 text-emerald-500"
+                    aria-hidden="true"
+                  />
+                  <Copy v-else class="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+                <span
+                  role="status"
+                  class="pointer-events-none text-[11px] transition-opacity duration-150"
+                  :class="
+                    copyAnnouncement[`user-${msg.id}`] ? 'ml-0.5 opacity-100' : 'w-0 overflow-hidden opacity-0'
+                  "
+                  :style="
+                    copyState[`user-${msg.id}`] === 'failed'
+                      ? 'color: #ef4444'
+                      : 'color: var(--wa-text-muted)'
+                  "
+                >
+                  {{ copyAnnouncement[`user-${msg.id}`] }}
+                </span>
+              </span>
+
+              <button
+                v-if="msg.id === lastUserMessageId && !turnStore.isRunning"
+                type="button"
+                data-testid="edit-last-user-msg-btn"
+                aria-label="编辑并重新回答"
+                title="编辑并重新回答"
                 class="inline-flex min-h-7 min-w-7 items-center justify-center rounded-lg p-1.5 transition hover:bg-black/[0.05] dark:hover:bg-white/[0.06]"
                 style="color: var(--wa-text-muted)"
-                @click="handleCopyMessage(`user-${msg.id}`, getMessagePlainText(msg))"
+                @click="startInlineEdit(msg)"
               >
-                <Check
-                  v-if="copyState[`user-${msg.id}`] === 'copied'"
-                  class="h-3.5 w-3.5 text-emerald-500"
-                  aria-hidden="true"
-                />
-                <Copy v-else class="h-3.5 w-3.5" aria-hidden="true" />
+                <Pencil class="h-3.5 w-3.5" aria-hidden="true" />
               </button>
-              <span
-                role="status"
-                class="pointer-events-none text-[11px] transition-opacity duration-150"
-                :class="
-                  copyAnnouncement[`user-${msg.id}`] ? 'ml-0.5 opacity-100' : 'w-0 overflow-hidden opacity-0'
-                "
-                :style="
-                  copyState[`user-${msg.id}`] === 'failed'
-                    ? 'color: #ef4444'
-                    : 'color: var(--wa-text-muted)'
-                "
-              >
-                {{ copyAnnouncement[`user-${msg.id}`] }}
-              </span>
-            </span>
-
-            <button
-              type="button"
-              aria-label="重新编辑到输入框"
-              title="带入输入框重新编辑"
-              class="inline-flex min-h-7 min-w-7 items-center justify-center rounded-lg p-1.5 transition hover:bg-black/[0.05] dark:hover:bg-white/[0.06]"
-              style="color: var(--wa-text-muted)"
-              @click="emit('use-prompt', getMessagePlainText(msg))"
-            >
-              <Pencil class="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-          </div>
+            </div>
+          </template>
         </div>
 
         <!-- Assistant / Tool Message (Clean Borderless DeepSeek Flow) -->
@@ -449,6 +564,28 @@ watch(
             </span>
           </div>
         </article>
+
+        <!-- Minimal Fork Boundary Divider Below Last Inherited Message -->
+        <div
+          v-if="lastInheritedMessageId !== null && msg.id === lastInheritedMessageId"
+          data-testid="fork-divider"
+          role="separator"
+          class="flex items-center gap-3 py-1 text-[11px]"
+          style="color: var(--wa-text-muted)"
+        >
+          <span class="h-px flex-1" style="background-color: var(--wa-border)" aria-hidden="true" />
+          <span class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 wa-surface">
+            <GitFork class="h-3 w-3 opacity-70" aria-hidden="true" />
+            <span>
+              {{
+                conversationStore.activeConversation?.parentConversationId != null
+                  ? `从会话 #${conversationStore.activeConversation.parentConversationId} 分叉至此`
+                  : '历史对话分叉至此'
+              }}
+            </span>
+          </span>
+          <span class="h-px flex-1" style="background-color: var(--wa-border)" aria-hidden="true" />
+        </div>
       </template>
 
       <!-- Live Streaming Turn (Seamless Borderless Flow Matching Finalized Reply) -->

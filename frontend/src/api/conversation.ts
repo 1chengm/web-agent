@@ -3,6 +3,7 @@ import type {
   Conversation,
   ConversationDetailResponse,
   CreateConversationRequest,
+  ForkConversationRequest,
   PagedResult,
 } from '@/types/conversation';
 import type { ChatMessage } from '@/types/message';
@@ -32,7 +33,8 @@ export function normalizeConversation(raw: unknown): Conversation {
     mode,
     parentConversationId:
       obj.parentConversationId != null ? Number(obj.parentConversationId) : null,
-    seedContext: typeof obj.seedContext === 'string' ? obj.seedContext : null,
+    forkFromMessageId:
+      obj.forkFromMessageId != null ? Number(obj.forkFromMessageId) : null,
     title: typeof obj.title === 'string' && obj.title.trim().length > 0 ? obj.title : '新对话',
     sessionId: typeof obj.sessionId === 'string' ? obj.sessionId : `chat-${id}`,
     siteId: obj.siteId != null ? Number(obj.siteId) : null,
@@ -81,6 +83,7 @@ function normalizeMessage(raw: unknown, conversationIdFallback: number): ChatMes
       obj.finishReason === 'error'
         ? obj.finishReason
         : null,
+    inherited: Boolean(obj.inherited),
     usage: isRecord(obj.usage) ? (obj.usage as unknown as ChatMessage['usage']) : null,
     createdAt:
       typeof obj.createdAt === 'string' ? obj.createdAt : new Date().toISOString(),
@@ -156,11 +159,11 @@ export async function getConversationMessages(
 
 export async function forkConversation(
   id: number,
-  targetMode: 'chat' | 'web_app',
+  options?: ForkConversationRequest,
 ): Promise<Conversation> {
   const raw = await apiRequest<unknown>(`/api/chat/conversations/${id}/fork`, {
     method: 'POST',
-    body: { targetMode },
+    body: options ?? {},
   });
   return normalizeConversation(raw);
 }

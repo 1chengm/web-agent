@@ -131,7 +131,7 @@ describe('useConversationStore & conversation API normalizers', () => {
     expect(convStore.conversations[0].id).toBe(55);
   });
 
-  it('forkActiveConversation() calls /fork, switches active conversation with seedContext, and resets canvas', async () => {
+  it('forkConversationById() calls /fork, selects forked conversation, and loads full cloned inherited messages', async () => {
     const convStore = useConversationStore();
     const siteStore = useSiteStore();
 
@@ -139,41 +139,82 @@ describe('useConversationStore & conversation API normalizers', () => {
       id: 10,
       mode: 'chat',
       parentConversationId: null,
-      seedContext: null,
+      forkFromMessageId: null,
       title: 'Coffee Brainstorm',
       sessionId: 'chat-10',
       lastMessageAt: '2026-01-01T00:00:00Z',
       messageCount: 2,
     };
     convStore.activeConversationId = 10;
-    convStore.messages = [
-      {
-        id: 1,
-        conversationId: 10,
-        turnId: 1,
-        role: 'user',
-        blocks: [{ type: 'text', text: 'Let us design a coffee shop site' }],
-        createdAt: '2026-01-01T00:00:00Z',
-      },
-    ];
     siteStore.isCanvasOpen = true;
 
-    fetchMock.mockResolvedValueOnce(
-      jsonRes(200, {
-        id: 25,
-        parentConversationId: 10,
-        mode: 'web_app',
-        seedContext: 'User wants a specialty coffee shop website with menu and booking.',
-        title: 'Coffee Brainstorm (应用)',
-        sessionId: 'chat-25',
-      }),
-    );
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url.endsWith('/api/chat/conversations/10/fork')) {
+        return Promise.resolve(
+          jsonRes(200, {
+            id: 25,
+            parentConversationId: 10,
+            forkFromMessageId: 2,
+            mode: 'chat',
+            title: 'Coffee Brainstorm （分支）',
+            sessionId: 'chat-25',
+            messageCount: 2,
+          }),
+        );
+      }
+      if (url.endsWith('/api/chat/conversations/25')) {
+        return Promise.resolve(
+          jsonRes(200, {
+            conversation: {
+              id: 25,
+              parentConversationId: 10,
+              forkFromMessageId: 2,
+              mode: 'chat',
+              title: 'Coffee Brainstorm （分支）',
+              sessionId: 'chat-25',
+              messageCount: 2,
+            },
+            latestArtifact: null,
+            site: null,
+          }),
+        );
+      }
+      if (url.includes('/api/chat/conversations/25/messages')) {
+        return Promise.resolve(
+          jsonRes(200, {
+            items: [
+              {
+                id: 101,
+                conversationId: 25,
+                turnId: null,
+                role: 'user',
+                inherited: true,
+                blocks: [{ type: 'text', text: 'Let us design a coffee shop site' }],
+              },
+              {
+                id: 102,
+                conversationId: 25,
+                turnId: null,
+                role: 'assistant',
+                inherited: true,
+                blocks: [{ type: 'text', text: 'Sure, here is a plan.' }],
+              },
+            ],
+            hasMore: false,
+          }),
+        );
+      }
+      return Promise.resolve(jsonRes(404, {}));
+    });
 
-    const forked = await convStore.forkActiveConversation('web_app');
+    const forked = await convStore.forkConversationById(10);
     expect(forked?.id).toBe(25);
     expect(convStore.activeConversationId).toBe(25);
-    expect(convStore.activeConversation?.seedContext).toContain('specialty coffee shop');
-    expect(convStore.messages).toEqual([]);
+    expect(convStore.activeConversation?.parentConversationId).toBe(10);
+    expect(convStore.activeConversation?.forkFromMessageId).toBe(2);
+    expect(convStore.messages).toHaveLength(2);
+    expect(convStore.messages.every((m) => m.inherited === true)).toBe(true);
     expect(siteStore.isCanvasOpen).toBe(false);
   });
 
@@ -185,7 +226,7 @@ describe('useConversationStore & conversation API normalizers', () => {
         id: 10,
         mode: 'web_app',
         parentConversationId: null,
-        seedContext: null,
+        forkFromMessageId: null,
         title: 'Active App',
         sessionId: 'chat-10',
         lastMessageAt: '2026-01-01T00:00:00Z',
@@ -195,7 +236,7 @@ describe('useConversationStore & conversation API normalizers', () => {
         id: 11,
         mode: 'chat',
         parentConversationId: null,
-        seedContext: null,
+        forkFromMessageId: null,
         title: 'Other Chat',
         sessionId: 'chat-11',
         lastMessageAt: '2026-01-01T00:00:00Z',

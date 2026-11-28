@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import {
   AppWindow,
   Compass,
@@ -8,13 +8,14 @@ import {
   LogOut,
   MessageSquare,
   MessageSquarePlus,
+  MoreHorizontal,
   PanelLeftClose,
   Presentation,
   Search,
-  Sparkles,
   Trash2,
   X,
 } from 'lucide-vue-next';
+import BrandLogo from '@/components/BrandLogo.vue';
 import { useAuthStore } from '@/stores/auth';
 import { useConversationStore } from '@/stores/conversation';
 import type { Conversation } from '@/types/conversation';
@@ -36,6 +37,40 @@ const searchOpen = ref(false);
 const searchQuery = ref('');
 const searchInputRef = ref<HTMLInputElement | null>(null);
 
+const actionMenuRef = ref<HTMLElement | null>(null);
+const actionMenuListRef = ref<HTMLElement | null>(null);
+const menuOpen = ref(false);
+const menuTargetConv = ref<Conversation | null>(null);
+const fallbackMenuStyle = ref<Record<string, string>>({});
+let lastMenuTriggerEl: HTMLButtonElement | null = null;
+let pendingKeyboardEnter = false;
+let suppressRestoreFocus = false;
+
+const supportsNativePopover =
+  typeof HTMLElement !== 'undefined' &&
+  typeof HTMLElement.prototype.showPopover === 'function';
+
+const supportsAnchorPositioning =
+  typeof CSS !== 'undefined' &&
+  typeof CSS.supports === 'function' &&
+  CSS.supports('position-area: block-end');
+
+const supportsImplicitPopoverSource =
+  typeof globalThis !== 'undefined' &&
+  typeof (globalThis as { ToggleEvent?: { prototype?: object } }).ToggleEvent?.prototype === 'object' &&
+  'source' in ((globalThis as { ToggleEvent?: { prototype?: object } }).ToggleEvent?.prototype ?? {});
+
+const EXPLICIT_ANCHOR_NAME = '--wa-conv-menu-trigger';
+let anchoredTriggerEl: HTMLButtonElement | null = null;
+
+function clearExplicitAnchor(): void {
+  if (anchoredTriggerEl) {
+    anchoredTriggerEl.style.removeProperty('anchor-name');
+    anchoredTriggerEl = null;
+  }
+  actionMenuRef.value?.style.removeProperty('position-anchor');
+}
+
 const deleteDialogRef = ref<HTMLDialogElement | null>(null);
 const pendingDeleteConv = ref<Conversation | null>(null);
 const deleteError = ref<string | null>(null);
@@ -50,6 +85,253 @@ const isDeleting = computed(
     pendingDeleteConv.value !== null &&
     conversationStore.deletingId === pendingDeleteConv.value.id,
 );
+
+function getMenuItems(): HTMLButtonElement[] {
+  const list = actionMenuListRef.value;
+  if (!list) return [];
+  return Array.from(list.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).filter(
+    (item) => !item.disabled && item.getAttribute('aria-disabled') !== 'true',
+  );
+}
+
+function positionFallbackMenu(trigger: HTMLElement): void {
+  if (supportsAnchorPositioning || typeof window === 'undefined') {
+    fallbackMenuStyle.value = {};
+    return;
+  }
+  const rect = trigger.getBoundingClientRect();
+  const menuEl = actionMenuRef.value;
+  const menuWidth = menuEl?.offsetWidth || 160;
+  const menuHeight = menuEl?.offsetHeight || 92;
+  const gap = 4;
+  const margin = 8;
+
+  let left = rect.left;
+  if (left + menuWidth > window.innerWidth - margin) {
+    left = Math.max(margin, rect.right - menuWidth);
+  }
+  left = Math.max(margin, Math.min(left, Math.max(margin, window.innerWidth - menuWidth - margin)));
+
+  let top = rect.bottom + gap;
+  if (top + menuHeight > window.innerHeight - margin) {
+    const flippedTop = rect.top - menuHeight - gap;
+    top = flippedTop >= margin ? flippedTop : Math.max(margin, window.innerHeight - menuHeight - margin);
+  }
+
+  fallbackMenuStyle.value = {
+    left: `${Math.round(left)}px`,
+    top: `${Math.round(top)}px`,
+  };
+}
+
+function closeActionMenu(restoreFocus = false): void {
+  const menuEl = actionMenuRef.value;
+  const triggerToRestore = lastMenuTriggerEl;
+
+  if (supportsNativePopover && menuEl) {
+    suppressRestoreFocus = !restoreFocus;
+    try {
+      if (menuEl.matches(':popover-open')) {
+        menuEl.hidePopover();
+      }
+    } catch {
+      // Ignore environments without :popover-open selector support
+    }
+  }
+
+  menuOpen.value = false;
+  menuTargetConv.value = null;
+  pendingKeyboardEnter = false;
+  clearExplicitAnchor();
+
+  if (restoreFocus && triggerToRestore && typeof triggerToRestore.focus === 'function') {
+    triggerToRestore.focus();
+  }
+}
+
+async function openActionMenu(
+  conv: Conversation,
+  trigger: HTMLButtonElement,
+  fromKeyboard: boolean,
+): Promise<void> {
+  const isSameOpen = menuOpen.value && menuTargetConv.value?.id === conv.id;
+  if (isSameOpen) {
+    closeActionMenu(fromKeyboard);
+    return;
+  }
+
+  clearExplicitAnchor();
+  menuTargetConv.value = conv;
+  lastMenuTriggerEl = trigger;
+  pendingKeyboardEnter = fromKeyboard;
+  suppressRestoreFocus = false;
+
+  const menuEl = actionMenuRef.value;
+  if (!menuEl) return;
+
+  if (supportsAnchorPositioning && !supportsImplicitPopoverSource) {
+    trigger.style.setProperty('anchor-name', EXPLICIT_ANCHOR_NAME);
+    menuEl.style.setProperty('position-anchor', EXPLICIT_ANCHOR_NAME);
+    anchoredTriggerEl = trigger;
+  }
+
+  if (supportsNativePopover) {
+    try {
+      if (menuEl.matches(':popover-open')) {
+        menuEl.hidePopover();
+      }
+    } catch {
+      // Ignore
+    }
+    try {
+      (menuEl as HTMLElement & { showPopover: (options?: { source?: Element }) => void }).showPopover({
+        source: trigger,
+      });
+    } catch {
+      menuEl.showPopover();
+    }
+    menuOpen.value = true;
+    await nextTick();
+    positionFallbackMenu(trigger);
+    if (fromKeyboard) {
+      getMenuItems()[0]?.focus({ preventScroll: true });
+    }
+  } else {
+    menuOpen.value = true;
+    await nextTick();
+    positionFallbackMenu(trigger);
+    if (fromKeyboard) {
+      getMenuItems()[0]?.focus({ preventScroll: true });
+    }
+  }
+}
+
+function handleMoreButtonClick(conv: Conversation, event: MouseEvent): void {
+  const trigger = event.currentTarget as HTMLButtonElement | null;
+  if (!trigger) return;
+  const fromKeyboard = event.detail === 0;
+  void openActionMenu(conv, trigger, fromKeyboard);
+}
+
+function handleMoreButtonKeydown(conv: Conversation, event: KeyboardEvent): void {
+  const trigger = event.currentTarget as HTMLButtonElement | null;
+  if (!trigger) return;
+  if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    if (menuOpen.value && menuTargetConv.value?.id === conv.id) {
+      getMenuItems()[0]?.focus({ preventScroll: true });
+    } else {
+      void openActionMenu(conv, trigger, true);
+    }
+  } else if (event.key === 'Escape' && menuOpen.value && menuTargetConv.value?.id === conv.id) {
+    event.preventDefault();
+    closeActionMenu(true);
+  }
+}
+
+function handleActionMenuToggle(event: Event): void {
+  const toggleEvent = event as Event & { newState?: string };
+  if (toggleEvent.newState === 'open') {
+    menuOpen.value = true;
+    if (lastMenuTriggerEl) {
+      positionFallbackMenu(lastMenuTriggerEl);
+    }
+    if (pendingKeyboardEnter) {
+      pendingKeyboardEnter = false;
+      getMenuItems()[0]?.focus({ preventScroll: true });
+    }
+  } else if (toggleEvent.newState === 'closed') {
+    const shouldRestore = !suppressRestoreFocus;
+    suppressRestoreFocus = false;
+    menuOpen.value = false;
+    menuTargetConv.value = null;
+    pendingKeyboardEnter = false;
+    clearExplicitAnchor();
+    if (shouldRestore && lastMenuTriggerEl) {
+      lastMenuTriggerEl.focus();
+    }
+  }
+}
+
+function handleMenuKeydown(event: KeyboardEvent): void {
+  const items = getMenuItems();
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    closeActionMenu(true);
+    return;
+  }
+  if (event.key === 'Tab') {
+    closeActionMenu(false);
+    return;
+  }
+  if (items.length === 0) return;
+
+  const currentIdx = items.indexOf(document.activeElement as HTMLButtonElement);
+  if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    const next = currentIdx < 0 ? 0 : (currentIdx + 1) % items.length;
+    items[next].focus({ preventScroll: true });
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault();
+    const prev = currentIdx <= 0 ? items.length - 1 : currentIdx - 1;
+    items[prev].focus({ preventScroll: true });
+  } else if (event.key === 'Home') {
+    event.preventDefault();
+    items[0].focus({ preventScroll: true });
+  } else if (event.key === 'End') {
+    event.preventDefault();
+    items[items.length - 1].focus({ preventScroll: true });
+  }
+}
+
+function handleDocumentPointerDown(event: PointerEvent): void {
+  if (!menuOpen.value || supportsNativePopover) return;
+  const target = event.target as Node | null;
+  if (!target) return;
+  if (actionMenuRef.value?.contains(target) || lastMenuTriggerEl?.contains(target)) {
+    return;
+  }
+  closeActionMenu(false);
+}
+
+function handleDocumentFocusIn(event: FocusEvent): void {
+  if (!menuOpen.value) return;
+  const target = event.target as Node | null;
+  if (!target) return;
+  if (actionMenuRef.value?.contains(target) || lastMenuTriggerEl?.contains(target)) {
+    return;
+  }
+  closeActionMenu(false);
+}
+
+onMounted(() => {
+  document.addEventListener('pointerdown', handleDocumentPointerDown);
+  document.addEventListener('focusin', handleDocumentFocusIn);
+});
+
+onBeforeUnmount(() => {
+  clearExplicitAnchor();
+  document.removeEventListener('pointerdown', handleDocumentPointerDown);
+  document.removeEventListener('focusin', handleDocumentFocusIn);
+});
+
+async function handleForkFromMenu(): Promise<void> {
+  const target = menuTargetConv.value;
+  if (!target || conversationStore.forking) return;
+  closeActionMenu(false);
+  const forked = await conversationStore.forkConversationById(target.id);
+  if (forked) {
+    emit('select-conversation', forked.id);
+  }
+}
+
+function handleDeleteFromMenu(): void {
+  const target = menuTargetConv.value;
+  if (!target) return;
+  closeActionMenu(false);
+  openDeleteDialog(target);
+}
 
 async function toggleSearch(): Promise<void> {
   searchOpen.value = !searchOpen.value;
@@ -198,12 +480,7 @@ function modeIcon(mode: AgentMode) {
     <!-- DeepSeek-style Clean Brand + Search + Collapse Header -->
     <div class="flex h-13 items-center justify-between px-4">
       <div class="flex items-center gap-2">
-        <div
-          class="flex h-7 w-7 items-center justify-center rounded-lg text-white shadow-2xs"
-          style="background-color: var(--wa-brand)"
-        >
-          <Sparkles class="h-4 w-4" aria-hidden="true" />
-        </div>
+        <BrandLogo size-class="h-7 w-7 rounded-lg" />
         <span
           class="text-[16px] font-bold tracking-tight"
           style="color: var(--wa-text-primary)"
@@ -369,20 +646,87 @@ function modeIcon(mode: AgentMode) {
 
               <button
                 type="button"
-                :data-testid="`delete-conv-btn-${conv.id}`"
-                :aria-label="`删除会话：${conv.title}`"
-                title="删除会话"
-                class="wa-msg-hover-actions mr-1 inline-flex min-h-7 min-w-7 shrink-0 items-center justify-center rounded-lg p-1 transition hover:bg-red-500/12 hover:text-red-500"
+                :data-testid="`conv-more-btn-${conv.id}`"
+                aria-haspopup="menu"
+                aria-controls="sidebar-conv-action-menu"
+                :aria-expanded="menuOpen && menuTargetConv?.id === conv.id"
+                :aria-label="`更多操作：${conv.title}`"
+                title="更多操作"
+                class="wa-msg-hover-actions mr-1 inline-flex min-h-7 min-w-7 shrink-0 items-center justify-center rounded-lg p-1 transition hover:bg-black/[0.06] dark:hover:bg-white/[0.08]"
+                :class="
+                  menuOpen && menuTargetConv?.id === conv.id
+                    ? '!opacity-100 bg-black/[0.06] dark:bg-white/[0.08]'
+                    : ''
+                "
                 style="color: var(--wa-text-muted)"
-                @click.stop="openDeleteDialog(conv)"
+                @click.stop="handleMoreButtonClick(conv, $event)"
+                @keydown="handleMoreButtonKeydown(conv, $event)"
               >
-                <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />
+                <MoreHorizontal class="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             </li>
           </ul>
         </section>
       </div>
     </nav>
+
+    <!-- Shared Native Popover Action Menu (Popover API + @supports-gated Anchor Positioning) -->
+    <div
+      id="sidebar-conv-action-menu"
+      ref="actionMenuRef"
+      popover="auto"
+      data-testid="conv-action-menu"
+      :hidden="!supportsNativePopover && !menuOpen"
+      class="wa-action-menu-popover z-50 border shadow-lg wa-elevated"
+      :style="supportsAnchorPositioning ? undefined : fallbackMenuStyle"
+      @toggle="handleActionMenuToggle"
+    >
+      <div
+        ref="actionMenuListRef"
+        role="menu"
+        aria-label="会话操作菜单"
+        class="flex flex-col gap-0.5 p-1.5"
+        @keydown="handleMenuKeydown"
+      >
+        <button
+          type="button"
+          role="menuitem"
+          data-testid="menu-fork-conv-btn"
+          :disabled="conversationStore.forking"
+          class="flex min-h-8 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition hover:bg-black/[0.05] focus-visible:bg-black/[0.05] disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/[0.06] dark:focus-visible:bg-white/[0.06]"
+          style="color: var(--wa-text-primary)"
+          @click="handleForkFromMenu"
+        >
+          <span
+            class="inline-flex h-4 w-4 shrink-0 items-center justify-center"
+            style="color: var(--wa-text-secondary)"
+            aria-hidden="true"
+          >
+            <Loader2 v-if="conversationStore.forking" class="h-3.5 w-3.5 animate-spin" />
+            <GitFork v-else class="h-3.5 w-3.5" />
+          </span>
+          <span>分叉会话</span>
+        </button>
+
+        <hr class="my-0.5 border-0 border-t" style="border-color: var(--wa-border)" />
+
+        <button
+          type="button"
+          role="menuitem"
+          data-testid="menu-delete-conv-btn"
+          class="flex min-h-8 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-red-600 transition hover:bg-red-500/10 focus-visible:bg-red-500/10 dark:text-red-400"
+          @click="handleDeleteFromMenu"
+        >
+          <span
+            class="inline-flex h-4 w-4 shrink-0 items-center justify-center"
+            aria-hidden="true"
+          >
+            <Trash2 class="h-3.5 w-3.5" />
+          </span>
+          <span>删除会话</span>
+        </button>
+      </div>
+    </div>
 
     <!-- Clean Borderless User Footer -->
     <div class="border-t px-2.5 py-2.5" style="border-color: var(--wa-border)">

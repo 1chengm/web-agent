@@ -59,6 +59,9 @@ public class TurnPersistenceManager {
     private final ChatMessageMapper messageMapper;
     private final ToolCallLogMapper toolCallLogMapper;
 
+    /**
+     * 应用就绪后将进程重启前残留的 RUNNING 轮次标记为 ERROR。
+     */
     @EventListener(ApplicationReadyEvent.class)
     public void reconcileOrphanTurns() {
         try {
@@ -75,11 +78,28 @@ public class TurnPersistenceManager {
         }
     }
 
+    /**
+     * 判断指定会话是否存在运行中或等待人工确认的活跃轮次。
+     *
+     * @param conversationId 会话 ID
+     * @return 若存在活跃轮次返回 {@code true}
+     */
+    public boolean hasActiveTurn(Long conversationId) {
+        Long count = turnMapper.selectCount(new LambdaQueryWrapper<ChatTurnPO>()
+                .eq(ChatTurnPO::getConversationId, conversationId)
+                .in(ChatTurnPO::getStatus, TurnStatusEnum.activeStatusCodes()));
+        return count != null && count > 0L;
+    }
+
+    /**
+     * 写入新的运行中轮次记录并记录本轮执行前的 AgentState 上下文水位。
+     */
     public ChatTurnPO insertRunningTurn(
             Long conversationId,
             Long userId,
             AgentModeEnum mode,
             String modelId,
+            Integer beforeContextSize,
             OffsetDateTime now) {
 
         ChatTurnPO turnPO = new ChatTurnPO();
@@ -93,6 +113,7 @@ public class TurnPersistenceManager {
         turnPO.setCompletionTokens(0);
         turnPO.setUsageDetail(Collections.emptyMap());
         turnPO.setToolCallCount(0);
+        turnPO.setBeforeContextSize(beforeContextSize);
         turnPO.setCreatedAt(now);
 
         try {
@@ -125,6 +146,7 @@ public class TurnPersistenceManager {
         userMessage.setRole(MessageRoleEnum.USER.getCode());
         userMessage.setBlocks(List.of(userBlock));
         userMessage.setTextPreview(truncatePreview(content));
+        userMessage.setInherited(Boolean.FALSE);
         userMessage.setCreatedAt(now);
         messageMapper.insert(userMessage);
 
@@ -156,6 +178,7 @@ public class TurnPersistenceManager {
         assistantMsg.setBlocks(blocks != null ? blocks : Collections.emptyList());
         assistantMsg.setTextPreview(textPreview);
         assistantMsg.setFinishReason(finishReason.getCode());
+        assistantMsg.setInherited(Boolean.FALSE);
         assistantMsg.setCreatedAt(finishedAt);
         messageMapper.insert(assistantMsg);
 
@@ -186,6 +209,7 @@ public class TurnPersistenceManager {
             int toolCallCount,
             long elapsedMs,
             String errorCode,
+            Integer afterContextSize,
             OffsetDateTime finishedAt) {
 
         turnMapper.update(
@@ -199,6 +223,7 @@ public class TurnPersistenceManager {
                         .set(ChatTurnPO::getToolCallCount, toolCallCount)
                         .set(ChatTurnPO::getElapsedMs, elapsedMs)
                         .set(ChatTurnPO::getErrorCode, errorCode)
+                        .set(ChatTurnPO::getAfterContextSize, afterContextSize)
                         .set(ChatTurnPO::getFinishedAt, finishedAt));
     }
 
@@ -234,15 +259,72 @@ public class TurnPersistenceManager {
         return turnPO;
     }
 
-    public boolean shouldInjectSeedContext(ConversationDTO conv, Long currentTurnId) {
-        if (conv.getSeedContext() == null || conv.getSeedContext().isBlank()) {
-            return false;
+    /**
+     * 查询指定会话最新一条用户消息（{@code role = 'user'}）。
+     *
+     * @param conversationId 会话 ID
+     * @return 最新用户消息，不存在时返回 {@code null}
+     */
+    public ChatMessagePO findLastUserMessage(Long conversationId) {
+        List<ChatMessagePO> rows = messageMapper.selectList(
+                new LambdaQueryWrapper<ChatMessagePO>()
+                        .eq(ChatMessagePO::getConversationId, conversationId)
+                        .eq(ChatMessagePO::getRole, MessageRoleEnum.USER.getCode())
+                        .orderByDesc(ChatMessagePO::getId)
+                        .last("LIMIT 1"));
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    /**
+     * 按时间正序查询指定消息 ID 之前的全部历史消息（供回滚兜底重建上下文使用）。
+     *
+     * @param conversationId  会话 ID
+     * @param beforeMessageId 截断消息 ID（不包含）
+     * @return 历史消息列表
+     */
+    public List<ChatMessagePO> listMessagesBefore(Long conversationId, Long beforeMessageId) {
+        return messageMapper.selectList(
+                new LambdaQueryWrapper<ChatMessagePO>()
+                        .eq(ChatMessagePO::getConversationId, conversationId)
+                        .lt(ChatMessagePO::getId, beforeMessageId)
+                        .orderByAsc(ChatMessagePO::getId));
+    }
+
+    /**
+     * 按主键查询轮次记录（不存在或入参为空返回 {@code null}）。
+     *
+     * @param turnId 轮次 ID
+     * @return 轮次持久化对象
+     */
+    public ChatTurnPO findTurnById(Long turnId) {
+        if (turnId == null || turnId <= 0L) {
+            return null;
         }
-        Long priorTurns = turnMapper.selectCount(
-                new LambdaQueryWrapper<ChatTurnPO>()
-                        .eq(ChatTurnPO::getConversationId, conv.getId())
-                        .lt(ChatTurnPO::getId, currentTurnId));
-        return priorTurns == null || priorTurns == 0L;
+        return turnMapper.selectById(turnId);
+    }
+
+    /**
+     * 删除指定会话中 {@code id >= fromMessageId} 的消息，并同步刷新 {@code chat_conversation.message_count}。
+     *
+     * @param conv          目标会话 DTO
+     * @param fromMessageId 起始删除消息 ID（包含）
+     */
+    public void rewindMessagesFrom(ConversationDTO conv, Long fromMessageId) {
+        messageMapper.delete(new LambdaQueryWrapper<ChatMessagePO>()
+                .eq(ChatMessagePO::getConversationId, conv.getId())
+                .ge(ChatMessagePO::getId, fromMessageId));
+
+        Long remainingObj = messageMapper.selectCount(new LambdaQueryWrapper<ChatMessagePO>()
+                .eq(ChatMessagePO::getConversationId, conv.getId()));
+        int remaining = remainingObj != null ? remainingObj.intValue() : 0;
+        OffsetDateTime now = OffsetDateTime.now();
+        conversationMapper.update(
+                null,
+                new LambdaUpdateWrapper<ChatConversationPO>()
+                        .eq(ChatConversationPO::getId, conv.getId())
+                        .set(ChatConversationPO::getMessageCount, remaining)
+                        .set(ChatConversationPO::getUpdatedAt, now));
+        conv.setMessageCount(remaining);
     }
 
     public void saveToolCallLog(
