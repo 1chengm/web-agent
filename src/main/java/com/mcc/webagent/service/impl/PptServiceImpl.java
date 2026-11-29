@@ -3,8 +3,8 @@ package com.mcc.webagent.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.mcc.webagent.agent.config.ModelFactory;
 import com.mcc.webagent.agent.event.AgentEventMapper;
+import com.mcc.webagent.agent.model.ModelFactory;
 import com.mcc.webagent.common.enums.ArtifactKindEnum;
 import com.mcc.webagent.common.enums.ArtifactStatusEnum;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
@@ -13,13 +13,12 @@ import com.mcc.webagent.common.enums.PptDeckStatusEnum;
 import com.mcc.webagent.common.enums.PptSlideStatusEnum;
 import com.mcc.webagent.common.enums.PptStageEnum;
 import com.mcc.webagent.common.exception.BusinessException;
+import com.mcc.webagent.common.util.PptJsonUtils;
+import com.mcc.webagent.common.util.PptLayoutUtils;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.manager.DocumentIngestManager;
 import com.mcc.webagent.manager.ObjectStorageManager;
 import com.mcc.webagent.manager.PptCatalogManager;
-import com.mcc.webagent.manager.PptJsonNormalizer;
-import com.mcc.webagent.manager.PptLayoutSolverManager;
-import com.mcc.webagent.manager.PptxRenderManager;
 import com.mcc.webagent.manager.TurnPersistenceManager;
 import com.mcc.webagent.mapper.ArtifactMapper;
 import com.mcc.webagent.mapper.PptDeckMapper;
@@ -36,6 +35,7 @@ import com.mcc.webagent.model.request.UpdatePptSlideRequest;
 import com.mcc.webagent.model.vo.PptDeckVO;
 import com.mcc.webagent.service.PptService;
 import com.mcc.webagent.strategy.PptImageProvider;
+import com.mcc.webagent.strategy.PptxExportStrategy;
 import io.agentscope.core.message.ContentBlock;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
@@ -97,11 +97,9 @@ public class PptServiceImpl implements PptService {
     private final PptDeckMapper pptDeckMapper;
     private final ArtifactMapper artifactMapper;
     private final PptCatalogManager catalogManager;
-    private final PptJsonNormalizer normalizer;
-    private final PptLayoutSolverManager layoutSolver;
     private final DocumentIngestManager documentIngestManager;
     private final PptImageProvider imageProvider;
-    private final PptxRenderManager renderManager;
+    private final PptxExportStrategy pptxExportStrategy;
     private final TurnPersistenceManager turnPersistenceManager;
     private final ModelFactory modelFactory;
     private final ObjectProvider<ObjectStorageManager> storageManagerProvider;
@@ -364,7 +362,7 @@ public class PptServiceImpl implements PptService {
             throw BusinessException.badRequest("指定页码不存在：" + targetPage);
         }
 
-        PptSlideDTO normalized = normalizer.normalizeSlide(request.getSlide(), targetPage);
+        PptSlideDTO normalized = PptJsonUtils.normalizeSlide(request.getSlide(), targetPage);
         normalized.setStatus(PptSlideStatusEnum.READY.getCode());
         slides.set(idx, normalized);
 
@@ -493,7 +491,7 @@ public class PptServiceImpl implements PptService {
         String sysPrompt = buildOutlineSystemPrompt();
         String userPrompt = buildOutlineUserPrompt(topic, targetSlides, theme, sections);
         String rawJson = invokeStructuredModel(ModelSlotEnum.PPT, sysPrompt, userPrompt, eventMapper);
-        PptOutlineDTO outline = normalizer.parseAndNormalizeOutline(rawJson, topic.trim(), maxSlides);
+        PptOutlineDTO outline = PptJsonUtils.parseAndNormalizeOutline(jackson2, rawJson, topic.trim(), maxSlides);
 
         OffsetDateTime now = OffsetDateTime.now();
         PptDeckPO existing = findByConversationId(conversationId);
@@ -743,7 +741,7 @@ public class PptServiceImpl implements PptService {
             if (slide == null || slide.getBlocks() == null) {
                 continue;
             }
-            Map<String, PptLayoutSolverManager.RectPt> rects = layoutSolver.solve(slide.getLayoutTree());
+            Map<String, PptLayoutUtils.RectPt> rects = PptLayoutUtils.solve(slide.getLayoutTree());
             List<String> slideContextPoints = collectSlideKeyPoints(slide);
             for (PptBlockDTO block : slide.getBlocks()) {
                 if (block == null || !"image".equalsIgnoreCase(block.getType()) || block.getId() == null) {
@@ -762,7 +760,7 @@ public class PptServiceImpl implements PptService {
                 if (imageProvider != null
                         && ((block.getImagePrompt() != null && !block.getImagePrompt().isBlank())
                                 || (block.getImageCaption() != null && !block.getImageCaption().isBlank()))) {
-                    PptLayoutSolverManager.RectPt r = rects.get(block.getId());
+                    PptLayoutUtils.RectPt r = rects.get(block.getId());
                     double w = r != null ? r.width() : 420.0;
                     double h = r != null ? r.height() : 260.0;
                     PptImageProvider.ImagePromptContext promptCtx = new PptImageProvider.ImagePromptContext(
@@ -1044,8 +1042,8 @@ public class PptServiceImpl implements PptService {
             PptThemeDTO theme,
             Map<String, PptImageProvider.ImageAsset> resolvedImages) {
 
-        PptxRenderManager.RenderResult renderResult =
-                renderManager.renderAndVerify(deck.getTitle(), slides, theme, resolvedImages);
+        PptxExportStrategy.RenderResult renderResult =
+                pptxExportStrategy.renderAndVerify(deck.getTitle(), slides, theme, resolvedImages);
         if (!renderResult.report().isPassed()) {
             throw new IllegalStateException(
                     "PPTX 回读质检未通过：" + String.join("; ", renderResult.report().getWarnings()));
@@ -1175,8 +1173,8 @@ public class PptServiceImpl implements PptService {
                         ? userPrompt
                         : buildSlideRepairPrompt(item, lastRaw, lastIssues);
                 lastRaw = invokeStructuredModel(ModelSlotEnum.PPT, sysPrompt, prompt, eventMapper);
-                PptSlideDTO slide = normalizer.parseAndNormalizeSlide(lastRaw, item.getPageIndex());
-                lastIssues = layoutSolver.checkOverflow(slide);
+                PptSlideDTO slide = PptJsonUtils.parseAndNormalizeSlide(jackson2, lastRaw, item.getPageIndex());
+                lastIssues = PptLayoutUtils.checkOverflow(slide);
                 if (lastIssues.isEmpty()) {
                     slide.setStatus(PptSlideStatusEnum.READY.getCode());
                     return slide;
@@ -1188,7 +1186,7 @@ public class PptServiceImpl implements PptService {
 
         logger.warn("第 {} 页经 {} 轮自纠仍未通过质检，自动降级为 FALLBACK 安全版式：{}",
                 item.getPageIndex(), maxRepairs, lastIssues);
-        return normalizer.buildFallbackSlide(item.getPageIndex(), item.getTitle(), item.getKeyPoints());
+        return PptJsonUtils.buildFallbackSlide(item.getPageIndex(), item.getTitle(), item.getKeyPoints());
     }
 
     private PptSlideDTO rewriteSingleSlideWithRepair(
@@ -1221,8 +1219,8 @@ public class PptServiceImpl implements PptService {
                         ? basePrompt
                         : buildSlideRepairPrompt(outlineItem, lastRaw, lastIssues);
                 lastRaw = invokeStructuredModel(ModelSlotEnum.PPT, sysPrompt, prompt, eventMapper);
-                PptSlideDTO slide = normalizer.parseAndNormalizeSlide(lastRaw, existingSlide.getPageIndex());
-                lastIssues = layoutSolver.checkOverflow(slide);
+                PptSlideDTO slide = PptJsonUtils.parseAndNormalizeSlide(jackson2, lastRaw, existingSlide.getPageIndex());
+                lastIssues = PptLayoutUtils.checkOverflow(slide);
                 if (lastIssues.isEmpty()) {
                     clearStaleImageUrlsOnEdit(existingSlide, slide, instruction);
                     slide.setStatus(PptSlideStatusEnum.READY.getCode());
@@ -1233,7 +1231,7 @@ public class PptServiceImpl implements PptService {
             }
         }
         List<String> fallbackPoints = outlineItem != null ? outlineItem.getKeyPoints() : List.of();
-        return normalizer.buildFallbackSlide(existingSlide.getPageIndex(), existingSlide.getTitle(), fallbackPoints);
+        return PptJsonUtils.buildFallbackSlide(existingSlide.getPageIndex(), existingSlide.getTitle(), fallbackPoints);
     }
 
     // ==================== 辅助方法 ====================

@@ -1,6 +1,6 @@
 package com.mcc.webagent.service.impl;
 
-import com.mcc.webagent.agent.SharedUserMemoryStore;
+import com.mcc.webagent.agent.memory.SharedUserMemoryStore;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.model.request.DeleteDailyMemoryRequest;
 import com.mcc.webagent.model.request.UpdateUserMemoryRequest;
@@ -15,10 +15,10 @@ import io.agentscope.harness.agent.filesystem.model.LsResult;
 import io.agentscope.harness.agent.filesystem.model.ReadResult;
 import io.agentscope.harness.agent.filesystem.model.WriteResult;
 import io.agentscope.harness.agent.filesystem.spec.RemoteFilesystemSpec;
+import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.nio.file.Files;
@@ -40,6 +40,7 @@ import java.util.regex.Pattern;
  * @since 2026-11-28
  */
 @Service
+@RequiredArgsConstructor
 public class UserMemoryServiceImpl implements UserMemoryService {
 
     private static final Logger logger = LoggerFactory.getLogger(UserMemoryServiceImpl.class);
@@ -52,19 +53,7 @@ public class UserMemoryServiceImpl implements UserMemoryService {
     private static final Pattern DAILY_FILENAME_PATTERN = Pattern.compile("^\\d{4}-\\d{2}-\\d{2}\\.md$");
 
     private final ObjectProvider<SharedUserMemoryStore> sharedMemoryStoreProvider;
-    private final SharedUserMemoryStore directStore;
     private volatile AbstractFilesystem cachedFilesystem;
-
-    @Autowired
-    public UserMemoryServiceImpl(ObjectProvider<SharedUserMemoryStore> sharedMemoryStoreProvider) {
-        this.sharedMemoryStoreProvider = sharedMemoryStoreProvider;
-        this.directStore = null;
-    }
-
-    public UserMemoryServiceImpl(SharedUserMemoryStore directStore) {
-        this.sharedMemoryStoreProvider = null;
-        this.directStore = directStore;
-    }
 
     @Override
     public UserMemoryVO getUserMemory(Long userId) {
@@ -189,9 +178,6 @@ public class UserMemoryServiceImpl implements UserMemoryService {
     }
 
     private SharedUserMemoryStore resolveStore() {
-        if (directStore != null) {
-            return directStore;
-        }
         return sharedMemoryStoreProvider != null ? sharedMemoryStoreProvider.getIfAvailable() : null;
     }
 

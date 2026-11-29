@@ -1,9 +1,9 @@
 package com.mcc.webagent.service.impl;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.mcc.webagent.agent.config.ModelFactory;
 import com.mcc.webagent.agent.mode.AgentModeHandler;
 import com.mcc.webagent.agent.mode.AgentModeRegistry;
+import com.mcc.webagent.agent.model.ModelFactory;
 import com.mcc.webagent.common.enums.AgentModeEnum;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.enums.ModelSlotEnum;
@@ -12,7 +12,6 @@ import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.manager.AgentStateManager;
 import com.mcc.webagent.manager.TurnPersistenceManager;
-import com.mcc.webagent.manager.VisualSelectionContextManager;
 import com.mcc.webagent.model.dto.ConversationDTO;
 import com.mcc.webagent.model.po.ChatMessagePO;
 import com.mcc.webagent.model.po.ChatTurnPO;
@@ -21,6 +20,7 @@ import com.mcc.webagent.model.vo.SubmitTurnVO;
 import com.mcc.webagent.service.ConversationService;
 import com.mcc.webagent.service.SiteService;
 import com.mcc.webagent.service.TurnEventService;
+import com.mcc.webagent.service.VisualSelectionService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -80,7 +80,7 @@ class TurnServiceEditLastTest {
                 turnEventService,
                 persistenceManager,
                 agentStateManager,
-                Mockito.mock(VisualSelectionContextManager.class),
+                Mockito.mock(VisualSelectionService.class),
                 new ObjectMapper(),
                 turnExecutor);
     }

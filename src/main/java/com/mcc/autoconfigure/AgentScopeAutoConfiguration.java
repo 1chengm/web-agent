@@ -1,6 +1,6 @@
 package com.mcc.autoconfigure;
 
-import com.mcc.webagent.agent.SharedUserMemoryStore;
+import com.mcc.webagent.agent.memory.SharedUserMemoryStore;
 import com.mcc.webagent.config.WebAgentProperties;
 import io.agentscope.extensions.jdbc.JdbcDistributedStore;
 import io.agentscope.harness.agent.DistributedStore;

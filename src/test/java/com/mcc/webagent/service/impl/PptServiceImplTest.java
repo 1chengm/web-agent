@@ -5,22 +5,19 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.mcc.webagent.agent.config.ModelFactory;
 import com.mcc.webagent.agent.event.AgentEventMapper;
-import com.mcc.webagent.agent.event.SseFrame;
+import com.mcc.webagent.agent.model.ModelFactory;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.enums.ModelSlotEnum;
 import com.mcc.webagent.common.enums.PptDeckStatusEnum;
 import com.mcc.webagent.common.enums.PptSlideStatusEnum;
 import com.mcc.webagent.common.enums.PptStageEnum;
+import com.mcc.webagent.common.enums.SseEventTypeEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.manager.DocumentIngestManager;
 import com.mcc.webagent.manager.ObjectStorageManager;
 import com.mcc.webagent.manager.PptCatalogManager;
-import com.mcc.webagent.manager.PptJsonNormalizer;
-import com.mcc.webagent.manager.PptLayoutSolverManager;
-import com.mcc.webagent.manager.PptxRenderManager;
 import com.mcc.webagent.manager.TurnPersistenceManager;
 import com.mcc.webagent.mapper.ArtifactMapper;
 import com.mcc.webagent.mapper.PptDeckMapper;
@@ -35,6 +32,8 @@ import com.mcc.webagent.model.request.SwitchPptThemeRequest;
 import com.mcc.webagent.model.request.UpdatePptOutlineRequest;
 import com.mcc.webagent.model.request.UpdatePptSlideRequest;
 import com.mcc.webagent.model.vo.PptDeckVO;
+import com.mcc.webagent.strategy.PoiPptxExportStrategy;
+import com.mcc.webagent.strategy.PptxExportStrategy;
 import com.mcc.webagent.strategy.VectorPlaceholderImageProvider;
 import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.model.ChatResponse;
@@ -68,6 +67,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class PptServiceImplTest {
+
+    private record CapturedFrame(int seq, SseEventTypeEnum type, Map<String, Object> data) {
+    }
 
     private PptDeckMapper pptDeckMapper;
     private ArtifactMapper artifactMapper;
@@ -107,10 +109,8 @@ class PptServiceImplTest {
 
         catalogManager = new PptCatalogManager(objectMapper, props);
         catalogManager.init();
-        PptJsonNormalizer normalizer = new PptJsonNormalizer(objectMapper);
-        PptLayoutSolverManager solver = new PptLayoutSolverManager();
         VectorPlaceholderImageProvider imageProvider = new VectorPlaceholderImageProvider();
-        PptxRenderManager renderManager = new PptxRenderManager(solver, imageProvider);
+        PptxExportStrategy exportStrategy = new PoiPptxExportStrategy(imageProvider);
 
         when(modelFactory.hasSlot(ModelSlotEnum.PPT)).thenReturn(true);
         when(modelFactory.getModel(ModelSlotEnum.PPT)).thenReturn(mockModel);
@@ -119,11 +119,9 @@ class PptServiceImplTest {
                 pptDeckMapper,
                 artifactMapper,
                 catalogManager,
-                normalizer,
-                solver,
                 documentIngestManager,
                 imageProvider,
-                renderManager,
+                exportStrategy,
                 turnPersistenceManager,
                 modelFactory,
                 storageProvider,
@@ -156,7 +154,7 @@ class PptServiceImplTest {
             return 1;
         }).when(pptDeckMapper).insert(any(PptDeckPO.class));
 
-        List<SseFrame> frames = new ArrayList<>();
+        List<CapturedFrame> frames = new ArrayList<>();
         AgentEventMapper eventMapper = newEventMapper(frames);
 
         PptDeckVO first = service.generateOutline(
@@ -210,7 +208,7 @@ class PptServiceImplTest {
             return Flux.just(chatResp(badJson, 50, 20));
         });
 
-        List<SseFrame> frames = new ArrayList<>();
+        List<CapturedFrame> frames = new ArrayList<>();
         AgentEventMapper eventMapper = newEventMapper(frames);
 
         PptDeckVO result = service.generateDeck(1L, 10L, 2L, "请精简表达", eventMapper, new AtomicBoolean(false));
@@ -234,14 +232,14 @@ class PptServiceImplTest {
                 .filter(f -> "slide_ready".equals(asMeta(f).get("stage")))
                 .count();
         assertThat(slideReadyFrames).isEqualTo(2);
-        SseFrame terminal = frames.get(frames.size() - 1);
+        CapturedFrame terminal = frames.get(frames.size() - 1);
         assertThat(asMeta(terminal))
                 .containsEntry("stage", "ready")
                 .doesNotContainKey("slides");
     }
 
     @SuppressWarnings("unchecked")
-    private static Map<String, Object> asMeta(SseFrame frame) {
+    private static Map<String, Object> asMeta(CapturedFrame frame) {
         return (Map<String, Object>) frame.data().get("meta");
     }
 
@@ -342,11 +340,11 @@ class PptServiceImplTest {
                 .build();
     }
 
-    private AgentEventMapper newEventMapper(List<SseFrame> frames) {
+    private AgentEventMapper newEventMapper(List<CapturedFrame> frames) {
         AtomicInteger seq = new AtomicInteger(0);
         return new AgentEventMapper(1L, (turnId, type, data) -> {
             int s = seq.incrementAndGet();
-            frames.add(new SseFrame(s, type, data));
+            frames.add(new CapturedFrame(s, type, data));
             return s;
         }, objectMapper, null);
     }

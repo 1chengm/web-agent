@@ -1,6 +1,6 @@
 package com.mcc.webagent.service.impl;
 
-import com.mcc.webagent.agent.config.ModelFactory;
+import com.mcc.webagent.agent.model.ModelFactory;
 import com.mcc.webagent.agent.sandbox.SandboxSpecFactory;
 import com.mcc.webagent.common.enums.DeployVersionStatusEnum;
 import com.mcc.webagent.common.enums.ModelProviderEnum;
@@ -54,7 +54,7 @@ class TurnServiceCursorAndSandboxTest {
 
     @Test
     void sandboxEnvAllowListStripsSecretsAndNodeEnvProduction() {
-        WebAgentProperties.Sandbox sandbox = new WebAgentProperties.Sandbox();
+        WebAgentProperties props = new WebAgentProperties();
         Map<String, String> configured = new LinkedHashMap<>(8);
         configured.put("CI", "1");
         configured.put("NODE_ENV", "production");
@@ -62,9 +62,9 @@ class TurnServiceCursorAndSandboxTest {
         configured.put("OPENAI-API", "sk-openai-leak");
         configured.put("SPRING_DATASOURCE_PASSWORD", "dbpass");
         configured.put("CUSTOM_SAFE_FLAG", "yes");
-        sandbox.setEnv(configured);
+        props.getSandbox().setEnv(configured);
 
-        SandboxSpecFactory factory = new SandboxSpecFactory(sandbox, null);
+        SandboxSpecFactory factory = new SandboxSpecFactory(props, null);
         Map<String, String> env = factory.buildAllowListedEnv();
 
         assertThat(env).containsEntry("CI", "1").containsEntry("CUSTOM_SAFE_FLAG", "yes");

@@ -1,12 +1,12 @@
 package com.mcc.webagent.service.impl;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.mcc.webagent.agent.config.ModelFactory;
+import com.mcc.webagent.agent.context.TurnExecutionContext;
+import com.mcc.webagent.agent.context.TurnExecutionHandle;
 import com.mcc.webagent.agent.event.AgentEventMapper;
 import com.mcc.webagent.agent.mode.AgentModeHandler;
 import com.mcc.webagent.agent.mode.AgentModeRegistry;
-import com.mcc.webagent.agent.mode.TurnExecutionContext;
-import com.mcc.webagent.agent.mode.TurnExecutionHandle;
+import com.mcc.webagent.agent.model.ModelFactory;
 import com.mcc.webagent.common.constant.ChatConstant;
 import com.mcc.webagent.common.constant.HttpHeaderConstant;
 import com.mcc.webagent.common.enums.AgentModeEnum;
@@ -20,7 +20,6 @@ import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.manager.AgentStateManager;
 import com.mcc.webagent.manager.TurnPersistenceManager;
-import com.mcc.webagent.manager.VisualSelectionContextManager;
 import com.mcc.webagent.model.dto.ConversationDTO;
 import com.mcc.webagent.model.dto.SiteDTO;
 import com.mcc.webagent.model.dto.VisualSelectionDTO;
@@ -34,6 +33,7 @@ import com.mcc.webagent.service.ConversationService;
 import com.mcc.webagent.service.SiteService;
 import com.mcc.webagent.service.TurnEventService;
 import com.mcc.webagent.service.TurnService;
+import com.mcc.webagent.service.VisualSelectionService;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -74,7 +74,7 @@ public class TurnServiceImpl implements TurnService {
     private final TurnEventService turnEventService;
     private final TurnPersistenceManager persistenceManager;
     private final AgentStateManager agentStateManager;
-    private final VisualSelectionContextManager visualSelectionContextManager;
+    private final VisualSelectionService visualSelectionService;
     @Qualifier("jackson2ObjectMapper")
     private final ObjectMapper jackson2;
     @Qualifier("turnExecutor")
@@ -115,8 +115,8 @@ public class TurnServiceImpl implements TurnService {
         AgentModeHandler handler = modeRegistry.requireHandler(mode);
         List<Long> boundAttachments = persistenceManager.validateAndBindUploadAttachments(
                 userId, convDTO.getId(), request.getAttachmentIds());
-        List<VisualSelectionDTO> sanitizedSelections = visualSelectionContextManager != null
-                ? visualSelectionContextManager.sanitize(request.getSelections())
+        List<VisualSelectionDTO> sanitizedSelections = visualSelectionService != null
+                ? visualSelectionService.sanitize(request.getSelections())
                 : Collections.emptyList();
         boolean enableThinking = request.getEnableThinking() == null || request.getEnableThinking();
         boolean enableWebSearch = Boolean.TRUE.equals(request.getEnableWebSearch());
@@ -150,8 +150,8 @@ public class TurnServiceImpl implements TurnService {
             throw BusinessException.badRequest("仅支持编辑最后一条用户提问并重新回答");
         }
 
-        List<VisualSelectionDTO> inheritedSelections = visualSelectionContextManager != null
-                ? visualSelectionContextManager.fromMessageBlocks(lastUserMsg.getBlocks())
+        List<VisualSelectionDTO> inheritedSelections = visualSelectionService != null
+                ? visualSelectionService.fromMessageBlocks(lastUserMsg.getBlocks())
                 : Collections.emptyList();
         List<Long> inheritedAttachmentIds =
                 persistenceManager.extractAttachmentIdsFromBlocks(lastUserMsg.getBlocks());
@@ -242,8 +242,8 @@ public class TurnServiceImpl implements TurnService {
         if (attachmentBlock != null && attachmentBlock.isEmpty()) {
             attachmentBlock = null;
         }
-        Map<String, Object> selectionBlock = (visualSelectionContextManager != null && selections != null && !selections.isEmpty())
-                ? visualSelectionContextManager.toMessageBlock(selections)
+        Map<String, Object> selectionBlock = (visualSelectionService != null && selections != null && !selections.isEmpty())
+                ? visualSelectionService.toMessageBlock(selections)
                 : null;
         if (attachmentBlock != null && selectionBlock != null) {
             persistenceManager.saveUserMessageAndTouchConversation(

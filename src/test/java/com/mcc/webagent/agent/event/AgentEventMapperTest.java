@@ -33,13 +33,16 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class AgentEventMapperTest {
 
+    private record CapturedFrame(int seq, SseEventTypeEnum type, Map<String, Object> data) {
+    }
+
     @Test
     void mapsEventsWithSourceUsageBreakdownAndArtifactBlocks() {
-        List<SseFrame> emitted = new ArrayList<>(8);
+        List<CapturedFrame> emitted = new ArrayList<>(8);
         AtomicInteger seq = new AtomicInteger(0);
         TurnEventPublisher publisher = (turnId, type, data) -> {
             int s = seq.incrementAndGet();
-            emitted.add(new SseFrame(s, type, data));
+            emitted.add(new CapturedFrame(s, type, data));
             return s;
         };
 
@@ -89,7 +92,7 @@ class AgentEventMapperTest {
                 EventSourceEnum.MAIN,
                 ModelSlotEnum.CHAT);
 
-        assertThat(emitted).extracting(SseFrame::type).containsExactly(
+        assertThat(emitted).extracting(CapturedFrame::type).containsExactly(
                 SseEventTypeEnum.THINKING_DELTA,
                 SseEventTypeEnum.TOOL_START,
                 SseEventTypeEnum.TOOL_RESULT,
@@ -126,11 +129,11 @@ class AgentEventMapperTest {
 
     @Test
     void persistsOutlineStageAndReplacesSameArtifactIdInPlaceAndAccumulatesUsageAcrossVirtualThreads() throws Exception {
-        List<SseFrame> emitted = new ArrayList<>();
+        List<CapturedFrame> emitted = new ArrayList<>();
         AtomicInteger seq = new AtomicInteger(0);
         TurnEventPublisher publisher = (turnId, type, data) -> {
             int s = seq.incrementAndGet();
-            emitted.add(new SseFrame(s, type, data));
+            emitted.add(new CapturedFrame(s, type, data));
             return s;
         };
 

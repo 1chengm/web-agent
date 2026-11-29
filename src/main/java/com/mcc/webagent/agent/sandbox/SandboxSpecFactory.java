@@ -6,8 +6,8 @@ import io.agentscope.harness.agent.DistributedStore;
 import io.agentscope.harness.agent.IsolationScope;
 import io.agentscope.harness.agent.sandbox.SandboxContext;
 import io.agentscope.harness.agent.sandbox.impl.docker.DockerFilesystemSpec;
+import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.LinkedHashMap;
@@ -23,6 +23,7 @@ import java.util.Set;
  * @since 2026-11-24
  */
 @Component
+@RequiredArgsConstructor
 public class SandboxSpecFactory {
 
     private static final String ENV_CI_KEY = "CI";
@@ -42,20 +43,8 @@ public class SandboxSpecFactory {
             "SPRING_DATA_REDIS_PASSWORD",
             "JWT_SECRET");
 
-    private final WebAgentProperties.Sandbox sandboxProps;
-    private final DistributedStore distributedStore;
-
-    @Autowired
-    public SandboxSpecFactory(
-            WebAgentProperties properties,
-            ObjectProvider<DistributedStore> distributedStoreProvider) {
-        this(properties.getSandbox(), distributedStoreProvider.getIfAvailable());
-    }
-
-    public SandboxSpecFactory(WebAgentProperties.Sandbox sandboxProps, DistributedStore distributedStore) {
-        this.sandboxProps = sandboxProps;
-        this.distributedStore = distributedStore;
-    }
+    private final WebAgentProperties properties;
+    private final ObjectProvider<DistributedStore> distributedStoreProvider;
 
     /**
      * 创建指定沙箱配置对应的 {@link SandboxContext}。
@@ -78,6 +67,7 @@ public class SandboxSpecFactory {
             throw new UnsupportedOperationException("当前阶段未启用该沙箱配置: " + profile);
         }
 
+        WebAgentProperties.Sandbox sandboxProps = properties.getSandbox();
         DockerFilesystemSpec spec = new DockerFilesystemSpec()
                 .client(new StdinDockerSandboxClient())
                 .image(sandboxProps.getImage())
@@ -92,6 +82,9 @@ public class SandboxSpecFactory {
 
         spec.isolationScope(IsolationScope.SESSION);
 
+        DistributedStore distributedStore = distributedStoreProvider != null
+                ? distributedStoreProvider.getIfAvailable()
+                : null;
         if (distributedStore != null) {
             if (distributedStore.sandboxSnapshotSpec() != null) {
                 spec.snapshotSpec(distributedStore.sandboxSnapshotSpec());
@@ -109,6 +102,7 @@ public class SandboxSpecFactory {
      * @return 安全的容器环境变量映射表
      */
     public Map<String, String> buildAllowListedEnv() {
+        WebAgentProperties.Sandbox sandboxProps = properties.getSandbox();
         Map<String, String> safe = new LinkedHashMap<>(8);
         safe.put(ENV_CI_KEY, ENV_CI_VALUE);
         if (sandboxProps.getEnv() == null) {

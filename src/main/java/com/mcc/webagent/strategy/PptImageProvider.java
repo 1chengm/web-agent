@@ -8,7 +8,7 @@ import java.util.Optional;
 /**
  * PPT 配图解析策略接口（对应 DAG 的 {@code IMAGES} 阶段）：
  * 默认由 {@link QwenImageProvider} 并发调用千问图像模型（{@code qwen-image-3.0-pro}），
- * 失败或关闭时优雅降级为 {@link com.mcc.webagent.manager.PptxRenderManager} 绘制的主题色原生矢量占位卡片。
+ * 失败或关闭时优雅降级为 {@link PoiPptxExportStrategy} 绘制的主题色原生矢量占位卡片。
  *
  * @author web-agent
  * @since 2026-11-28

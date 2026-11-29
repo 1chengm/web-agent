@@ -40,8 +40,8 @@ class StdinDockerSandboxTest {
 
     @Test
     void specFactoryWiresStdinDockerSandboxClient() {
-        WebAgentProperties.Sandbox sandboxProps = new WebAgentProperties.Sandbox();
-        SandboxSpecFactory factory = new SandboxSpecFactory(sandboxProps, null);
+        WebAgentProperties props = new WebAgentProperties();
+        SandboxSpecFactory factory = new SandboxSpecFactory(props, null);
 
         SandboxContext context = factory.createSandboxContext(SandboxProfileEnum.WEB_APP);
         assertThat(context.getClient()).isInstanceOf(StdinDockerSandboxClient.class);

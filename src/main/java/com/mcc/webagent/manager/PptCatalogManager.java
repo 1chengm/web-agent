@@ -6,6 +6,7 @@ import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.model.dto.PptFlexNodeDTO;
 import com.mcc.webagent.model.dto.PptThemeDTO;
 import jakarta.annotation.PostConstruct;
+import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -27,12 +28,14 @@ import java.util.Map;
  * @since 2026-11-28
  */
 @Component
+@RequiredArgsConstructor
 public class PptCatalogManager {
 
     private static final Logger logger = LoggerFactory.getLogger(PptCatalogManager.class);
     private static final List<String> THEME_IDS = List.of("editorial", "corporate", "minimal", "dark");
     private static final String PRESETS_PATH = "ppt/flex-presets/presets.json";
 
+    @Qualifier("jackson2ObjectMapper")
     private final ObjectMapper jackson2;
     private final WebAgentProperties properties;
 
@@ -40,13 +43,6 @@ public class PptCatalogManager {
     private List<FlexPreset> presets = Collections.emptyList();
 
     public record FlexPreset(String id, String name, String description, PptFlexNodeDTO layoutTree) {
-    }
-
-    public PptCatalogManager(
-            @Qualifier("jackson2ObjectMapper") ObjectMapper jackson2,
-            WebAgentProperties properties) {
-        this.jackson2 = jackson2;
-        this.properties = properties;
     }
 
     @PostConstruct

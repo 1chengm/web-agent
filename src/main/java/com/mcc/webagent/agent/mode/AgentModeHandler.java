@@ -1,5 +1,7 @@
 package com.mcc.webagent.agent.mode;
 
+import com.mcc.webagent.agent.context.TurnExecutionContext;
+import com.mcc.webagent.agent.context.TurnExecutionHandle;
 import com.mcc.webagent.common.enums.AgentModeEnum;
 import com.mcc.webagent.common.enums.ModelSlotEnum;
 

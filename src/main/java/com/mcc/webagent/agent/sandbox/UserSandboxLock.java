@@ -2,10 +2,10 @@ package com.mcc.webagent.agent.sandbox;
 
 import com.mcc.webagent.common.constant.RedisKeyConstant;
 import com.mcc.webagent.config.WebAgentProperties;
+import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
@@ -27,6 +27,7 @@ import java.util.function.BooleanSupplier;
  * @since 2026-11-24
  */
 @Component
+@RequiredArgsConstructor
 public class UserSandboxLock {
 
     private static final Logger logger = LoggerFactory.getLogger(UserSandboxLock.class);
@@ -48,8 +49,8 @@ public class UserSandboxLock {
             "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
             Long.class);
 
-    private final WebAgentProperties.Sandbox sandboxProps;
-    private final StringRedisTemplate redisTemplate;
+    private final WebAgentProperties properties;
+    private final ObjectProvider<StringRedisTemplate> redisTemplateProvider;
     private final Map<Long, Semaphore> localFallbackLocks = new ConcurrentHashMap<>(16);
 
     /**
@@ -64,18 +65,6 @@ public class UserSandboxLock {
         void close();
     }
 
-    @Autowired
-    public UserSandboxLock(
-            WebAgentProperties properties,
-            ObjectProvider<StringRedisTemplate> redisTemplateProvider) {
-        this(properties.getSandbox(), redisTemplateProvider.getIfAvailable());
-    }
-
-    public UserSandboxLock(WebAgentProperties.Sandbox sandboxProps, StringRedisTemplate redisTemplate) {
-        this.sandboxProps = sandboxProps;
-        this.redisTemplate = redisTemplate;
-    }
-
     /**
      * 获取指定用户的沙箱并发互斥锁，在等待超时前支持响应取消信号。
      *
@@ -84,10 +73,14 @@ public class UserSandboxLock {
      * @return 可自动关闭释放的锁句柄
      */
     public LockHandle acquire(Long userId, BooleanSupplier cancelled) {
+        WebAgentProperties.Sandbox sandboxProps = properties.getSandbox();
         int waitSeconds = Math.max(1, sandboxProps.getLockWaitSeconds());
         int ttlSeconds = Math.max(MIN_TTL_SECONDS, sandboxProps.getLockTtlSeconds());
         long deadlineMs = System.currentTimeMillis() + waitSeconds * 1000L;
 
+        StringRedisTemplate redisTemplate = redisTemplateProvider != null
+                ? redisTemplateProvider.getIfAvailable()
+                : null;
         if (redisTemplate == null) {
             return acquireLocal(userId, deadlineMs, cancelled);
         }
@@ -100,7 +93,7 @@ public class UserSandboxLock {
             checkNotCancelled(cancelled);
             Boolean acquired = redisTemplate.opsForValue().setIfAbsent(key, token, ttl);
             if (Boolean.TRUE.equals(acquired)) {
-                return () -> releaseRedis(key, token);
+                return () -> releaseRedis(redisTemplate, key, token);
             }
             if (System.currentTimeMillis() >= deadlineMs) {
                 throw new IllegalStateException("当前用户已有正在运行的构建沙箱，请稍后重试");
@@ -113,7 +106,7 @@ public class UserSandboxLock {
      * 离线无 Redis 环境下的本地信号量降级加锁。
      */
     private LockHandle acquireLocal(Long userId, long deadlineMs, BooleanSupplier cancelled) {
-        int permits = Math.max(1, sandboxProps.getMaxConcurrentPerUser());
+        int permits = Math.max(1, properties.getSandbox().getMaxConcurrentPerUser());
         Semaphore sem = localFallbackLocks.computeIfAbsent(userId, k -> new Semaphore(permits, true));
         while (true) {
             checkNotCancelled(cancelled);
@@ -131,7 +124,7 @@ public class UserSandboxLock {
         }
     }
 
-    private void releaseRedis(String key, String token) {
+    private void releaseRedis(StringRedisTemplate redisTemplate, String key, String token) {
         try {
             redisTemplate.execute(RELEASE_SCRIPT, List.of(key), token);
         } catch (Exception e) {

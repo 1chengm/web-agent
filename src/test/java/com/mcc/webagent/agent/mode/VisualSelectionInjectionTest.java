@@ -1,11 +1,10 @@
 package com.mcc.webagent.agent.mode;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.mcc.webagent.agent.SharedUserMemoryStore;
-import com.mcc.webagent.agent.builder.BuildAndPreviewSiteTool;
-import com.mcc.webagent.agent.builder.impl.WebBuilderServiceImpl;
-import com.mcc.webagent.agent.config.ModelFactory;
-import com.mcc.webagent.agent.ppt.PptAgentToolFactory;
+import com.mcc.webagent.agent.context.TurnExecutionContext;
+import com.mcc.webagent.agent.model.ModelFactory;
+import com.mcc.webagent.agent.tool.BuildAndPreviewSiteTool;
+import com.mcc.webagent.agent.tool.PptAgentToolFactory;
 import com.mcc.webagent.common.enums.AgentModeEnum;
 import com.mcc.webagent.common.enums.MessageBlockTypeEnum;
 import com.mcc.webagent.common.enums.ModelSlotEnum;
@@ -13,7 +12,6 @@ import com.mcc.webagent.common.enums.SseEventTypeEnum;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.manager.AgentStateManager;
 import com.mcc.webagent.manager.TurnPersistenceManager;
-import com.mcc.webagent.manager.VisualSelectionContextManager;
 import com.mcc.webagent.model.dto.ConversationDTO;
 import com.mcc.webagent.model.dto.PptBlockDTO;
 import com.mcc.webagent.model.dto.PptSlideDTO;
@@ -31,8 +29,10 @@ import com.mcc.webagent.service.PptService;
 import com.mcc.webagent.service.SiteCodeService;
 import com.mcc.webagent.service.SiteService;
 import com.mcc.webagent.service.TurnEventService;
+import com.mcc.webagent.service.VisualSelectionService;
 import com.mcc.webagent.service.impl.TurnServiceImpl;
-import io.agentscope.harness.agent.DistributedStore;
+import com.mcc.webagent.service.impl.VisualSelectionServiceImpl;
+import com.mcc.webagent.service.impl.WebBuilderServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -57,7 +57,7 @@ class VisualSelectionInjectionTest {
     private SiteCodeService siteCodeService;
     private SiteService siteService;
     private PptService pptService;
-    private VisualSelectionContextManager selectionContextManager;
+    private VisualSelectionService selectionContextManager;
     private ConversationService conversationService;
     private AgentModeRegistry modeRegistry;
     private AgentModeHandler webAppHandler;
@@ -74,7 +74,7 @@ class VisualSelectionInjectionTest {
         siteCodeService = Mockito.mock(SiteCodeService.class);
         siteService = Mockito.mock(SiteService.class);
         pptService = Mockito.mock(PptService.class);
-        selectionContextManager = new VisualSelectionContextManager(
+        selectionContextManager = new VisualSelectionServiceImpl(
                 siteCodeService, siteService, pptService, objectMapper);
 
         conversationService = Mockito.mock(ConversationService.class);
@@ -212,10 +212,7 @@ class VisualSelectionInjectionTest {
 
         String webCtx = selectionContextManager.buildWebElementsContext(1L, 15L, List.of(webSel));
         WebAppModeHandler realWebHandler = new WebAppModeHandler(
-                new WebAgentProperties(),
-                modelFactory,
-                (DistributedStore) null,
-                (SharedUserMemoryStore) null,
+                Mockito.mock(HarnessAgentExecutor.class),
                 Mockito.mock(BuildAndPreviewSiteTool.class),
                 selectionContextManager);
         TurnExecutionContext webTurnCtx = new TurnExecutionContext(
@@ -262,10 +259,7 @@ class VisualSelectionInjectionTest {
         pptSel.setTextSnippet("季度营收");
 
         PptModeHandler realPptHandler = new PptModeHandler(
-                new WebAgentProperties(),
-                modelFactory,
-                (DistributedStore) null,
-                (SharedUserMemoryStore) null,
+                Mockito.mock(HarnessAgentExecutor.class),
                 new PptAgentToolFactory(pptService, objectMapper),
                 pptService,
                 selectionContextManager);

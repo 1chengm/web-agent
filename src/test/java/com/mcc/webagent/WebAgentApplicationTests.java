@@ -1,7 +1,7 @@
 package com.mcc.webagent;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.mcc.webagent.agent.SharedUserMemoryStore;
+import com.mcc.webagent.agent.memory.SharedUserMemoryStore;
 import com.mcc.webagent.common.util.JwtUtils;
 import com.mcc.webagent.config.AuthTokenInterceptor;
 import com.mcc.webagent.config.WebAgentProperties;

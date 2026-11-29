@@ -1,6 +1,6 @@
 package com.mcc.webagent;
 
-import com.mcc.webagent.agent.SharedUserMemoryStore;
+import com.mcc.webagent.agent.memory.SharedUserMemoryStore;
 import com.mcc.webagent.manager.ObjectStorageManager;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.message.ContentBlock;
