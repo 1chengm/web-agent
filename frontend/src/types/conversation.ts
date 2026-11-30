@@ -24,7 +24,11 @@ export interface CreateConversationRequest {
 }
 
 export interface ForkConversationRequest {
-  targetMode?: 'chat' | 'web_app' | 'ppt';
+  forkFromMessageId?: number;
+}
+
+export interface PromoteConversationRequest {
+  targetMode: 'web_app' | 'ppt';
   forkFromMessageId?: number;
 }
 

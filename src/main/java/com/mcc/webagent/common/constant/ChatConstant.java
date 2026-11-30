@@ -84,6 +84,16 @@ public final class ChatConstant {
     public static final long MIN_HEARTBEAT_INTERVAL_SECONDS = 5L;
 
     /**
+     * 连续思考/正文增量帧默认微批合并窗口（毫秒）。
+     */
+    public static final long DEFAULT_DELTA_COALESCE_MS = 40L;
+
+    /**
+     * 单次微批合并缓冲最大字符数，达到后立即刷盘推送。
+     */
+    public static final int MAX_DELTA_COALESCE_CHARS = 1024;
+
+    /**
      * JWT 默认有效期（秒，7 天）。
      */
     public static final long DEFAULT_JWT_TTL_SECONDS = 604800L;

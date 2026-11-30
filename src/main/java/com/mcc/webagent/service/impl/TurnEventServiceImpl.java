@@ -1,6 +1,7 @@
 package com.mcc.webagent.service.impl;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mcc.webagent.agent.event.SseFramePayloads;
 import com.mcc.webagent.common.constant.ChatConstant;
 import com.mcc.webagent.common.constant.HttpHeaderConstant;
 import com.mcc.webagent.common.constant.RedisKeyConstant;
@@ -28,6 +29,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -62,10 +64,35 @@ public class TurnEventServiceImpl implements TurnEventService {
     private final ScheduledExecutorService heartbeatScheduler;
 
     private final Map<Long, AtomicInteger> seqCounters = new ConcurrentHashMap<>(32);
+    private final Map<Long, DeltaCoalescer> coalescers = new ConcurrentHashMap<>(32);
     private final Map<Long, CopyOnWriteArrayList<Subscriber>> subscribers = new ConcurrentHashMap<>(32);
     private final Map<Long, List<SerializedFrame>> inMemoryFallback = new ConcurrentHashMap<>(16);
 
     private record SerializedFrame(int seq, String type, String payloadJson) {
+    }
+
+    /**
+     * 单轮次增量帧微批合并器：将 40ms 窗口内同类型、同来源的连续 {@code text_delta}/{@code thinking_delta}
+     * 聚合为单条 Redis Stream 记录与 SSE 帧，降低高频 Token 写入放大；遇控制帧、订阅或轮次结束立即刷出。
+     */
+    private static final class DeltaCoalescer {
+        SseEventTypeEnum pendingType;
+        String pendingSource;
+        final StringBuilder pendingText = new StringBuilder(256);
+        ScheduledFuture<?> flushTask;
+        long generation;
+        boolean closed;
+
+        boolean hasPending() {
+            return pendingType != null && !pendingText.isEmpty();
+        }
+
+        void cancelTimer() {
+            if (flushTask != null) {
+                flushTask.cancel(false);
+                flushTask = null;
+            }
+        }
     }
 
     private static final class Subscriber {
@@ -159,26 +186,55 @@ public class TurnEventServiceImpl implements TurnEventService {
 
     @Override
     public int publish(Long turnId, SseEventTypeEnum eventType, Map<String, Object> data) {
-        int seq = seqCounters.computeIfAbsent(turnId, id -> new AtomicInteger(0)).incrementAndGet();
-        String payloadJson = serializeData(data);
-        SerializedFrame frame = new SerializedFrame(seq, eventType.getCode(), payloadJson);
-
-        persistToStream(turnId, frame);
-
-        CopyOnWriteArrayList<Subscriber> subs = subscribers.get(turnId);
-        if (subs != null) {
-            for (Subscriber sub : subs) {
-                sub.onLiveFrame(frame);
-                if (sub.closed.get()) {
-                    subs.remove(sub);
+        long windowMs = resolveCoalesceWindowMs();
+        DeltaCoalescer coalescer = coalescers.computeIfAbsent(turnId, k -> new DeltaCoalescer());
+        synchronized (coalescer) {
+            if (windowMs > 0 && isCoalesceableDelta(eventType) && !coalescer.closed && data != null) {
+                String text = extractString(data, "text");
+                if (text != null && !text.isEmpty()) {
+                    String source = extractString(data, "source");
+                    if (coalescer.hasPending()
+                            && (coalescer.pendingType != eventType || !Objects.equals(coalescer.pendingSource, source))) {
+                        flushLocked(turnId, coalescer);
+                    }
+                    if (!coalescer.hasPending()) {
+                        coalescer.pendingType = eventType;
+                        coalescer.pendingSource = source;
+                    }
+                    coalescer.pendingText.append(text);
+                    if (coalescer.pendingText.length() >= ChatConstant.MAX_DELTA_COALESCE_CHARS) {
+                        return flushLocked(turnId, coalescer);
+                    }
+                    if (coalescer.flushTask == null && heartbeatScheduler != null) {
+                        long expectedGen = coalescer.generation;
+                        coalescer.flushTask = heartbeatScheduler.schedule(
+                                () -> flushIfPending(turnId, coalescer, expectedGen),
+                                windowMs,
+                                TimeUnit.MILLISECONDS);
+                    }
+                    return currentSeq(turnId);
                 }
             }
+            if (coalescer.hasPending()) {
+                flushLocked(turnId, coalescer);
+            }
+            return emitFrameNow(turnId, eventType, data);
         }
-        return seq;
     }
 
     @Override
     public void completeTurn(Long turnId) {
+        DeltaCoalescer coalescer = coalescers.remove(turnId);
+        if (coalescer != null) {
+            synchronized (coalescer) {
+                coalescer.closed = true;
+                if (coalescer.hasPending()) {
+                    flushLocked(turnId, coalescer);
+                } else {
+                    coalescer.cancelTimer();
+                }
+            }
+        }
         CopyOnWriteArrayList<Subscriber> subs = subscribers.remove(turnId);
         if (subs != null) {
             for (Subscriber sub : subs) {
@@ -196,6 +252,7 @@ public class TurnEventServiceImpl implements TurnEventService {
 
     @Override
     public SseEmitter subscribe(Long turnId, int afterSeq, boolean alreadyTerminal) {
+        flushPendingDelta(turnId);
         SseEmitter emitter = new SseEmitter(0L);
         Subscriber subscriber = new Subscriber(emitter, afterSeq);
         CopyOnWriteArrayList<Subscriber> list = subscribers.computeIfAbsent(
@@ -322,6 +379,81 @@ public class TurnEventServiceImpl implements TurnEventService {
                 RedisStreamCommands.XAddOptions.trim(
                         RedisStreamCommands.TrimOptions.maxLen(maxLen).approximate()));
         redisTemplate.expire(key, Duration.ofSeconds(ttlSeconds));
+    }
+
+    private int emitFrameNow(Long turnId, SseEventTypeEnum eventType, Map<String, Object> data) {
+        int seq = seqCounters.computeIfAbsent(turnId, id -> new AtomicInteger(0)).incrementAndGet();
+        String payloadJson = serializeData(data);
+        SerializedFrame frame = new SerializedFrame(seq, eventType.getCode(), payloadJson);
+
+        persistToStream(turnId, frame);
+
+        CopyOnWriteArrayList<Subscriber> subs = subscribers.get(turnId);
+        if (subs != null) {
+            for (Subscriber sub : subs) {
+                sub.onLiveFrame(frame);
+                if (sub.closed.get()) {
+                    subs.remove(sub);
+                }
+            }
+        }
+        return seq;
+    }
+
+    private void flushPendingDelta(Long turnId) {
+        DeltaCoalescer coalescer = coalescers.get(turnId);
+        if (coalescer != null) {
+            synchronized (coalescer) {
+                if (coalescer.hasPending()) {
+                    flushLocked(turnId, coalescer);
+                }
+            }
+        }
+    }
+
+    private void flushIfPending(Long turnId, DeltaCoalescer coalescer, long expectedGen) {
+        synchronized (coalescer) {
+            if (coalescer.generation != expectedGen) {
+                return;
+            }
+            coalescer.flushTask = null;
+            if (coalescer.hasPending()) {
+                flushLocked(turnId, coalescer);
+            }
+        }
+    }
+
+    private int flushLocked(Long turnId, DeltaCoalescer coalescer) {
+        coalescer.cancelTimer();
+        coalescer.generation++;
+        SseEventTypeEnum type = coalescer.pendingType;
+        String source = coalescer.pendingSource;
+        String text = coalescer.pendingText.toString();
+        coalescer.pendingType = null;
+        coalescer.pendingSource = null;
+        coalescer.pendingText.setLength(0);
+        if (type == null || text.isEmpty()) {
+            return currentSeq(turnId);
+        }
+        return emitFrameNow(turnId, type, new SseFramePayloads.TextFrame(source, text).toMap());
+    }
+
+    private int currentSeq(Long turnId) {
+        AtomicInteger counter = seqCounters.get(turnId);
+        return counter != null ? counter.get() : 0;
+    }
+
+    private long resolveCoalesceWindowMs() {
+        return Math.max(0L, properties.getTurn().getDeltaCoalesceMs());
+    }
+
+    private static boolean isCoalesceableDelta(SseEventTypeEnum eventType) {
+        return eventType == SseEventTypeEnum.TEXT_DELTA || eventType == SseEventTypeEnum.THINKING_DELTA;
+    }
+
+    private static String extractString(Map<String, Object> data, String key) {
+        Object val = data.get(key);
+        return val != null ? String.valueOf(val) : null;
     }
 
     private StringRedisTemplate resolveRedisTemplate() {

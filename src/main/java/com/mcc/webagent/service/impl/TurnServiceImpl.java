@@ -1,9 +1,9 @@
 package com.mcc.webagent.service.impl;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.agent.context.TurnExecutionContext;
 import com.mcc.webagent.agent.context.TurnExecutionHandle;
 import com.mcc.webagent.agent.event.AgentEventMapper;
+import com.mcc.webagent.agent.event.SseFramePayloads;
 import com.mcc.webagent.agent.mode.AgentModeHandler;
 import com.mcc.webagent.agent.mode.AgentModeRegistry;
 import com.mcc.webagent.agent.model.ModelFactory;
@@ -43,7 +43,6 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.time.OffsetDateTime;
 import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -75,8 +74,6 @@ public class TurnServiceImpl implements TurnService {
     private final TurnPersistenceManager persistenceManager;
     private final AgentStateManager agentStateManager;
     private final VisualSelectionService visualSelectionService;
-    @Qualifier("jackson2ObjectMapper")
-    private final ObjectMapper jackson2;
     @Qualifier("turnExecutor")
     private final ExecutorService turnExecutor;
 
@@ -301,11 +298,10 @@ public class TurnServiceImpl implements TurnService {
     }
 
     private int publishTurnStartFrame(Long turnId, Long conversationId, AgentModeEnum mode) {
-        Map<String, Object> startPayload = new LinkedHashMap<>(4);
-        startPayload.put("turnId", turnId);
-        startPayload.put("conversationId", conversationId);
-        startPayload.put("mode", mode.getCode());
-        return turnEventService.publish(turnId, SseEventTypeEnum.TURN_START, startPayload);
+        return turnEventService.publish(
+                turnId,
+                SseEventTypeEnum.TURN_START,
+                new SseFramePayloads.TurnStart(turnId, conversationId, mode.getCode()).toMap());
     }
 
     private void runTurnAsync(
@@ -325,7 +321,6 @@ public class TurnServiceImpl implements TurnService {
         AgentEventMapper mapper = new AgentEventMapper(
                 turnPO.getId(),
                 turnEventService,
-                jackson2,
                 (source, callId, toolName, args, status, outputChars, offloaded, exitCode, costMs, errorMsg) ->
                         persistenceManager.saveToolCallLog(
                                 turnPO, source, callId, toolName, args, status,
@@ -423,10 +418,10 @@ public class TurnServiceImpl implements TurnService {
     }
 
     private int publishTurnEndFrame(Long turnId, Long messageId, FinishReasonEnum finishReason) {
-        Map<String, Object> endData = new LinkedHashMap<>(4);
-        endData.put("messageId", messageId);
-        endData.put("finishReason", finishReason.getCode());
-        return turnEventService.publish(turnId, SseEventTypeEnum.TURN_END, endData);
+        return turnEventService.publish(
+                turnId,
+                SseEventTypeEnum.TURN_END,
+                new SseFramePayloads.TurnEnd(messageId, finishReason.getCode()).toMap());
     }
 
     private static int parseOptionalNonNegativeInt(String raw, String paramName) {

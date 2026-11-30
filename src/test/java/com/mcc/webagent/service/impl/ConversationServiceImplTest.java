@@ -26,6 +26,7 @@ import com.mcc.webagent.model.po.ChatMessagePO;
 import com.mcc.webagent.model.po.ChatTurnPO;
 import com.mcc.webagent.model.po.PptDeckPO;
 import com.mcc.webagent.model.request.ForkConversationRequest;
+import com.mcc.webagent.model.request.PromoteConversationRequest;
 import com.mcc.webagent.model.vo.ConversationDetailVO;
 import com.mcc.webagent.model.vo.ConversationVO;
 import com.mcc.webagent.service.SiteService;
@@ -151,7 +152,7 @@ class ConversationServiceImplTest {
         assertThat(cloned.get(0).getTextPreview()).isEqualTo("你好");
         assertThat(cloned.get(1).getTextPreview()).isEqualTo("你好，请问有什么可以帮您？");
 
-        verify(agentStateManager).cloneStateForFork(
+        verify(agentStateManager).cloneState(
                 eq(1L),
                 eq("chat-10"),
                 eq("chat-99"),
@@ -162,7 +163,7 @@ class ConversationServiceImplTest {
     }
 
     @Test
-    void forkConversationSlicesAtAnchorMessageAndSupportsCrossModeWebApp() {
+    void promoteConversationSlicesAtAnchorMessageAndSupportsChatToWebAppOnly() {
         ChatConversationPO source = buildConversation(10L, 1L, false);
         source.setMode("chat");
         source.setSessionId("chat-10");
@@ -189,11 +190,11 @@ class ConversationServiceImplTest {
         createdSite.setId(77L);
         when(siteService.createForConversation(eq(1L), eq(88L), any())).thenReturn(createdSite);
 
-        ForkConversationRequest req = new ForkConversationRequest();
+        PromoteConversationRequest req = new PromoteConversationRequest();
         req.setTargetMode("web_app");
         req.setForkFromMessageId(202L);
 
-        ConversationVO vo = service.forkConversation(1L, 10L, req);
+        ConversationVO vo = service.promoteConversation(1L, 10L, req);
 
         assertThat(vo.getId()).isEqualTo(88L);
         assertThat(vo.getMode()).isEqualTo("web_app");
@@ -203,13 +204,40 @@ class ConversationServiceImplTest {
         assertThat(vo.getTitle()).contains("（应用）");
 
         verify(messageMapper, times(2)).insert(any(ChatMessagePO.class));
-        verify(agentStateManager).cloneStateForFork(
+        verify(agentStateManager).cloneState(
                 eq(1L),
                 eq("chat-10"),
                 eq("chat-88"),
                 eq(2),
                 eq(true),
                 eq(List.of(m1, m2)));
+
+        // 严格禁止 web_app -> ppt、ppt -> web_app、web_app/ppt -> chat
+        ChatConversationPO webAppSrc = buildConversation(60L, 1L, false);
+        webAppSrc.setMode("web_app");
+        when(conversationMapper.selectById(60L)).thenReturn(webAppSrc);
+
+        PromoteConversationRequest badToPpt = new PromoteConversationRequest();
+        badToPpt.setTargetMode("ppt");
+        assertThatThrownBy(() -> service.promoteConversation(1L, 60L, badToPpt))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("仅支持从普通对话升级派生");
+
+        PromoteConversationRequest badToChat = new PromoteConversationRequest();
+        badToChat.setTargetMode("chat");
+        assertThatThrownBy(() -> service.promoteConversation(1L, 60L, badToChat))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("仅支持从普通对话升级派生");
+
+        ChatConversationPO pptSrc = buildConversation(61L, 1L, false);
+        pptSrc.setMode("ppt");
+        when(conversationMapper.selectById(61L)).thenReturn(pptSrc);
+
+        PromoteConversationRequest badPptToWebApp = new PromoteConversationRequest();
+        badPptToWebApp.setTargetMode("web_app");
+        assertThatThrownBy(() -> service.promoteConversation(1L, 61L, badPptToWebApp))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("仅支持从普通对话升级派生");
     }
 
     @Test
@@ -377,7 +405,7 @@ class ConversationServiceImplTest {
         assertThat(detail.getLatestArtifact().getStatus()).isEqualTo(ArtifactStatusEnum.GENERATING.getDbCode());
         assertThat(detail.getLatestArtifact().getMeta()).containsEntry("deckId", 600L);
 
-        // 跨模式 chat -> ppt Fork 标题带 （PPT） 后缀
+        // 有条件跨模式升级：chat -> ppt 标题带 （PPT） 后缀
         ChatConversationPO chatSrc = buildConversation(41L, 1L, false);
         chatSrc.setMode("chat");
         chatSrc.setSessionId("chat-41");
@@ -390,11 +418,11 @@ class ConversationServiceImplTest {
             return 1;
         }).when(conversationMapper).insert(any(ChatConversationPO.class));
 
-        ForkConversationRequest req = new ForkConversationRequest();
+        PromoteConversationRequest req = new PromoteConversationRequest();
         req.setTargetMode("ppt");
-        ConversationVO forked = service.forkConversation(1L, 41L, req);
-        assertThat(forked.getMode()).isEqualTo("ppt");
-        assertThat(forked.getTitle()).contains("（PPT）");
+        ConversationVO promoted = service.promoteConversation(1L, 41L, req);
+        assertThat(promoted.getMode()).isEqualTo("ppt");
+        assertThat(promoted.getTitle()).contains("（PPT）");
     }
 
     @Test

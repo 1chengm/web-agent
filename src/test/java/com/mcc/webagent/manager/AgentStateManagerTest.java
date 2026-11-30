@@ -64,16 +64,16 @@ class AgentStateManagerTest {
     }
 
     @Test
-    void cloneStateForForkSlicesSameModeAndSanitizesCrossMode() {
+    void cloneStatePreservesFullContextSlicesWithSummaryResetAndGuardsSecondaryTruncatedFork() {
         Msg toolAssistant = Msg.builder()
                 .role(MsgRole.ASSISTANT)
                 .content(List.of(
-                        TextBlock.builder().text("正在调用工具").build(),
-                        new ToolUseBlock("c1", "build_site", Map.of("title", "demo"))))
+                        TextBlock.builder().text("正在抓取参考网页").build(),
+                        new ToolUseBlock("c1", "web_fetch", Map.of("url", "https://example.com"))))
                 .build();
         Msg toolResult = Msg.builder()
                 .role(MsgRole.TOOL)
-                .content(List.of(ToolResultBlock.text("ok")))
+                .content(List.of(ToolResultBlock.text("page content")))
                 .build();
         AgentState source = AgentState.builder()
                 .userId("1")
@@ -84,36 +84,48 @@ class AgentStateManagerTest {
         when(stateStore.get("1", "chat-10", "agent_state", AgentState.class))
                 .thenReturn(Optional.of(source));
 
-        // 同模式切片保留前 2 条（原样保留 ToolUseBlock）
-        manager.cloneStateForFork(1L, "chat-10", "chat-20", 2, false, List.of());
+        // 1. 全量克隆（同模式 Fork 或 chat -> web_app / ppt 升级）：完整保留工具块与 summary
+        manager.cloneState(1L, "chat-10", "chat-20", null, false, List.of());
 
-        ArgumentCaptor<AgentState> sameModeCaptor = ArgumentCaptor.forClass(AgentState.class);
-        verify(stateStore).save(eq("1"), eq("chat-20"), eq("agent_state"), sameModeCaptor.capture());
-        AgentState sameModeSaved = sameModeCaptor.getValue();
-        assertThat(sameModeSaved.getSummary()).isEqualTo("old-summary");
-        assertThat(sameModeSaved.getContext()).hasSize(2);
-        assertThat(sameModeSaved.getContext().get(1).hasContentBlocks(ToolUseBlock.class)).isTrue();
+        ArgumentCaptor<AgentState> fullCaptor = ArgumentCaptor.forClass(AgentState.class);
+        verify(stateStore).save(eq("1"), eq("chat-20"), eq("agent_state"), fullCaptor.capture());
+        AgentState fullSaved = fullCaptor.getValue();
+        assertThat(fullSaved.getSummary()).isEqualTo("old-summary");
+        assertThat(fullSaved.getContext()).hasSize(4);
+        assertThat(fullSaved.getContext().get(1).hasContentBlocks(ToolUseBlock.class)).isTrue();
 
-        // 跨模式全量克隆清洗工具块与 TOOL 消息
-        manager.cloneStateForFork(1L, "chat-10", "chat-21", null, true, List.of());
+        // 2. 带精确水位的中途截断：切片至 sliceLimit 并清空过期 summary
+        manager.cloneState(1L, "chat-10", "chat-21", 2, true, List.of());
 
-        ArgumentCaptor<AgentState> crossModeCaptor = ArgumentCaptor.forClass(AgentState.class);
-        verify(stateStore).save(eq("1"), eq("chat-21"), eq("agent_state"), crossModeCaptor.capture());
-        AgentState crossModeSaved = crossModeCaptor.getValue();
-        assertThat(crossModeSaved.getContext()).hasSize(3);
-        assertThat(crossModeSaved.getContext()).noneMatch(m -> m.getRole() == MsgRole.TOOL);
-        assertThat(crossModeSaved.getContext().get(1).hasContentBlocks(ToolUseBlock.class)).isFalse();
-        assertThat(crossModeSaved.getContext().get(1).getTextContent()).isEqualTo("正在调用工具");
+        ArgumentCaptor<AgentState> slicedCaptor = ArgumentCaptor.forClass(AgentState.class);
+        verify(stateStore).save(eq("1"), eq("chat-21"), eq("agent_state"), slicedCaptor.capture());
+        AgentState slicedSaved = slicedCaptor.getValue();
+        assertThat(slicedSaved.getSummary()).isNullOrEmpty();
+        assertThat(slicedSaved.getContext()).hasSize(2);
+        assertThat(slicedSaved.getContext().get(1).hasContentBlocks(ToolUseBlock.class)).isTrue();
+
+        // 3. 二次分支在继承消息处中途截断（truncated=true 且 sliceLimit=null）：安全从 clonedMessages 重建，杜绝剧透后续对话
+        manager.cloneState(
+                1L, "chat-10", "chat-22", null, true,
+                List.of(historyMsg("user", "仅保留第一问"), historyMsg("assistant", "仅保留第一答")));
+
+        ArgumentCaptor<AgentState> secondaryCaptor = ArgumentCaptor.forClass(AgentState.class);
+        verify(stateStore).save(eq("1"), eq("chat-22"), eq("agent_state"), secondaryCaptor.capture());
+        AgentState secondarySaved = secondaryCaptor.getValue();
+        assertThat(secondarySaved.getSummary()).isNullOrEmpty();
+        assertThat(secondarySaved.getContext()).hasSize(2);
+        assertThat(secondarySaved.getContext().get(0).getTextContent()).isEqualTo("仅保留第一问");
+        assertThat(secondarySaved.getContext().get(1).getTextContent()).isEqualTo("仅保留第一答");
     }
 
     @Test
-    void cloneStateForForkRebuildsFromHistoryWhenSourceStateMissing() {
+    void cloneStateRebuildsFromHistoryWhenSourceStateMissing() {
         when(stateStore.get("1", "chat-10", "agent_state", AgentState.class))
                 .thenReturn(Optional.empty());
         ChatMessagePO m1 = historyMsg("user", "原始问题");
         ChatMessagePO m2 = historyMsg("assistant", "原始回答");
 
-        manager.cloneStateForFork(1L, "chat-10", "chat-30", null, false, List.of(m1, m2));
+        manager.cloneState(1L, "chat-10", "chat-30", null, false, List.of(m1, m2));
 
         ArgumentCaptor<AgentState> captor = ArgumentCaptor.forClass(AgentState.class);
         verify(stateStore).save(eq("1"), eq("chat-30"), eq("agent_state"), captor.capture());

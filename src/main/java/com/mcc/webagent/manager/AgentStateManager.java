@@ -3,12 +3,10 @@ package com.mcc.webagent.manager;
 import com.mcc.webagent.common.enums.MessageBlockTypeEnum;
 import com.mcc.webagent.common.enums.MessageRoleEnum;
 import com.mcc.webagent.model.po.ChatMessagePO;
-import io.agentscope.core.message.ContentBlock;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
 import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.ToolResultBlock;
-import io.agentscope.core.message.ToolUseBlock;
 import io.agentscope.core.state.AgentState;
 import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.harness.agent.DistributedStore;
@@ -25,8 +23,11 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * AgentScope 2.0.5 状态存储管理器：统一封装 {@link AgentState} 的水位读取、
- * 无损会话 Fork 状态克隆/切片/跨模式工具块清洗，以及编辑最后一轮提问前的状态精确回滚。
+ * AgentScope 2.0.5 状态存储管理器：统一封装第三方 {@link AgentStateStore} 的水位读取、
+ * 会话分支/升级派生的无损状态克隆，以及编辑最后一轮提问前的状态精确回滚（供 {@code ConversationService} 与 {@code TurnService} 共享）。
+ * <p>
+ * 领域规则保证仅允许同模式分支（{@code Fork}）以及 {@code chat -> web_app / ppt} 单向升级派生（{@code Promote}），
+ * 且 {@code Tools(chat) ⊆ Tools(target)}，因此状态克隆无需剥离任何工具块即可实现零信息损失。
  *
  * @author web-agent
  * @since 2026-11-28
@@ -68,22 +69,27 @@ public class AgentStateManager {
     }
 
     /**
-     * 为无损会话 Fork 克隆源会话的 {@link AgentState} 至目标会话；
-     * 支持任意轮次水位切片、跨模式工具块清洗，以及源状态缺失时基于业务历史消息的兜底重建。
+     * 为同模式分支（Fork）或有条件升级派生（Promote）无损克隆源会话的 {@link AgentState} 至目标会话：
+     * <ul>
+     *   <li>若存在精确水位 {@code sliceLimit} 或为全量克隆，则直接切片/克隆原始 {@link AgentState#getContext()}；</li>
+     *   <li>若为二次分支的中途截断（{@code truncated == true && sliceLimit == null}）或源状态缺失，则安全基于
+     *       {@code clonedMessages} 重建上下文，避免泄露锚点之后的对话；</li>
+     *   <li>发生中途截断时自动清空过期 {@code summary}，防止锚点之后的压缩摘要污染新分支。</li>
+     * </ul>
      *
      * @param userId          所属用户 ID
      * @param sourceSessionId 源会话 AgentScope sessionId
-     * @param targetSessionId 目标分支会话 AgentScope sessionId
+     * @param targetSessionId 目标会话 AgentScope sessionId
      * @param sliceLimit      可选上下文切片上限（非负且小于源长度时截断）
-     * @param crossMode       是否跨模式分叉（跨模式时清洗工具调用/结果块，仅保留文本）
-     * @param clonedMessages  已克隆的业务消息列表（源 AgentState 缺失时用于兜底重建）
+     * @param truncated       是否属于中途截断派生（锚点后仍有未克隆的源消息）
+     * @param clonedMessages  已克隆的业务消息列表（用于缺水位截断或源状态缺失时安全重建）
      */
-    public void cloneStateForFork(
+    public void cloneState(
             Long userId,
             String sourceSessionId,
             String targetSessionId,
             Integer sliceLimit,
-            boolean crossMode,
+            boolean truncated,
             List<ChatMessagePO> clonedMessages) {
         if (userId == null || targetSessionId == null || targetSessionId.isBlank()) {
             return;
@@ -97,38 +103,28 @@ public class AgentStateManager {
                 ? stateStore.get(uid, sourceSessionId, AGENT_STATE_KEY, AgentState.class)
                 : Optional.empty();
 
-        if (sourceOpt.isPresent()
+        boolean canSliceRawState = sourceOpt.isPresent()
                 && sourceOpt.get().getContext() != null
-                && !sourceOpt.get().getContext().isEmpty()) {
+                && !sourceOpt.get().getContext().isEmpty()
+                && !(truncated && sliceLimit == null);
+
+        if (canSliceRawState) {
             AgentState sourceState = sourceOpt.get();
             List<Msg> sourceContext = sourceState.getContext();
             int limit = (sliceLimit != null && sliceLimit >= 0 && sliceLimit < sourceContext.size())
                     ? sliceLimit
                     : sourceContext.size();
-            List<Msg> sliced = new ArrayList<>(sourceContext.subList(0, limit));
-            List<Msg> targetMsgs = crossMode ? sanitizeForCrossMode(sliced) : sliced;
-
-            AgentState targetState = AgentState.builder()
-                    .userId(uid)
-                    .sessionId(targetSessionId)
-                    .summary(sourceState.getSummary())
-                    .context(targetMsgs)
-                    .build();
-            stateStore.save(uid, targetSessionId, AGENT_STATE_KEY, targetState);
+            boolean isSliced = truncated || limit < sourceContext.size();
+            String summary = isSliced ? null : sourceState.getSummary();
+            saveState(stateStore, uid, targetSessionId, summary, new ArrayList<>(sourceContext.subList(0, limit)));
             return;
         }
 
         if (clonedMessages != null && !clonedMessages.isEmpty()) {
             List<Msg> rebuilt = rebuildMessagesFromHistory(clonedMessages);
             if (!rebuilt.isEmpty()) {
-                String summary = sourceOpt.map(AgentState::getSummary).orElse(null);
-                AgentState targetState = AgentState.builder()
-                        .userId(uid)
-                        .sessionId(targetSessionId)
-                        .summary(summary)
-                        .context(rebuilt)
-                        .build();
-                stateStore.save(uid, targetSessionId, AGENT_STATE_KEY, targetState);
+                String summary = truncated ? null : sourceOpt.map(AgentState::getSummary).orElse(null);
+                saveState(stateStore, uid, targetSessionId, summary, rebuilt);
             }
         }
     }
@@ -221,43 +217,6 @@ public class AgentStateManager {
             }
         }
         return -1;
-    }
-
-    private static List<Msg> sanitizeForCrossMode(List<Msg> source) {
-        List<Msg> cleaned = new ArrayList<>(source.size());
-        for (Msg msg : source) {
-            if (msg == null || msg.getRole() == MsgRole.TOOL) {
-                continue;
-            }
-            String text = extractPlainTextFromMsg(msg);
-            if (text.isBlank()) {
-                continue;
-            }
-            MsgRole role = msg.getRole() != null ? msg.getRole() : MsgRole.ASSISTANT;
-            cleaned.add(Msg.builder().role(role).textContent(text).build());
-        }
-        return cleaned;
-    }
-
-    private static String extractPlainTextFromMsg(Msg msg) {
-        List<ContentBlock> blocks = msg.getContent();
-        if (blocks != null && !blocks.isEmpty()) {
-            StringBuilder sb = new StringBuilder();
-            for (ContentBlock block : blocks) {
-                if (block instanceof ToolUseBlock || block instanceof ToolResultBlock) {
-                    continue;
-                }
-                if (block instanceof TextBlock tb && tb.getText() != null && !tb.getText().isBlank()) {
-                    if (!sb.isEmpty()) {
-                        sb.append('\n');
-                    }
-                    sb.append(tb.getText().trim());
-                }
-            }
-            return sb.toString().trim();
-        }
-        String fallback = msg.getTextContent();
-        return fallback != null ? fallback.trim() : "";
     }
 
     private static List<Msg> rebuildMessagesFromHistory(List<ChatMessagePO> history) {

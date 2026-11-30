@@ -58,6 +58,18 @@ public enum AgentModeEnum {
     }
 
     /**
+     * 判断当前模式是否允许单向升级派生至目标模式：
+     * 仅允许从 {@code chat} 升级至 {@code web_app} 或 {@code ppt}；
+     * {@code web_app} 与 {@code ppt} 之间不可互转，亦不可降级回退至 {@code chat}。
+     *
+     * @param target 目标交互模式枚举
+     * @return 允许升级派生返回 {@code true}
+     */
+    public boolean canPromoteTo(AgentModeEnum target) {
+        return this == CHAT && (target == WEB_APP || target == PPT);
+    }
+
+    /**
      * 根据协议编码解析对应的会话模式枚举。
      *
      * @param raw 模式编码字符串

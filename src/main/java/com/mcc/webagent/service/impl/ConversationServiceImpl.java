@@ -32,6 +32,7 @@ import com.mcc.webagent.model.po.PptDeckPO;
 import com.mcc.webagent.model.po.SitePO;
 import com.mcc.webagent.model.request.CreateConversationRequest;
 import com.mcc.webagent.model.request.ForkConversationRequest;
+import com.mcc.webagent.model.request.PromoteConversationRequest;
 import com.mcc.webagent.model.vo.ActiveTurnVO;
 import com.mcc.webagent.model.vo.ConversationDetailVO;
 import com.mcc.webagent.model.vo.ConversationListVO;
@@ -183,36 +184,56 @@ public class ConversationServiceImpl implements ConversationService {
     @Override
     public ConversationVO forkConversation(Long userId, Long sourceConversationId, ForkConversationRequest request) {
         ChatConversationPO source = requireOwnedConversationPO(userId, sourceConversationId);
-        AgentModeEnum targetMode = resolveForkTargetMode(source.getMode(), request);
-        boolean crossMode = !targetMode.matches(source.getMode());
+        ensureNoActiveTurn(source.getId(), "当前会话有正在运行的任务，请等待完成后再创建分支");
+        AgentModeEnum sourceMode = resolveModeOrDefault(source.getMode());
+        Long anchorId = request != null ? request.getForkFromMessageId() : null;
+        return cloneConversation(userId, source, sourceMode, anchorId, "（分支）", true);
+    }
+
+    @Override
+    public ConversationVO promoteConversation(Long userId, Long sourceConversationId, PromoteConversationRequest request) {
+        ChatConversationPO source = requireOwnedConversationPO(userId, sourceConversationId);
+        ensureNoActiveTurn(source.getId(), "当前会话有正在运行的任务，请等待完成后再升级派生");
+        AgentModeEnum sourceMode = resolveModeOrDefault(source.getMode());
+        String rawTargetMode = request != null ? request.getTargetMode() : null;
+        Optional<AgentModeEnum> targetOpt = AgentModeEnum.fromCode(rawTargetMode);
+        if (targetOpt.isEmpty() || !targetOpt.get().isMvpEnabled()) {
+            throw BusinessException.badRequest("不支持的升级目标模式：" + rawTargetMode);
+        }
+        AgentModeEnum targetMode = targetOpt.get();
+        if (!sourceMode.canPromoteTo(targetMode)) {
+            throw BusinessException.badRequest("仅支持从普通对话升级派生为 Web 应用或 PPT 会话，应用与 PPT 之间不可互转或回退");
+        }
+        String suffix = targetMode == AgentModeEnum.WEB_APP ? "（应用）" : "（PPT）";
+        Long anchorId = request != null ? request.getForkFromMessageId() : null;
+        return cloneConversation(userId, source, targetMode, anchorId, suffix, false);
+    }
+
+    private ConversationVO cloneConversation(
+            Long userId,
+            ChatConversationPO source,
+            AgentModeEnum targetMode,
+            Long requestedAnchorId,
+            String titleSuffix,
+            boolean sameModeFork) {
 
         List<ChatMessagePO> allSourceMessages = messageMapper.selectList(
                 new LambdaQueryWrapper<ChatMessagePO>()
                         .eq(ChatMessagePO::getConversationId, source.getId())
                         .orderByAsc(ChatMessagePO::getId));
 
-        Long requestedAnchorId = request != null ? request.getForkFromMessageId() : null;
         List<ChatMessagePO> messagesToClone = sliceSourceMessages(allSourceMessages, requestedAnchorId);
+        boolean truncated = messagesToClone.size() < allSourceMessages.size();
         Long actualForkFromMessageId = messagesToClone.isEmpty()
                 ? null
                 : messagesToClone.get(messagesToClone.size() - 1).getId();
 
         Integer sliceLimit = resolveForkSliceLimit(messagesToClone);
 
-        String suffix;
-        if (crossMode) {
-            suffix = switch (targetMode) {
-                case WEB_APP -> "（应用）";
-                case PPT -> "（PPT）";
-                default -> "（对话）";
-            };
-        } else {
-            suffix = "（分支）";
-        }
         String baseTitle = source.getTitle() != null && !source.getTitle().isBlank()
                 ? source.getTitle()
                 : ChatConstant.DEFAULT_CONVERSATION_TITLE;
-        String forkedTitle = normalizeTitle(baseTitle + " " + suffix, ChatConstant.DEFAULT_FORK_TITLE);
+        String forkedTitle = normalizeTitle(baseTitle + " " + titleSuffix, ChatConstant.DEFAULT_FORK_TITLE);
 
         ChatConversationPO forked = insertConversationRecord(
                 userId,
@@ -236,12 +257,12 @@ public class ConversationServiceImpl implements ConversationService {
         }
 
         if (agentStateManager != null) {
-            agentStateManager.cloneStateForFork(
+            agentStateManager.cloneState(
                     userId,
                     source.getSessionId(),
                     forked.getSessionId(),
                     sliceLimit,
-                    crossMode,
+                    truncated,
                     messagesToClone);
         }
 
@@ -249,7 +270,7 @@ public class ConversationServiceImpl implements ConversationService {
         if (targetMode == AgentModeEnum.WEB_APP) {
             SiteDTO siteDTO = siteService.createForConversation(userId, forked.getId(), forkedTitle);
             siteId = siteDTO.getId();
-        } else if (!crossMode && targetMode == AgentModeEnum.PPT) {
+        } else if (sameModeFork && targetMode == AgentModeEnum.PPT) {
             clonePptDeckForFork(userId, source.getId(), forked.getId());
         }
         return toConversationVO(forked, siteId);
@@ -258,16 +279,7 @@ public class ConversationServiceImpl implements ConversationService {
     @Override
     public void deleteConversation(Long userId, Long conversationId) {
         requireOwnedConversationPO(userId, conversationId);
-
-        Long activeTurnCount = turnMapper.selectCount(
-                new LambdaQueryWrapper<ChatTurnPO>()
-                        .eq(ChatTurnPO::getConversationId, conversationId)
-                        .in(ChatTurnPO::getStatus, TurnStatusEnum.activeStatusCodes()));
-        if (activeTurnCount != null && activeTurnCount > 0L) {
-            throw BusinessException.conflict(
-                    ErrorCodeEnum.TURN_ACTIVE_CONFLICT,
-                    "当前会话有正在运行的任务，请先停止后再删除");
-        }
+        ensureNoActiveTurn(conversationId, "当前会话有正在运行的任务，请先停止后再删除");
 
         OffsetDateTime now = OffsetDateTime.now();
         int updated = conversationMapper.update(
@@ -318,15 +330,21 @@ public class ConversationServiceImpl implements ConversationService {
         return mode;
     }
 
-    private AgentModeEnum resolveForkTargetMode(String sourceMode, ForkConversationRequest request) {
-        String rawTargetMode = (request != null && request.getTargetMode() != null && !request.getTargetMode().isBlank())
-                ? request.getTargetMode()
-                : sourceMode;
-        Optional<AgentModeEnum> targetOpt = AgentModeEnum.fromCode(rawTargetMode);
-        if (targetOpt.isEmpty() || !targetOpt.get().isMvpEnabled()) {
-            throw BusinessException.badRequest("不支持的派生目标模式：" + rawTargetMode);
+    private void ensureNoActiveTurn(Long conversationId, String message) {
+        if (turnMapper == null) {
+            return;
         }
-        return targetOpt.get();
+        Long activeTurnCount = turnMapper.selectCount(
+                new LambdaQueryWrapper<ChatTurnPO>()
+                        .eq(ChatTurnPO::getConversationId, conversationId)
+                        .in(ChatTurnPO::getStatus, TurnStatusEnum.activeStatusCodes()));
+        if (activeTurnCount != null && activeTurnCount > 0L) {
+            throw BusinessException.conflict(ErrorCodeEnum.TURN_ACTIVE_CONFLICT, message);
+        }
+    }
+
+    private AgentModeEnum resolveModeOrDefault(String rawMode) {
+        return AgentModeEnum.fromCode(rawMode).orElse(AgentModeEnum.CHAT);
     }
 
     private static List<ChatMessagePO> sliceSourceMessages(

@@ -6,6 +6,7 @@ import com.mcc.webagent.agent.builder.VueTemplateInitializer;
 import com.mcc.webagent.agent.context.TurnBuildContext;
 import com.mcc.webagent.agent.event.AgentEventMapper;
 import com.mcc.webagent.agent.middleware.BuilderCircuitBreakerMiddleware;
+import com.mcc.webagent.agent.middleware.ToolArgsCaptureMiddleware;
 import com.mcc.webagent.agent.model.ModelFactory;
 import com.mcc.webagent.agent.sandbox.SandboxSpecFactory;
 import com.mcc.webagent.agent.sandbox.UserSandboxLock;
@@ -246,7 +247,8 @@ public class WebBuilderServiceImpl implements WebBuilderService {
                 .toolExecutionConfig(ExecutionConfig.builder()
                         .timeout(Duration.ofSeconds(properties.getSandbox().getBuildToolTimeoutSeconds()))
                         .build())
-                .middleware(new BuilderCircuitBreakerMiddleware(EventSourceEnum.WEB_BUILDER, true))
+                .middleware(new ToolArgsCaptureMiddleware(EventSourceEnum.WEB_BUILDER))
+                .middleware(new BuilderCircuitBreakerMiddleware(EventSourceEnum.WEB_BUILDER))
                 .build();
     }
 

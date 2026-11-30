@@ -346,7 +346,7 @@ class PptServiceImplTest {
             int s = seq.incrementAndGet();
             frames.add(new CapturedFrame(s, type, data));
             return s;
-        }, objectMapper, null);
+        }, null);
     }
 
     private static PptDeckPO sampleOutlineDeck(Long id, Long userId, Long convId, Long artifactId, int pages) {

@@ -106,7 +106,6 @@ class VisualSelectionInjectionTest {
                 persistenceManager,
                 agentStateManager,
                 selectionContextManager,
-                objectMapper,
                 turnExecutor);
     }
 

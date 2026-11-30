@@ -1,6 +1,5 @@
 package com.mcc.webagent.service.impl;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.agent.mode.AgentModeHandler;
 import com.mcc.webagent.agent.mode.AgentModeRegistry;
 import com.mcc.webagent.agent.model.ModelFactory;
@@ -81,7 +80,6 @@ class TurnServiceEditLastTest {
                 persistenceManager,
                 agentStateManager,
                 Mockito.mock(VisualSelectionService.class),
-                new ObjectMapper(),
                 turnExecutor);
     }
 

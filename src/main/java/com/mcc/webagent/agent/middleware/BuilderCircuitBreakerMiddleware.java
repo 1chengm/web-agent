@@ -8,9 +8,9 @@ import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.ToolResultEndEvent;
 import io.agentscope.core.event.ToolResultTextDeltaEvent;
 import io.agentscope.core.message.ToolResultState;
-import io.agentscope.core.message.ToolUseBlock;
 import io.agentscope.core.middleware.ActingInput;
 import io.agentscope.core.middleware.MiddlewareBase;
+import lombok.RequiredArgsConstructor;
 import reactor.core.publisher.Flux;
 
 import java.util.Map;
@@ -20,28 +20,23 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 /**
- * 工具调用拦截中间件：
- * 1. 在工具执行前将解析后的结构化参数写入 {@link AgentEventMapper}；
- * 2. 在构建沙箱模式下对连续重复同类报错执行熔断，避免 Token 失控。
+ * 构建沙箱死循环硬熔断中间件（仅挂载于 {@code web-builder} 子 Agent）：
+ * 当连续 {@value #MAX_CONSECUTIVE_IDENTICAL_ERRORS} 次出现同一工具且错误指纹完全相同的失败结果时，
+ * 立即中断子 Agent 执行流并将错误信息交还外层主 Agent，避免 Token 与构建时长失控。
  *
  * @author mcc
  * @since 2026-11-24
  */
+@RequiredArgsConstructor
 public class BuilderCircuitBreakerMiddleware implements MiddlewareBase {
 
     private static final int MAX_CONSECUTIVE_IDENTICAL_ERRORS = 5;
     private static final int FINGERPRINT_MAX_LEN = 160;
 
     private final EventSourceEnum source;
-    private final boolean circuitBreakerEnabled;
     private final AtomicReference<String> lastErrorFingerprint = new AtomicReference<>("");
     private final AtomicInteger consecutiveErrorCount = new AtomicInteger(0);
     private final Map<String, StringBuilder> errorBuffers = new ConcurrentHashMap<>(8);
-
-    public BuilderCircuitBreakerMiddleware(EventSourceEnum source, boolean circuitBreakerEnabled) {
-        this.source = source;
-        this.circuitBreakerEnabled = circuitBreakerEnabled;
-    }
 
     @Override
     public Flux<AgentEvent> onActing(
@@ -51,16 +46,6 @@ public class BuilderCircuitBreakerMiddleware implements MiddlewareBase {
             Function<ActingInput, Flux<AgentEvent>> next) {
 
         AgentEventMapper mapper = ctx != null ? ctx.get(AgentEventMapper.class) : null;
-        if (mapper != null && input != null && input.toolCalls() != null) {
-            for (ToolUseBlock call : input.toolCalls()) {
-                mapper.registerToolArgs(source, call.getId(), call.getName(), call.getInput());
-            }
-        }
-
-        if (!circuitBreakerEnabled) {
-            return next.apply(input);
-        }
-
         return next.apply(input).doOnNext(event -> checkErrorCircuitBreaker(event, mapper));
     }
 

@@ -177,6 +177,7 @@ public class WebAgentProperties {
         private long streamMaxLen = 20_000L;
         private long streamTtlSeconds = 3600L;
         private long heartbeatIntervalSeconds = 15L;
+        private long deltaCoalesceMs = 40L;
         private int maxContentLength = 100_000;
     }
 

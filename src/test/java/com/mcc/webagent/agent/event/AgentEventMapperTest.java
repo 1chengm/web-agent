@@ -1,6 +1,5 @@
 package com.mcc.webagent.agent.event;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.common.enums.ArtifactKindEnum;
 import com.mcc.webagent.common.enums.ArtifactStatusEnum;
 import com.mcc.webagent.common.enums.EventSourceEnum;
@@ -46,7 +45,7 @@ class AgentEventMapperTest {
             return s;
         };
 
-        AgentEventMapper mapper = new AgentEventMapper(101L, publisher, new ObjectMapper(), null);
+        AgentEventMapper mapper = new AgentEventMapper(101L, publisher, null);
 
         mapper.handleAgentEvent(
                 new ThinkingBlockDeltaEvent("r1", "b1", "正在设计页面结构..."),
@@ -137,7 +136,7 @@ class AgentEventMapperTest {
             return s;
         };
 
-        AgentEventMapper mapper = new AgentEventMapper(202L, publisher, new ObjectMapper(), null);
+        AgentEventMapper mapper = new AgentEventMapper(202L, publisher, null);
         mapper.emitArtifactUpdate(
                 99L, ArtifactKindEnum.PPT, ArtifactStatusEnum.GENERATING, "大纲标题",
                 null, 1, null, null, Map.of("stage", "outline", "deckId", 10L));
@@ -168,5 +167,42 @@ class AgentEventMapperTest {
         }
         assertThat(mapper.usageAccumulator().totalPromptTokens()).isEqualTo(threads * 100);
         assertThat(mapper.usageAccumulator().totalCompletionTokens()).isEqualTo(threads * 50);
+    }
+
+    @Test
+    void mergesContiguousTextBlocksAndDeduplicatesToolStartWithAuditCallback() {
+        List<CapturedFrame> emitted = new ArrayList<>();
+        AtomicInteger seq = new AtomicInteger(0);
+        TurnEventPublisher publisher = (turnId, type, data) -> {
+            int s = seq.incrementAndGet();
+            emitted.add(new CapturedFrame(s, type, data));
+            return s;
+        };
+
+        List<String> audited = new ArrayList<>();
+        ToolAuditCallback audit = (source, callId, toolName, args, status, outputChars, offloaded, exitCode, costMs, err) ->
+                audited.add(source + ":" + callId + ":" + toolName + ":" + args.get("url") + ":" + outputChars + ":" + offloaded);
+
+        AgentEventMapper mapper = new AgentEventMapper(303L, publisher, audit);
+        mapper.emitTextDelta(EventSourceEnum.MAIN.getCode(), "第一段");
+        mapper.emitTextDelta(EventSourceEnum.MAIN.getCode(), "第二段");
+        mapper.registerToolArgs(EventSourceEnum.MAIN, "call-9", "web_fetch", Map.of("url", "https://example.com"));
+        mapper.handleAgentEvent(new ToolCallEndEvent("r1", "call-9", "web_fetch"), EventSourceEnum.MAIN, ModelSlotEnum.CHAT);
+        mapper.handleAgentEvent(new ToolResultTextDeltaEvent("r1", "call-9", "web_fetch", "x".repeat(2500)),
+                EventSourceEnum.MAIN, ModelSlotEnum.CHAT);
+        mapper.handleAgentEvent(new ToolResultEndEvent("r1", "call-9", "web_fetch", ToolResultState.SUCCESS),
+                EventSourceEnum.MAIN, ModelSlotEnum.CHAT);
+
+        assertThat(mapper.toolCallCount()).isEqualTo(1);
+        assertThat(emitted).filteredOn(f -> f.type() == SseEventTypeEnum.TOOL_START).hasSize(1);
+        assertThat(mapper.snapshotBlocks()).hasSize(2);
+        assertThat(mapper.snapshotBlocks().get(0))
+                .containsEntry("type", MessageBlockTypeEnum.TEXT.getCode())
+                .containsEntry("text", "第一段第二段");
+        assertThat(mapper.snapshotBlocks().get(1))
+                .containsEntry("type", MessageBlockTypeEnum.TOOL_CALL.getCode())
+                .containsEntry("status", "success");
+        assertThat(mapper.textPreview()).isEqualTo("第一段第二段");
+        assertThat(audited).containsExactly("main:call-9:web_fetch:https://example.com:2500:true");
     }
 }

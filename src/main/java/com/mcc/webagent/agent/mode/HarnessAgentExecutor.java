@@ -5,7 +5,7 @@ import com.mcc.webagent.agent.context.TurnExecutionHandle;
 import com.mcc.webagent.agent.context.TurnModelOptions;
 import com.mcc.webagent.agent.event.AgentEventMapper;
 import com.mcc.webagent.agent.memory.SharedUserMemoryStore;
-import com.mcc.webagent.agent.middleware.BuilderCircuitBreakerMiddleware;
+import com.mcc.webagent.agent.middleware.ToolArgsCaptureMiddleware;
 import com.mcc.webagent.agent.middleware.TurnOptionsMiddleware;
 import com.mcc.webagent.agent.model.ModelFactory;
 import com.mcc.webagent.agent.tool.WebFetchAgentTool;
@@ -196,7 +196,7 @@ public class HarnessAgentExecutor {
                         .timeout(Duration.ofSeconds(properties.getSandbox().getBuildToolTimeoutSeconds()))
                         .build())
                 .middleware(new TurnOptionsMiddleware())
-                .middleware(new BuilderCircuitBreakerMiddleware(EventSourceEnum.MAIN, false));
+                .middleware(new ToolArgsCaptureMiddleware(EventSourceEnum.MAIN));
 
         Toolkit toolkit = spec.toolkitSupplier() != null ? spec.toolkitSupplier().get() : null;
         if (toolkit == null) {

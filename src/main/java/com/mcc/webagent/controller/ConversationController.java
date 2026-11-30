@@ -6,6 +6,7 @@ import com.mcc.webagent.model.param.ConversationPageParam;
 import com.mcc.webagent.model.param.MessageQueryParam;
 import com.mcc.webagent.model.request.CreateConversationRequest;
 import com.mcc.webagent.model.request.ForkConversationRequest;
+import com.mcc.webagent.model.request.PromoteConversationRequest;
 import com.mcc.webagent.model.vo.ConversationDetailVO;
 import com.mcc.webagent.model.vo.ConversationListVO;
 import com.mcc.webagent.model.vo.ConversationVO;
@@ -65,6 +66,13 @@ public class ConversationController {
             @PathVariable Long id,
             @RequestBody(required = false) ForkConversationRequest request) {
         return Result.ok(conversationService.forkConversation(UserContextUtils.requireUserId(), id, request));
+    }
+
+    @PostMapping("/{id}/promote")
+    public Result<ConversationVO> promote(
+            @PathVariable Long id,
+            @RequestBody PromoteConversationRequest request) {
+        return Result.ok(conversationService.promoteConversation(UserContextUtils.requireUserId(), id, request));
     }
 
     @PostMapping("/{id}/delete")
