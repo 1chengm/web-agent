@@ -247,7 +247,7 @@ class VisualSelectionInjectionTest {
         deck.setId(88L);
         deck.setSlides(List.of(slide));
         when(pptService.buildAgentDeckSummary(1L, 30L)).thenReturn("deckId=88, status=READY");
-        when(pptService.getByConversation(1L, 30L)).thenReturn(deck);
+        when(pptService.getDeckByConversation(1L, 30L)).thenReturn(deck);
 
         VisualSelectionDTO pptSel = new VisualSelectionDTO();
         pptSel.setKind(VisualSelectionDTO.KIND_PPT_BLOCK);

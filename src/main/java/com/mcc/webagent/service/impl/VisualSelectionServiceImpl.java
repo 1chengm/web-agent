@@ -288,7 +288,7 @@ public class VisualSelectionServiceImpl implements VisualSelectionService {
             return null;
         }
         try {
-            return pptService.getByConversation(userId, conversationId);
+            return pptService.getDeckByConversation(userId, conversationId);
         } catch (Exception e) {
             return null;
         }

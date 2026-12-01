@@ -91,7 +91,7 @@ public class ArtifactServiceImpl implements ArtifactService {
         ArtifactPO artifact = requireOwnedArtifact(userId, artifactId);
         if (ArtifactKindEnum.PPT_FILE.getCode().equals(artifact.getKind())
                 || ArtifactKindEnum.PPT.getCode().equals(artifact.getKind())) {
-            return pptService.getByArtifactId(userId, artifactId);
+            return pptService.getDeckByArtifactId(userId, artifactId);
         }
         Map<String, Object> info = new LinkedHashMap<>(8);
         info.put("artifactId", artifact.getId());

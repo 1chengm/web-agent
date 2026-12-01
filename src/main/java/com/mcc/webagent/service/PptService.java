@@ -26,12 +26,17 @@ public interface PptService {
     /**
      * 按会话 ID 查询归属当前用户的最新 PPT 演示文稿，不存在时返回 {@code null}。
      */
-    PptDeckVO getByConversation(Long userId, Long conversationId);
+    PptDeckVO getDeckByConversation(Long userId, Long conversationId);
 
     /**
      * 按产物 ID 查询归属当前用户的 PPT 演示文稿（供 {@code GET /api/artifacts/{id}/content} 调用）。
      */
-    PptDeckVO getByArtifactId(Long userId, Long artifactId);
+    PptDeckVO getDeckByArtifactId(Long userId, Long artifactId);
+
+    /**
+     * 构建供 {@code PptModeHandler} 每轮执行前注入的轻量 Deck 状态摘要，防止画布直改后对话失步。
+     */
+    String buildAgentDeckSummary(Long userId, Long conversationId);
 
     /**
      * 阶段 1（OUTLINE）：摄取参考文档（可选）并生成结构化大纲草稿，支持同会话 Upsert 幂等重答。
@@ -62,7 +67,7 @@ public interface PptService {
     /**
      * 对话式单页改稿（由 {@code edit_ppt_slide} 工具调用）：重生成指定页并同步重渲染归档。
      */
-    PptDeckVO editSlideByAgent(
+    PptDeckVO rewriteSlideByAgent(
             Long userId,
             Long conversationId,
             int pageIndex,
@@ -81,20 +86,15 @@ public interface PptService {
     /**
      * 画布手工编辑大纲：仅落库并递增 revision，不触发 POI 渲染。
      */
-    PptDeckVO updateOutline(Long userId, Long deckId, UpdatePptOutlineRequest request);
+    PptDeckVO updateOutlineByCanvas(Long userId, Long deckId, UpdatePptOutlineRequest request);
 
     /**
      * 画布单页结构化微调：已有 slides 时同步重渲染 {@code .pptx} 并原地更新唯一 {@code artifact} 行。
      */
-    PptDeckVO updateSlide(Long userId, Long deckId, UpdatePptSlideRequest request);
+    PptDeckVO updateSlideByCanvas(Long userId, Long deckId, UpdatePptSlideRequest request);
 
     /**
      * 画布切换主题：已有 slides 时同步重渲染 {@code .pptx} 并原地更新唯一 {@code artifact} 行；大纲态仅改库。
      */
-    PptDeckVO switchTheme(Long userId, Long deckId, SwitchPptThemeRequest request);
-
-    /**
-     * 构建供 {@code PptModeHandler} 每轮执行前注入的轻量 Deck 状态摘要，防止画布直改后对话失步。
-     */
-    String buildAgentDeckSummary(Long userId, Long conversationId);
+    PptDeckVO switchThemeByCanvas(Long userId, Long deckId, SwitchPptThemeRequest request);
 }

@@ -1,4 +1,4 @@
-package com.mcc.webagent.strategy;
+package com.mcc.webagent.strategy.site;
 
 import com.mcc.webagent.common.constant.SiteConstant;
 import com.mcc.webagent.common.util.ArchiveExtractorUtils;

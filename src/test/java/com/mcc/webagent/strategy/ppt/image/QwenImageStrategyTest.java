@@ -1,4 +1,4 @@
-package com.mcc.webagent.strategy;
+package com.mcc.webagent.strategy.ppt.image;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -12,7 +12,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-class QwenImageProviderTest {
+class QwenImageStrategyTest {
 
     private final ObjectMapper mapper = new ObjectMapper();
 
@@ -25,18 +25,19 @@ class QwenImageProviderTest {
         chat.setBaseUrl("https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1");
         props.getModels().getSlots().put(ModelSlotEnum.CHAT.getCode(), chat);
 
-        QwenImageProvider provider = new QwenImageProvider(props, new MockEnvironment(), mapper);
-        String endpoint = provider.resolveEndpoint(props.getPpt().getImage());
-        assertThat(endpoint).isEqualTo(
+        QwenImageStrategy strategy = new QwenImageStrategy(props, new MockEnvironment(), mapper);
+        assertThat(strategy.getCode()).isEqualTo(QwenImageStrategy.CODE);
+        assertThat(strategy.supports("QWEN")).isTrue();
+        assertThat(strategy.resolveEndpoint(props.getPpt().getImage())).isEqualTo(
                 "https://token-plan.cn-beijing.maas.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation");
     }
 
     @Test
     void buildsOfficialQwenImage30ProPayloadAndExtractsUrl() throws Exception {
         WebAgentProperties props = new WebAgentProperties();
-        QwenImageProvider provider = new QwenImageProvider(props, new MockEnvironment(), mapper);
+        QwenImageStrategy strategy = new QwenImageStrategy(props, new MockEnvironment(), mapper);
 
-        String reqJson = provider.buildRequestJson("qwen-image-3.0-pro", "AI 智能体架构示意", "1280*720");
+        String reqJson = strategy.buildRequestJson("qwen-image-3.0-pro", "AI 智能体架构示意", "1280*720");
         JsonNode reqNode = mapper.readTree(reqJson);
         assertThat(reqNode.path("model").asText()).isEqualTo("qwen-image-3.0-pro");
         assertThat(reqNode.path("input").path("messages").get(0).path("content").get(0).path("text").asText())
@@ -60,31 +61,30 @@ class QwenImageProviderTest {
                   }
                 }
                 """;
-        assertThat(provider.extractImageUrl(respJson))
+        assertThat(strategy.extractImageUrl(respJson))
                 .contains("https://dashscope-result-bj.oss-cn-beijing.aliyuncs.com/demo.png");
     }
 
     @Test
-    void skipsGracefullyWhenDisabledOrMissingApiKeyAndAdaptsResolution() {
+    void skipsGracefullyWhenMissingApiKeyAndAdaptsResolutionAndPrompt() {
         WebAgentProperties props = new WebAgentProperties();
-        props.getPpt().getImage().setEnabled(false);
-        QwenImageProvider provider = new QwenImageProvider(props, new MockEnvironment(), mapper);
+        QwenImageStrategy strategy = new QwenImageStrategy(props, new MockEnvironment(), mapper);
 
         PptThemeDTO theme = new PptThemeDTO();
         theme.setId("dark");
-        assertThat(provider.resolveImageBytes("科技数据大屏", theme, 480, 240)).isEmpty();
-        assertThat(QwenImageProvider.selectAdaptiveSize(480, 240)).isEqualTo("1280*720");
-        assertThat(QwenImageProvider.selectAdaptiveSize(220, 380)).isEqualTo("720*1280");
-        assertThat(QwenImageProvider.selectAdaptiveSize(300, 300)).isEqualTo("1024*1024");
+        PptImageStrategy.ImagePromptContext ctx = new PptImageStrategy.ImagePromptContext(
+                "Java 技术路线学习框架",
+                "阶段二：JVM 原理与内存模型",
+                List.of("运行时结构：堆、栈、元空间职责边界", "垃圾回收：G1/ZGC 与堆参数调优"),
+                "JVM 运行时分区示意",
+                "纵向展示堆、虚拟机栈、元空间、方法区与程序计数器五层关系");
 
-        String diagramPrompt = QwenImageProvider.buildContextualPrompt(
-                new PptImageProvider.ImagePromptContext(
-                        "Java 技术路线学习框架",
-                        "阶段二：JVM 原理与内存模型",
-                        List.of("运行时结构：堆、栈、元空间职责边界", "垃圾回收：G1/ZGC 与堆参数调优"),
-                        "JVM 运行时分区示意",
-                        "纵向展示堆、虚拟机栈、元空间、方法区与程序计数器五层关系"),
-                theme);
+        assertThat(strategy.generate(ctx, theme, 480, 240)).isEmpty();
+        assertThat(QwenImageStrategy.selectAdaptiveSize(480, 240)).isEqualTo("1280*720");
+        assertThat(QwenImageStrategy.selectAdaptiveSize(220, 380)).isEqualTo("720*1280");
+        assertThat(QwenImageStrategy.selectAdaptiveSize(300, 300)).isEqualTo("1024*1024");
+
+        String diagramPrompt = QwenImageStrategy.buildContextualPrompt(ctx, theme);
         assertThat(diagramPrompt)
                 .contains("Java 技术路线学习框架")
                 .contains("阶段二：JVM 原理与内存模型")
@@ -95,7 +95,9 @@ class QwenImageProviderTest {
 
         PptThemeDTO editorial = new PptThemeDTO();
         editorial.setId("editorial");
-        String coverPrompt = QwenImageProvider.buildThemeAwarePrompt("手冲咖啡与晨光桌面静物", editorial);
+        String coverPrompt = QwenImageStrategy.buildContextualPrompt(
+                new PptImageStrategy.ImagePromptContext(null, null, List.of(), null, "手冲咖啡与晨光桌面静物"),
+                editorial);
         assertThat(coverPrompt)
                 .contains("暖米白杂志纸质背景")
                 .contains("2.5D")

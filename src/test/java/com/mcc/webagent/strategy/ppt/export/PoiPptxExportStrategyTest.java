@@ -1,4 +1,4 @@
-package com.mcc.webagent.strategy;
+package com.mcc.webagent.strategy.ppt.export;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.common.enums.PptSlideStatusEnum;
@@ -8,6 +8,16 @@ import com.mcc.webagent.model.dto.PptBlockDTO;
 import com.mcc.webagent.model.dto.PptFlexNodeDTO;
 import com.mcc.webagent.model.dto.PptSlideDTO;
 import com.mcc.webagent.model.dto.PptThemeDTO;
+import com.mcc.webagent.strategy.ppt.block.PptBlockRenderExecutor;
+import com.mcc.webagent.strategy.ppt.block.impl.BulletsBlockRenderStrategy;
+import com.mcc.webagent.strategy.ppt.block.impl.CalloutBlockRenderStrategy;
+import com.mcc.webagent.strategy.ppt.block.impl.ChartBlockRenderStrategy;
+import com.mcc.webagent.strategy.ppt.block.impl.ImageBlockRenderStrategy;
+import com.mcc.webagent.strategy.ppt.block.impl.KpiBlockRenderStrategy;
+import com.mcc.webagent.strategy.ppt.block.impl.TableBlockRenderStrategy;
+import com.mcc.webagent.strategy.ppt.block.impl.TextBlockRenderStrategy;
+import com.mcc.webagent.strategy.ppt.block.impl.TimelineBlockRenderStrategy;
+import com.mcc.webagent.strategy.ppt.image.PptImageStrategy;
 import org.apache.poi.xslf.usermodel.XMLSlideShow;
 import org.apache.poi.xslf.usermodel.XSLFPictureShape;
 import org.apache.poi.xslf.usermodel.XSLFShape;
@@ -33,19 +43,28 @@ import static org.assertj.core.api.Assertions.assertThat;
 class PoiPptxExportStrategyTest {
 
     @Test
-    void rendersNativeTableFourChartTypesTimelineCalloutAndEmbeddedPngWithoutCorruptNotes() throws Exception {
+    void rendersNativeTableFourChartTypesTimelineCalloutKpiAndEmbeddedPngWithoutCorruptNotes() throws Exception {
         PptCatalogManager catalog = new PptCatalogManager(new ObjectMapper(), new WebAgentProperties());
         catalog.init();
         PptThemeDTO theme = catalog.getThemeOrDefault("editorial");
 
-        PptxExportStrategy renderer = new PoiPptxExportStrategy(new VectorPlaceholderImageProvider());
+        PptBlockRenderExecutor blockRenderExecutor = new PptBlockRenderExecutor(List.of(
+                new TextBlockRenderStrategy(),
+                new BulletsBlockRenderStrategy(),
+                new CalloutBlockRenderStrategy(),
+                new KpiBlockRenderStrategy(),
+                new TimelineBlockRenderStrategy(),
+                new TableBlockRenderStrategy(),
+                new ChartBlockRenderStrategy(),
+                new ImageBlockRenderStrategy()));
+        PptxExportStrategy renderer = new PoiPptxExportStrategy(blockRenderExecutor);
 
         byte[] samplePng = createSamplePng(160, 90);
-        Map<String, PptImageProvider.ImageAsset> preResolved = Map.of(
-                "1:b_image", new PptImageProvider.ImageAsset(samplePng, "image/png", "架构拓扑图"));
+        Map<String, PptImageStrategy.ImageAsset> preResolved = Map.of(
+                "1:b_image", new PptImageStrategy.ImageAsset(samplePng, "image/png", "架构拓扑图"));
 
         PptSlideDTO slide1 = buildRichSlide(1, "bar");
-        PptSlideDTO slide2 = buildTimelineAndCalloutSlide(2);
+        PptSlideDTO slide2 = buildTimelineCalloutAndKpiSlide(2);
         PptSlideDTO slide3 = buildChartOnlySlide(3, "column");
         PptSlideDTO slide4 = buildChartOnlySlide(4, "line");
         PptSlideDTO slide5 = buildChartOnlySlide(5, "pie");
@@ -63,7 +82,6 @@ class PoiPptxExportStrategyTest {
 
         try (XMLSlideShow readback = new XMLSlideShow(new ByteArrayInputStream(result.pptxBytes()))) {
             assertThat(readback.getSlides()).hasSize(5);
-            // 不生成容易导致 Windows PowerPoint 弹窗修复的合成 notesSlide
             for (XSLFSlide s : readback.getSlides()) {
                 assertThat(s.getNotes()).isNull();
                 for (XSLFShape sh : s.getShapes()) {
@@ -72,14 +90,12 @@ class PoiPptxExportStrategyTest {
                     }
                 }
             }
-            // 第 1 页正确嵌入了 AI 生成 PNG 位图
             long picCount = readback.getSlides().get(0).getShapes().stream()
                     .filter(XSLFPictureShape.class::isInstance)
                     .count();
             assertThat(picCount).isEqualTo(1L);
         }
 
-        // OOXML 底层 XML 完整性校验：确保不会触发 Windows PowerPoint 弹窗修复
         Pattern tcTxBodyPattern = Pattern.compile("<a:tc\\b[^>]*>.*?<a:txBody>(.*?)</a:txBody>", Pattern.DOTALL);
         int inspectedTableCells = 0;
         int inspectedCharts = 0;
@@ -172,7 +188,7 @@ class PoiPptxExportStrategyTest {
         return slide;
     }
 
-    private static PptSlideDTO buildTimelineAndCalloutSlide(int pageIndex) {
+    private static PptSlideDTO buildTimelineCalloutAndKpiSlide(int pageIndex) {
         PptBlockDTO timeline = new PptBlockDTO();
         timeline.setId("b_tl");
         timeline.setType("timeline");
@@ -185,18 +201,31 @@ class PoiPptxExportStrategyTest {
         callout.setTitle("岗位定位");
         callout.setText("L1-L2 初级开发 → L3 独立交付中级 → L4 高级/架构");
 
+        PptBlockDTO kpi = new PptBlockDTO();
+        kpi.setId("b_kpi");
+        kpi.setType("kpi");
+        kpi.setKpiValue("99.9%");
+        kpi.setKpiLabel("系统可用性");
+        kpi.setKpiNote("全年 SLA 达标");
+
+        PptFlexNodeDTO bottomRow = new PptFlexNodeDTO();
+        bottomRow.setType("row");
+        bottomRow.setGapPt(16.0);
+        bottomRow.setRatios(List.of(1.4, 1.0));
+        bottomRow.setChildren(List.of(blockLeaf("b_co"), blockLeaf("b_kpi")));
+
         PptFlexNodeDTO root = new PptFlexNodeDTO();
         root.setType("column");
         root.setGapPt(16.0);
-        root.setRatios(List.of(1.6, 1.0));
-        root.setChildren(List.of(blockLeaf("b_tl"), blockLeaf("b_co")));
+        root.setRatios(List.of(1.5, 1.0));
+        root.setChildren(List.of(blockLeaf("b_tl"), bottomRow));
 
         PptSlideDTO slide = new PptSlideDTO();
         slide.setPageIndex(pageIndex);
         slide.setTitle("全景路线图：能力跃迁");
         slide.setStatus(PptSlideStatusEnum.READY.getCode());
         slide.setLayoutTree(root);
-        slide.setBlocks(List.of(timeline, callout));
+        slide.setBlocks(List.of(timeline, callout, kpi));
         return slide;
     }
 

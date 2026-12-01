@@ -103,6 +103,7 @@ webagent:
     max-slides: ${WEBAGENT_PPT_MAX_SLIDES:20}
     image:
       enabled: ${WEBAGENT_PPT_IMAGE_ENABLED:true}
+      provider: ${WEBAGENT_PPT_IMAGE_PROVIDER:qwen}
       model: ${WEBAGENT_PPT_IMAGE_MODEL:qwen-image-3.0-pro}
       endpoint: ${WEBAGENT_PPT_IMAGE_ENDPOINT:}
       api-key: ${WEBAGENT_PPT_IMAGE_API_KEY:}

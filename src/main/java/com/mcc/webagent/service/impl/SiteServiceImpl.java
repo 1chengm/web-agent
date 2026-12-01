@@ -18,7 +18,7 @@ import com.mcc.webagent.model.po.SitePO;
 import com.mcc.webagent.model.vo.DeployVersionVO;
 import com.mcc.webagent.model.vo.SiteVO;
 import com.mcc.webagent.service.SiteService;
-import com.mcc.webagent.strategy.SiteLinkStrategy;
+import com.mcc.webagent.strategy.site.SiteLinkStrategy;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 

@@ -1,8 +1,9 @@
-package com.mcc.webagent.strategy;
+package com.mcc.webagent.strategy.ppt.export;
 
 import com.mcc.webagent.model.dto.PptExportReportDTO;
 import com.mcc.webagent.model.dto.PptSlideDTO;
 import com.mcc.webagent.model.dto.PptThemeDTO;
+import com.mcc.webagent.strategy.ppt.image.PptImageStrategy;
 
 import java.util.List;
 import java.util.Map;
@@ -34,5 +35,5 @@ public interface PptxExportStrategy {
             String deckTitle,
             List<PptSlideDTO> slides,
             PptThemeDTO theme,
-            Map<String, PptImageProvider.ImageAsset> preResolvedImages);
+            Map<String, PptImageStrategy.ImageAsset> preResolvedImages);
 }

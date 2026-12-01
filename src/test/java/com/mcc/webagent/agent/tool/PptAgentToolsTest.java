@@ -104,5 +104,14 @@ class PptAgentToolsTest {
         assertThat(result).isNotNull();
         assertThat(result.getOutput().toString()).contains("55");
         verify(pptService).generateOutline(eq(1L), eq(42L), eq(100L), eq("AI 时代架构"), eq(8), eq("dark"), eq(List.of(7L)), any(), any());
+
+        when(pptService.rewriteSlideByAgent(eq(1L), eq(42L), eq(2), eq("精简要点"), any())).thenReturn(sampleVo);
+        ToolCallParam editParam = ToolCallParam.builder()
+                .input(Map.of("pageIndex", 2, "instruction", "精简要点"))
+                .runtimeContext(rc)
+                .build();
+        ToolResultBlock editResult = tools.get(2).callAsync(editParam).block();
+        assertThat(editResult).isNotNull();
+        verify(pptService).rewriteSlideByAgent(eq(1L), eq(42L), eq(2), eq("精简要点"), any());
     }
 }

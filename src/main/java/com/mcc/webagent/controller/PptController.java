@@ -46,7 +46,7 @@ public class PptController {
     @GetMapping("/by-conversation/{conversationId}")
     public Result<PptDeckVO> getByConversation(@PathVariable Long conversationId) {
         Long userId = UserContextUtils.requireUserId();
-        return Result.ok(pptService.getByConversation(userId, conversationId));
+        return Result.ok(pptService.getDeckByConversation(userId, conversationId));
     }
 
     /**
@@ -57,7 +57,7 @@ public class PptController {
             @PathVariable Long deckId,
             @RequestBody UpdatePptOutlineRequest request) {
         Long userId = UserContextUtils.requireUserId();
-        return Result.ok(pptService.updateOutline(userId, deckId, request));
+        return Result.ok(pptService.updateOutlineByCanvas(userId, deckId, request));
     }
 
     /**
@@ -68,7 +68,7 @@ public class PptController {
             @PathVariable Long deckId,
             @RequestBody UpdatePptSlideRequest request) {
         Long userId = UserContextUtils.requireUserId();
-        return Result.ok(pptService.updateSlide(userId, deckId, request));
+        return Result.ok(pptService.updateSlideByCanvas(userId, deckId, request));
     }
 
     /**
@@ -79,6 +79,6 @@ public class PptController {
             @PathVariable Long deckId,
             @RequestBody SwitchPptThemeRequest request) {
         Long userId = UserContextUtils.requireUserId();
-        return Result.ok(pptService.switchTheme(userId, deckId, request));
+        return Result.ok(pptService.switchThemeByCanvas(userId, deckId, request));
     }
 }

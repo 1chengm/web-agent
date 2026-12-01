@@ -199,6 +199,7 @@ public class WebAgentProperties {
         @Data
         public static class Image {
             private boolean enabled = true;
+            private String provider = "qwen";
             private String model = "qwen-image-3.0-pro";
             private String endpoint = "";
             private String apiKey = "";

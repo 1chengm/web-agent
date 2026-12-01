@@ -1,4 +1,4 @@
-package com.mcc.webagent.strategy;
+package com.mcc.webagent.strategy.ppt.image;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -8,7 +8,6 @@ import com.mcc.webagent.model.dto.PptThemeDTO;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.context.annotation.Primary;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
@@ -24,22 +23,21 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * 基于阿里云百炼千问图像生成模型（默认 {@code qwen-image-3.0-pro}）的 PPT 配图生成策略。
+ * 阿里云百炼千问多模态生图策略（{@code code = "qwen"}，默认 {@code qwen-image-3.0-pro}）。
  * <p>
- * 遵循官方文档 {@code POST /api/v1/services/aigc/multimodal-generation/generation} 协议：
- * 若未单独指定 {@code webagent.ppt.image.endpoint} 与 {@code api-key}，
- * 自动从已配置的 OpenAI 兼容网关 {@code base-url}（如 {@code https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1}）
- * 推导出同域多模态生图端点并复用同一 API Key；调用失败或未启用时优雅降级返回 {@link Optional#empty()}。
+ * 遵循 {@code POST /api/v1/services/aigc/multimodal-generation/generation} 协议：
+ * 未显式指定 endpoint / apiKey 时自动从 {@code ppt}/{@code chat} 槽位推导同域端点并复用密钥；
+ * 调用异常时优雅降级返回 {@link Optional#empty()}。
  *
  * @author web-agent
- * @since 2026-11-28
+ * @since 2026-12-02
  */
-@Primary
 @Component
-public class QwenImageProvider implements PptImageProvider {
+public class QwenImageStrategy implements PptImageStrategy {
 
-    private static final Logger logger = LoggerFactory.getLogger(QwenImageProvider.class);
+    public static final String CODE = "qwen";
 
+    private static final Logger logger = LoggerFactory.getLogger(QwenImageStrategy.class);
     static final String MULTIMODAL_GENERATION_PATH =
             "/api/v1/services/aigc/multimodal-generation/generation";
     private static final String DEFAULT_DASHSCOPE_HOST = "https://dashscope.aliyuncs.com";
@@ -53,7 +51,7 @@ public class QwenImageProvider implements PptImageProvider {
     private final ObjectMapper jackson2;
     private final HttpClient httpClient;
 
-    public QwenImageProvider(
+    public QwenImageStrategy(
             WebAgentProperties properties,
             Environment environment,
             @Qualifier("jackson2ObjectMapper") ObjectMapper jackson2) {
@@ -67,23 +65,19 @@ public class QwenImageProvider implements PptImageProvider {
     }
 
     @Override
-    public Optional<ImageAsset> resolveImageBytes(String prompt, PptThemeDTO theme) {
-        return resolveImageBytes(prompt, theme, 420.0, 260.0);
+    public String getCode() {
+        return CODE;
     }
 
     @Override
-    public Optional<ImageAsset> resolveImageBytes(
-            String prompt, PptThemeDTO theme, double widthPt, double heightPt) {
-        ImagePromptContext ctx = new ImagePromptContext(null, null, List.of(), null, prompt);
-        return resolveImageBytes(ctx, theme, widthPt, heightPt);
-    }
-
-    @Override
-    public Optional<ImageAsset> resolveImageBytes(
-            ImagePromptContext ctx, PptThemeDTO theme, double widthPt, double heightPt) {
+    public Optional<ImageAsset> generate(
+            ImagePromptContext ctx,
+            PptThemeDTO theme,
+            double widthPt,
+            double heightPt) {
 
         WebAgentProperties.Ppt.Image cfg = properties.getPpt().getImage();
-        if (cfg == null || !cfg.isEnabled()) {
+        if (cfg == null) {
             return Optional.empty();
         }
         String rawPrompt = (ctx != null && ctx.imagePrompt() != null && !ctx.imagePrompt().isBlank())
@@ -145,9 +139,6 @@ public class QwenImageProvider implements PptImageProvider {
         }
     }
 
-    /**
-     * 构造符合百炼千问多模态图像生成规范的请求体 JSON。
-     */
     String buildRequestJson(String model, String promptText, String size) throws Exception {
         Map<String, Object> textItem = Map.of("text", promptText);
         Map<String, Object> userMessage = new LinkedHashMap<>(2);
@@ -170,9 +161,6 @@ public class QwenImageProvider implements PptImageProvider {
         return jackson2.writeValueAsString(root);
     }
 
-    /**
-     * 解析百炼多模态生图响应中的图片临时 URL（兼容 {@code output.choices[0].message.content[*].image}）。
-     */
     Optional<String> extractImageUrl(String responseBody) {
         if (responseBody == null || responseBody.isBlank()) {
             return Optional.empty();
@@ -191,7 +179,6 @@ public class QwenImageProvider implements PptImageProvider {
                     }
                 }
             }
-            // 兼容异步或扁平 results[0].url 形态
             JsonNode results = root.path("output").path("results");
             if (results.isArray() && !results.isEmpty()) {
                 String url = results.get(0).path("url").asText("");
@@ -205,9 +192,6 @@ public class QwenImageProvider implements PptImageProvider {
         return Optional.empty();
     }
 
-    /**
-     * 解析生图端点：优先显式配置，其次从 {@code ppt} / {@code chat} 槽位的 OpenAI 兼容 {@code base-url} 自动推导。
-     */
     String resolveEndpoint(WebAgentProperties.Ppt.Image cfg) {
         if (cfg.getEndpoint() != null && !cfg.getEndpoint().isBlank()) {
             return cfg.getEndpoint().trim();
@@ -253,17 +237,6 @@ public class QwenImageProvider implements PptImageProvider {
         return "1024*1024";
     }
 
-    static String buildThemeAwarePrompt(String rawPrompt, PptThemeDTO theme) {
-        return buildContextualPrompt(new ImagePromptContext(null, null, List.of(), null, rawPrompt), theme);
-    }
-
-    /**
-     * 结合演示文稿总主题、本页标题、本页核心要点与当前视觉主题构造高完成度美术提示词：
-     * <ul>
-     *   <li>技术架构 / 流程 / 分区 / 路线图类：充分发挥 {@code qwen-image-3.0-pro} 精准中文排版能力，生成带清晰简体中文标签与箭头的专业扁平信息图</li>
-     *   <li>概念 / 场景 / 封面类：生成具备光影层次、构图饱满的高级商业杂志插画 / 2.5D 等距视觉图</li>
-     * </ul>
-     */
     static String buildContextualPrompt(ImagePromptContext ctx, PptThemeDTO theme) {
         String rawPrompt = (ctx != null && ctx.imagePrompt() != null) ? ctx.imagePrompt().trim() : "";
         String caption = (ctx != null && ctx.imageCaption() != null) ? ctx.imageCaption().trim() : "";
@@ -343,14 +316,13 @@ public class QwenImageProvider implements PptImageProvider {
     }
 
     private String resolveApiKey(WebAgentProperties.Ppt.Image cfg) {
-        String key = firstNonBlank(
+        return firstNonBlank(
                 cfg.getApiKey(),
                 getSlotApiKey(ModelSlotEnum.PPT),
                 getSlotApiKey(ModelSlotEnum.CHAT),
                 readEnv("OPENAI_API_KEY"),
                 readEnv("OPENAI-API"),
                 properties.getDashscope().getApiKey());
-        return key;
     }
 
     private String getSlotBaseUrl(ModelSlotEnum slot) {
@@ -368,9 +340,7 @@ public class QwenImageProvider implements PptImageProvider {
     private String readEnv(String key) {
         if (environment != null) {
             String v = environment.getProperty(key);
-            if (v != null && !v.isBlank()) {
-                return v.trim();
-            }
+            return v != null ? v.trim() : "";
         }
         String sys = System.getenv(key);
         return sys != null ? sys.trim() : "";

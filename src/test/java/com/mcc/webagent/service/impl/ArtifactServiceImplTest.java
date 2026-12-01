@@ -103,7 +103,7 @@ class ArtifactServiceImplTest {
         PptDeckVO deckVO = new PptDeckVO();
         deckVO.setId(10L);
         deckVO.setTitle("演示文稿");
-        when(pptService.getByArtifactId(1L, 700L)).thenReturn(deckVO);
+        when(pptService.getDeckByArtifactId(1L, 700L)).thenReturn(deckVO);
         assertThat(service.getArtifactContent(1L, 700L)).isSameAs(deckVO);
 
         when(storageManager.getObject("web-agent", "ppt/1/10/v1.pptx"))

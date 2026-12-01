@@ -223,7 +223,7 @@ public class PptAgentToolFactory {
                 if (instruction == null || instruction.isBlank()) {
                     return ToolResultBlock.error("instruction 参数不能为空");
                 }
-                PptDeckVO vo = pptService.editSlideByAgent(
+                PptDeckVO vo = pptService.rewriteSlideByAgent(
                         ctx.userId(), ctx.conversationId(), pageIndex, instruction, ctx.eventMapper());
                 return ToolResultBlock.text(toCompactResultJson(vo, TOOL_EDIT_SLIDE));
             }).subscribeOn(Schedulers.boundedElastic());

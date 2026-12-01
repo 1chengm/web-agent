@@ -23,7 +23,16 @@ public class AgentModeRegistry {
     public AgentModeRegistry(List<AgentModeHandler> handlerList) {
         if (handlerList != null) {
             for (AgentModeHandler handler : handlerList) {
-                handlers.put(handler.mode(), handler);
+                if (handler == null || handler.mode() == null) {
+                    continue;
+                }
+                AgentModeHandler previous = handlers.put(handler.mode(), handler);
+                if (previous != null) {
+                    throw new IllegalStateException(
+                            "检测到重复的 AgentModeHandler mode=" + handler.mode() + "："
+                                    + previous.getClass().getSimpleName() + " 与 "
+                                    + handler.getClass().getSimpleName());
+                }
             }
         }
     }

@@ -150,7 +150,7 @@ class VisualSelectionServiceImplTest {
         PptDeckVO deck = new PptDeckVO();
         deck.setId(77L);
         deck.setSlides(List.of(slide2));
-        when(pptService.getByConversation(1L, 42L)).thenReturn(deck);
+        when(pptService.getDeckByConversation(1L, 42L)).thenReturn(deck);
 
         VisualSelectionDTO sel = new VisualSelectionDTO();
         sel.setKind(VisualSelectionDTO.KIND_PPT_BLOCK);

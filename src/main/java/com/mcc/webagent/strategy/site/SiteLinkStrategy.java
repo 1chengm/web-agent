@@ -1,4 +1,4 @@
-package com.mcc.webagent.strategy;
+package com.mcc.webagent.strategy.site;
 
 import java.io.IOException;
 import java.nio.file.Path;

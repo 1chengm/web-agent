@@ -1,8 +1,8 @@
 package com.mcc.webagent.config;
 
-import com.mcc.webagent.strategy.LinuxAtomicSymlinkStrategy;
-import com.mcc.webagent.strategy.SiteLinkStrategy;
-import com.mcc.webagent.strategy.WindowsCopyLinkStrategy;
+import com.mcc.webagent.strategy.site.LinuxAtomicSymlinkStrategy;
+import com.mcc.webagent.strategy.site.SiteLinkStrategy;
+import com.mcc.webagent.strategy.site.WindowsCopyLinkStrategy;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 

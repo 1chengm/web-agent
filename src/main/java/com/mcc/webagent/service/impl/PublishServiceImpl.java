@@ -26,7 +26,7 @@ import com.mcc.webagent.model.po.DeployVersionPO;
 import com.mcc.webagent.model.po.SitePO;
 import com.mcc.webagent.model.vo.PublishResultVO;
 import com.mcc.webagent.service.PublishService;
-import com.mcc.webagent.strategy.SiteLinkStrategy;
+import com.mcc.webagent.strategy.site.SiteLinkStrategy;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;

@@ -12,7 +12,7 @@ import com.mcc.webagent.common.util.BeanCopyUtils;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.model.po.SysUserPO;
 import com.mcc.webagent.model.vo.UserVO;
-import com.mcc.webagent.strategy.WindowsCopyLinkStrategy;
+import com.mcc.webagent.strategy.site.WindowsCopyLinkStrategy;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
