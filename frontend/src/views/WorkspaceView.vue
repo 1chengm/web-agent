@@ -5,6 +5,7 @@ import { AppWindow, PanelLeftOpen, PanelRight, Presentation } from 'lucide-vue-n
 import ArtifactCanvas from '@/components/ArtifactCanvas.vue';
 import ChatStream from '@/components/ChatStream.vue';
 import Composer from '@/components/Composer.vue';
+import IcpFooter from '@/components/IcpFooter.vue';
 import ProfileDialog from '@/components/ProfileDialog.vue';
 import Sidebar from '@/components/Sidebar.vue';
 import ThemeToggle from '@/components/ThemeToggle.vue';
@@ -275,12 +276,17 @@ function handleUsePrompt(prompt: string): void {
             isAnyCanvasOpen
               ? 'hidden lg:flex lg:w-[44%] lg:min-w-[380px] lg:max-w-[580px] lg:border-r'
               : 'w-full max-w-full flex-1',
-            isEmptyCenteredLayout ? 'justify-center pb-14' : '',
           ]"
           :style="isAnyCanvasOpen ? 'border-color: var(--wa-border)' : undefined"
         >
-          <ChatStream :centered-empty="isEmptyCenteredLayout" @use-prompt="handleUsePrompt" />
-          <Composer ref="composerRef" />
+          <div
+            class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+            :class="isEmptyCenteredLayout ? 'justify-center pb-8' : ''"
+          >
+            <ChatStream :centered-empty="isEmptyCenteredLayout" @use-prompt="handleUsePrompt" />
+            <Composer ref="composerRef" />
+          </div>
+          <IcpFooter v-if="isEmptyCenteredLayout" compact class="shrink-0 pb-2" />
         </div>
 
         <!-- Right Polymorphic ArtifactCanvas -->

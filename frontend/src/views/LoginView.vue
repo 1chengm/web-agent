@@ -12,6 +12,7 @@ import {
   Presentation,
 } from 'lucide-vue-next';
 import BrandLogo from '@/components/BrandLogo.vue';
+import IcpFooter from '@/components/IcpFooter.vue';
 import ThemeToggle from '@/components/ThemeToggle.vue';
 import { useAuthStore } from '@/stores/auth';
 
@@ -101,7 +102,7 @@ async function handleSubmit(): Promise<void> {
 </script>
 
 <template>
-  <main class="wa-epsilon-stage relative flex min-h-screen flex-col justify-center overflow-hidden px-4 py-10 sm:px-6 lg:px-10">
+  <main class="wa-epsilon-stage relative flex min-h-screen flex-col overflow-hidden px-4 pt-10 pb-4 sm:px-6 lg:px-10">
     <!-- Subtle Editorial Architectural Grid Backdrop -->
     <div class="wa-epsilon-grid pointer-events-none absolute inset-0 opacity-60" aria-hidden="true" />
 
@@ -126,7 +127,8 @@ async function handleSubmit(): Promise<void> {
       <ThemeToggle />
     </div>
 
-    <div class="relative z-10 mx-auto grid w-full max-w-6xl items-center gap-10 lg:grid-cols-12 lg:gap-12">
+    <div class="relative z-10 mx-auto flex w-full max-w-6xl flex-1 items-center">
+      <div class="grid w-full items-center gap-10 lg:grid-cols-12 lg:gap-12">
       <!-- Left Editorial Showcase Column (Desktop) -->
       <section class="hidden flex-col justify-between space-y-8 pr-2 lg:col-span-7 lg:flex">
         <div class="wa-stagger-1 space-y-5">
@@ -333,6 +335,9 @@ async function handleSubmit(): Promise<void> {
           </p>
         </div>
       </div>
+      </div>
     </div>
+
+    <IcpFooter class="relative z-10 mt-6 shrink-0" />
   </main>
 </template>
