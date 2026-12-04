@@ -251,4 +251,32 @@ class FileStorageServiceTest {
                 .deleteByUrl("https://other-host.com/x.png");
         verify(spare, never()).deleteObject(anyString(), anyString());
     }
+
+    @Test
+    void uploadBytesStoresAvatarAndEnforcesTypeAndSizeLimits() {
+        byte[] png = "fake-avatar-bytes".getBytes(StandardCharsets.UTF_8);
+        FileUploadVO vo = service.uploadBytes("AVATAR", png, "image/png", "png", "oauth-avatar.png");
+
+        assertThat(vo.getObjectKey()).startsWith("avatars/").endsWith(".png");
+        assertThat(vo.getUrl()).isEqualTo("http://8.156.40.181/" + vo.getObjectKey());
+        assertThat(vo.getContentType()).isEqualTo("image/png");
+        assertThat(vo.getSize()).isEqualTo(png.length);
+        assertThat(vo.getOriginalFilename()).isEqualTo("oauth-avatar.png");
+
+        assertThatThrownBy(() -> service.uploadBytes("AVATAR", new byte[0], "image/png", "png", "empty.png"))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCodeEnum.MISSING_PARAM);
+
+        assertThatThrownBy(() -> service.uploadBytes(
+                "AVATAR", new byte[(int) (FileConstant.AVATAR_MAX_BYTES + 1)], "image/png", "png", "big.png"))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCodeEnum.FILE_SIZE_EXCEEDED);
+
+        assertThatThrownBy(() -> service.uploadBytes("AVATAR", png, "text/html", "html", "x.html"))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCodeEnum.FILE_TYPE_NOT_SUPPORTED);
+    }
 }

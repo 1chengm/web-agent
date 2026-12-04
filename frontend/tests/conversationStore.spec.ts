@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { useAuthStore } from '@/stores/auth';
+import { makeTestUser } from './helpers/user';
 import { useConversationStore } from '@/stores/conversation';
 import { usePptStore } from '@/stores/ppt';
 import { useSelectionStore } from '@/stores/selection';
@@ -21,7 +22,7 @@ describe('useConversationStore & conversation API normalizers', () => {
     setActivePinia(createPinia());
     vi.stubGlobal('fetch', fetchMock);
     const authStore = useAuthStore();
-    authStore.user = { id: 7, username: 'alice' };
+    authStore.user = makeTestUser({ id: 7, nickname: 'alice' });
     authStore.hydrated = true;
   });
 

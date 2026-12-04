@@ -2,7 +2,13 @@ import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
 import * as authApi from '@/api/auth';
 import { ApiError } from '@/api/client';
-import type { LoginRequest, RegisterRequest, User } from '@/types/auth';
+import type {
+  AuthResponse,
+  EmailCodeLoginRequest,
+  LoginRequest,
+  RegisterRequest,
+  User,
+} from '@/types/auth';
 import { useConversationStore } from './conversation';
 import { usePptStore } from './ppt';
 import { useSelectionStore } from './selection';
@@ -35,6 +41,16 @@ export const useAuthStore = defineStore('auth', () => {
     useSiteStore().resetCanvas();
     usePptStore().resetCanvas();
     useSelectionStore().reset();
+  }
+
+  function applyAuthSession(auth: AuthResponse): User {
+    authEpoch += 1;
+    inFlightHydration = null;
+    user.value = auth.user;
+    token.value = auth.token;
+    error.value = null;
+    hydrated.value = true;
+    return auth.user;
   }
 
   async function hydrateSession(force = false): Promise<User | null> {
@@ -81,12 +97,7 @@ export const useAuthStore = defineStore('auth', () => {
     error.value = null;
     try {
       const res = await authApi.login(payload);
-      authEpoch += 1;
-      inFlightHydration = null;
-      user.value = res.user;
-      token.value = res.token;
-      hydrated.value = true;
-      return res.user;
+      return applyAuthSession(res);
     } catch (err) {
       error.value =
         err instanceof ApiError
@@ -94,6 +105,25 @@ export const useAuthStore = defineStore('auth', () => {
           : err instanceof Error
             ? err.message
             : '登录失败';
+      throw err;
+    } finally {
+      loading.value = false;
+    }
+  }
+
+  async function loginWithEmailCode(payload: EmailCodeLoginRequest): Promise<User> {
+    loading.value = true;
+    error.value = null;
+    try {
+      const res = await authApi.loginWithEmailCode(payload);
+      return applyAuthSession(res);
+    } catch (err) {
+      error.value =
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : '验证码登录失败';
       throw err;
     } finally {
       loading.value = false;
@@ -108,11 +138,7 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       const res = await authApi.register(payload);
       if (res.token) {
-        authEpoch += 1;
-        inFlightHydration = null;
-        user.value = res.user;
-        token.value = res.token;
-        hydrated.value = true;
+        applyAuthSession(res);
         return { autoLoggedIn: true, user: res.user };
       }
       return { autoLoggedIn: false, user: res.user };
@@ -143,7 +169,7 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  /** 本地更新当前用户信息（改名 / 换头像后同步侧边栏）。 */
+  /** 本地更新当前用户信息（改昵称 / 换头像 / 安全设置变更后同步工作台）。 */
   function setUser(next: User | null): void {
     if (next) {
       user.value = next;
@@ -158,8 +184,10 @@ export const useAuthStore = defineStore('auth', () => {
     error,
     isAuthenticated,
     clearSession,
+    applyAuthSession,
     hydrateSession,
     login,
+    loginWithEmailCode,
     register,
     logout,
     setUser,

@@ -11,10 +11,17 @@ import com.mcc.webagent.mapper.ChatConversationMapper;
 import com.mcc.webagent.mapper.ChatMessageMapper;
 import com.mcc.webagent.mapper.ChatTurnMapper;
 import com.mcc.webagent.mapper.DeployVersionMapper;
+import com.mcc.webagent.mapper.PermissionMapper;
 import com.mcc.webagent.mapper.PptDeckMapper;
+import com.mcc.webagent.mapper.RoleMapper;
+import com.mcc.webagent.mapper.RolePermissionMapper;
 import com.mcc.webagent.mapper.SiteMapper;
-import com.mcc.webagent.mapper.SysUserMapper;
 import com.mcc.webagent.mapper.ToolCallLogMapper;
+import com.mcc.webagent.mapper.UserMapper;
+import com.mcc.webagent.mapper.UserOAuthIdentityMapper;
+import com.mcc.webagent.mapper.UserRoleMapper;
+import com.mcc.webagent.service.EmailVerificationService;
+import com.mcc.webagent.service.OAuthService;
 import com.mcc.webagent.service.UserService;
 import io.agentscope.harness.agent.DistributedStore;
 import org.junit.jupiter.api.Test;
@@ -32,7 +39,22 @@ import static org.assertj.core.api.Assertions.assertThat;
 class WebAgentApplicationTests {
 
     @MockitoBean
-    private SysUserMapper sysUserMapper;
+    private UserMapper userMapper;
+
+    @MockitoBean
+    private RoleMapper roleMapper;
+
+    @MockitoBean
+    private PermissionMapper permissionMapper;
+
+    @MockitoBean
+    private UserRoleMapper userRoleMapper;
+
+    @MockitoBean
+    private RolePermissionMapper rolePermissionMapper;
+
+    @MockitoBean
+    private UserOAuthIdentityMapper userOAuthIdentityMapper;
 
     @MockitoBean
     private ChatConversationMapper chatConversationMapper;
@@ -71,6 +93,12 @@ class WebAgentApplicationTests {
     private UserService userService;
 
     @Autowired
+    private OAuthService oauthService;
+
+    @Autowired
+    private EmailVerificationService emailVerificationService;
+
+    @Autowired
     @Qualifier("jackson2ObjectMapper")
     private ObjectMapper jackson2ObjectMapper;
 
@@ -94,9 +122,13 @@ class WebAgentApplicationTests {
         assertThat(chatSlot.getModel()).isNotBlank();
         assertThat(chatSlot.getBaseUrl()).isNotNull();
         assertThat(chatSlot.getApiKey()).isNotNull();
+        assertThat(properties.getMail().getProvider()).isEqualTo("console");
+        assertThat(properties.getOauth().getStateTtlSeconds()).isEqualTo(600);
         assertThat(jwtUtils).isNotNull();
         assertThat(authTokenInterceptor).isNotNull();
         assertThat(userService).isNotNull();
+        assertThat(oauthService).isNotNull();
+        assertThat(emailVerificationService).isNotNull();
         assertThat(jackson2ObjectMapper).isNotNull();
         assertThat(jackson3JsonMapper).isNotNull();
         assertThat(distributedStore).isNull();

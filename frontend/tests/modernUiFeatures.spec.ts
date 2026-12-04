@@ -10,6 +10,7 @@ import { useConversationStore } from '@/stores/conversation';
 import { useSiteStore } from '@/stores/site';
 import { useTurnStore } from '@/stores/turn';
 import { parseMarkdownBlocks } from '@/utils/markdown';
+import { makeTestUser } from './helpers/user';
 
 describe('Modern UI Features: Safe Markdown, Theme Toggle, Viewport Switcher & Reload Turn Resume', () => {
   beforeEach(() => {
@@ -165,7 +166,7 @@ describe('Modern UI Features: Safe Markdown, Theme Toggle, Viewport Switcher & R
     );
 
     const authStore = useAuthStore();
-    authStore.user = { id: 7, username: 'alice' };
+    authStore.user = makeTestUser({ id: 7, nickname: 'alice' });
     sessionStorage.setItem(
       'wa:active-turn',
       JSON.stringify({ conversationId: 88, turnId: 9001 }),

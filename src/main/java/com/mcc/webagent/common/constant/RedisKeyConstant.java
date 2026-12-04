@@ -18,6 +18,31 @@ public final class RedisKeyConstant {
      */
     public static final String USER_SANDBOX_LOCK_PREFIX = "sandbox:lock:user:";
 
+    /**
+     * 邮箱验证码键前缀，完整格式：auth:email:code:{purpose}:{email}。
+     */
+    public static final String AUTH_EMAIL_CODE_PREFIX = "auth:email:code:";
+
+    /**
+     * 邮箱验证码发送冷却键前缀，完整格式：auth:email:cooldown:{purpose}:{email}。
+     */
+    public static final String AUTH_EMAIL_COOLDOWN_PREFIX = "auth:email:cooldown:";
+
+    /**
+     * 邮箱验证码按日按邮箱频控键前缀，完整格式：auth:email:daily:email:{yyyyMMdd}:{email}。
+     */
+    public static final String AUTH_EMAIL_DAILY_EMAIL_PREFIX = "auth:email:daily:email:";
+
+    /**
+     * 邮箱验证码按日按 IP 频控键前缀，完整格式：auth:email:daily:ip:{yyyyMMdd}:{ip}。
+     */
+    public static final String AUTH_EMAIL_DAILY_IP_PREFIX = "auth:email:daily:ip:";
+
+    /**
+     * OAuth 一次性 state 键前缀，完整格式：oauth:state:{state}。
+     */
+    public static final String OAUTH_STATE_PREFIX = "oauth:state:";
+
     private RedisKeyConstant() {
     }
 
@@ -39,5 +64,40 @@ public final class RedisKeyConstant {
      */
     public static String buildUserSandboxLockKey(Long userId) {
         return USER_SANDBOX_LOCK_PREFIX + userId;
+    }
+
+    /**
+     * 构造邮箱验证码 Redis Hash 键。
+     */
+    public static String buildEmailCodeKey(String purpose, String normalizedEmail) {
+        return AUTH_EMAIL_CODE_PREFIX + purpose + ":" + normalizedEmail;
+    }
+
+    /**
+     * 构造邮箱验证码冷却期 Redis 键。
+     */
+    public static String buildEmailCooldownKey(String purpose, String normalizedEmail) {
+        return AUTH_EMAIL_COOLDOWN_PREFIX + purpose + ":" + normalizedEmail;
+    }
+
+    /**
+     * 构造邮箱按日发信限额 Redis 键。
+     */
+    public static String buildEmailDailyKey(String yyyyMMdd, String normalizedEmail) {
+        return AUTH_EMAIL_DAILY_EMAIL_PREFIX + yyyyMMdd + ":" + normalizedEmail;
+    }
+
+    /**
+     * 构造客户端 IP 按日发信限额 Redis 键。
+     */
+    public static String buildIpDailyKey(String yyyyMMdd, String sanitizedIp) {
+        return AUTH_EMAIL_DAILY_IP_PREFIX + yyyyMMdd + ":" + sanitizedIp;
+    }
+
+    /**
+     * 构造 OAuth 一次性授权 state Redis 键。
+     */
+    public static String buildOAuthStateKey(String state) {
+        return OAUTH_STATE_PREFIX + state;
     }
 }

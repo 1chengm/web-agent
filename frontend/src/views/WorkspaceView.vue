@@ -29,6 +29,8 @@ function isMobileViewport(): boolean {
 
 const sidebarOpen = ref(!isMobileViewport());
 const profileOpen = ref(false);
+const profileInitialTab = ref<'profile' | 'security' | 'memory'>('profile');
+const profileNotice = ref<string | null>(null);
 const composerRef = ref<InstanceType<typeof Composer> | null>(null);
 
 const isAnyCanvasOpen = computed(
@@ -91,6 +93,23 @@ function handleVisibilityResume(): void {
   turnStore.ensureLiveConnection();
 }
 
+function consumeOAuthBoundNotice(): void {
+  const bound = route.query.oauthBound;
+  if (typeof bound === 'string' && bound.trim().length > 0) {
+    const providerLabel = bound.trim().toLowerCase() === 'github' ? 'GitHub' : bound.trim().toUpperCase();
+    profileInitialTab.value = 'security';
+    profileNotice.value = `${providerLabel} 账号已成功绑定`;
+    profileOpen.value = true;
+    const nextQuery = { ...route.query };
+    delete nextQuery.oauthBound;
+    void router.replace({
+      name: (route.name as string) || 'workspace',
+      params: route.params,
+      query: nextQuery,
+    });
+  }
+}
+
 onMounted(async () => {
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', handleVisibilityResume);
@@ -98,6 +117,7 @@ onMounted(async () => {
   if (typeof window !== 'undefined') {
     window.addEventListener('online', handleVisibilityResume);
   }
+  consumeOAuthBoundNotice();
   void conversationStore.loadConversations();
   await syncConversationFromRoute();
 });
@@ -191,12 +211,21 @@ function handleUsePrompt(prompt: string): void {
       @deleted-conversation="handleDeletedConversation"
       @logout="handleLogout"
       @collapse="sidebarOpen = false"
-      @open-profile="profileOpen = true"
+      @open-profile="
+        profileInitialTab = 'profile';
+        profileNotice = null;
+        profileOpen = true;
+      "
     />
 
     <ProfileDialog
       :open="profileOpen"
-      @close="profileOpen = false"
+      :initial-tab="profileInitialTab"
+      :notice="profileNotice"
+      @close="
+        profileOpen = false;
+        profileNotice = null;
+      "
       @logout="handleLogout"
     />
 

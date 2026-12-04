@@ -5,6 +5,7 @@ import { useConversationStore } from '@/stores/conversation';
 import { useSiteStore } from '@/stores/site';
 import { useTurnStore } from '@/stores/turn';
 import { groupBlocksForRender, normalizeMessageBlocks } from '@/utils/blocks';
+import { makeTestUser } from './helpers/user';
 
 class StubEventSource {
   static lastUrl = '';
@@ -26,7 +27,7 @@ describe('useTurnStore & src/utils/blocks.ts', () => {
     vi.stubGlobal('fetch', fetchMock);
     vi.stubGlobal('EventSource', StubEventSource);
     const authStore = useAuthStore();
-    authStore.user = { id: 7, username: 'alice' };
+    authStore.user = makeTestUser({ id: 7, nickname: 'alice' });
   });
 
   afterEach(() => {

@@ -28,6 +28,7 @@ spring:
 
 server:
   port: ${SERVER_PORT:8080}
+  forward-headers-strategy: native
   compression:
     enabled: false          # Prevent gzip buffering on SSE streams
 
@@ -68,6 +69,36 @@ webagent:
     secret: ${JWT_SECRET:}
     ttl-seconds: ${JWT_TTL_SECONDS:604800}
     cookie-name: ${JWT_COOKIE_NAME:access_token}
+  mail:
+    provider: ${WEBAGENT_MAIL_PROVIDER:console}     # console / smtp / resend
+    from-address: ${WEBAGENT_MAIL_FROM_ADDRESS:no-reply@epsilon.beauty}
+    from-name: ${WEBAGENT_MAIL_FROM_NAME:Epsilon}
+    code-ttl-seconds: ${WEBAGENT_MAIL_CODE_TTL_SECONDS:300}
+    cooldown-seconds: ${WEBAGENT_MAIL_COOLDOWN_SECONDS:60}
+    daily-email-limit: ${WEBAGENT_MAIL_DAILY_EMAIL_LIMIT:20}
+    daily-ip-limit: ${WEBAGENT_MAIL_DAILY_IP_LIMIT:60}
+    max-verify-attempts: ${WEBAGENT_MAIL_MAX_VERIFY_ATTEMPTS:5}
+    smtp:
+      host: ${WEBAGENT_MAIL_SMTP_HOST:}
+      port: ${WEBAGENT_MAIL_SMTP_PORT:465}
+      username: ${WEBAGENT_MAIL_SMTP_USERNAME:}
+      password: ${WEBAGENT_MAIL_SMTP_PASSWORD:}
+      ssl-enabled: ${WEBAGENT_MAIL_SMTP_SSL_ENABLED:true}
+      starttls-enabled: ${WEBAGENT_MAIL_SMTP_STARTTLS_ENABLED:false}
+      connect-timeout-ms: ${WEBAGENT_MAIL_SMTP_CONNECT_TIMEOUT_MS:10000}
+      read-timeout-ms: ${WEBAGENT_MAIL_SMTP_READ_TIMEOUT_MS:10000}
+    resend:
+      api-key: ${WEBAGENT_MAIL_RESEND_API_KEY:}
+      endpoint: ${WEBAGENT_MAIL_RESEND_ENDPOINT:https://api.resend.com/emails}
+  oauth:
+    http-proxy: ${WEBAGENT_OAUTH_HTTP_PROXY:}
+    state-ttl-seconds: ${WEBAGENT_OAUTH_STATE_TTL_SECONDS:600}
+    timeout-seconds: ${WEBAGENT_OAUTH_TIMEOUT_SECONDS:15}
+    github:
+      enabled: ${WEBAGENT_OAUTH_GITHUB_ENABLED:false}
+      client-id: ${WEBAGENT_OAUTH_GITHUB_CLIENT_ID:}
+      client-secret: ${WEBAGENT_OAUTH_GITHUB_CLIENT_SECRET:}
+      redirect-uri: ${WEBAGENT_OAUTH_GITHUB_REDIRECT_URI:http://localhost:5173/oauth/github/callback}
   site:
     root-dir: ${WEBAGENT_SITE_ROOT_DIR:/data}
     preview-base-url: ${WEBAGENT_SITE_PREVIEW_BASE_URL:}

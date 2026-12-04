@@ -18,7 +18,12 @@ configureApiClient({
     const authStore = useAuthStore(pinia);
     authStore.clearSession();
     const current = router.currentRoute.value;
-    if (current.name !== 'login' && current.name !== 'register') {
+    if (
+      current.name !== 'login' &&
+      current.name !== 'register' &&
+      current.name !== 'forgot-password' &&
+      current.name !== 'oauth-callback'
+    ) {
       void router.push({
         name: 'login',
         query: { redirect: current.fullPath },

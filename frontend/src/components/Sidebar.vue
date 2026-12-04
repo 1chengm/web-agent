@@ -20,6 +20,7 @@ import { useAuthStore } from '@/stores/auth';
 import { type DraftMode, useConversationStore } from '@/stores/conversation';
 import type { Conversation } from '@/types/conversation';
 import type { AgentMode } from '@/types/sse';
+import { getUserDisplayName, getUserInitial } from '@/utils/auth';
 
 const emit = defineEmits<{
   (e: 'new-draft', mode: DraftMode): void;
@@ -76,9 +77,8 @@ const pendingDeleteConv = ref<Conversation | null>(null);
 const deleteError = ref<string | null>(null);
 let backdropPressedOutside = false;
 
-const userInitial = computed(() =>
-  (authStore.user?.username?.[0] ?? 'U').toUpperCase(),
-);
+const userDisplayName = computed(() => getUserDisplayName(authStore.user));
+const userInitial = computed(() => getUserInitial(authStore.user));
 
 const isDeleting = computed(
   () =>
@@ -758,9 +758,19 @@ function modeIcon(mode: AgentMode) {
             />
             <template v-else>{{ userInitial }}</template>
           </span>
-          <span class="truncate text-[13px] font-medium" style="color: var(--wa-text-primary)">
-            {{ authStore.user?.username ?? '未登录' }}
-          </span>
+          <div class="min-w-0 flex-1">
+            <p class="truncate text-[13px] font-medium" style="color: var(--wa-text-primary)">
+              {{ userDisplayName }}
+            </p>
+            <p
+              v-if="authStore.user?.email"
+              data-testid="sidebar-user-email"
+              class="truncate text-[11px]"
+              style="color: var(--wa-text-muted)"
+            >
+              {{ authStore.user.email }}
+            </p>
+          </div>
         </button>
 
         <button

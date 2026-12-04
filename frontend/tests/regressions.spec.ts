@@ -19,6 +19,7 @@ import { normalizeFileTree } from '@/utils/fileTree';
 import LoginView from '@/views/LoginView.vue';
 import RegisterView from '@/views/RegisterView.vue';
 import WorkspaceView from '@/views/WorkspaceView.vue';
+import { makeTestUser } from './helpers/user';
 
 function jsonRes(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -85,7 +86,7 @@ describe('Iteration 1 Challenger & Reviewer Regression Suite', () => {
       setActivePinia(createPinia());
       const authStore = useAuthStore();
       authStore.hydrated = true;
-      vi.spyOn(authStore, 'login').mockResolvedValue({ id: 7, username: 'alice' });
+      vi.spyOn(authStore, 'login').mockResolvedValue(makeTestUser({ id: 7, nickname: 'alice' }));
 
       const router = createAppRouter(createMemoryHistory());
       await router.push({ path: '/login', query: { redirect: vector } });
@@ -93,7 +94,7 @@ describe('Iteration 1 Challenger & Reviewer Regression Suite', () => {
       const replaceSpy = vi.spyOn(router, 'replace');
 
       const wrapper = mount(LoginView, { global: { plugins: [router] } });
-      await wrapper.find('#login-username').setValue('alice');
+      await wrapper.find('#login-account').setValue('alice@example.com');
       await wrapper.find('#login-password').setValue('secret123');
       await wrapper.find('form').trigger('submit');
       await flushPromises();
@@ -106,7 +107,7 @@ describe('Iteration 1 Challenger & Reviewer Regression Suite', () => {
     setActivePinia(createPinia());
     const authStore = useAuthStore();
     authStore.hydrated = true;
-    vi.spyOn(authStore, 'login').mockResolvedValue({ id: 7, username: 'alice' });
+    vi.spyOn(authStore, 'login').mockResolvedValue(makeTestUser({ id: 7, nickname: 'alice' }));
 
     const router = createAppRouter(createMemoryHistory());
     await router.push({ path: '/login', query: { redirect: '/c/42?tab=preview' } });
@@ -114,7 +115,7 @@ describe('Iteration 1 Challenger & Reviewer Regression Suite', () => {
     const replaceSpy = vi.spyOn(router, 'replace');
 
     const wrapper = mount(LoginView, { global: { plugins: [router] } });
-    await wrapper.find('#login-username').setValue('alice');
+    await wrapper.find('#login-account').setValue('alice@example.com');
     await wrapper.find('#login-password').setValue('secret123');
     await wrapper.find('form').trigger('submit');
     await flushPromises();
@@ -125,7 +126,7 @@ describe('Iteration 1 Challenger & Reviewer Regression Suite', () => {
 
   it('[C1-2] Composer prevents double-submit race from / draft while createConversation is in flight', async () => {
     const authStore = useAuthStore();
-    authStore.user = { id: 7, username: 'alice' };
+    authStore.user = makeTestUser({ id: 7, nickname: 'alice' });
     authStore.hydrated = true;
 
     const convDeferred = deferred<Response>();
@@ -200,20 +201,20 @@ describe('Iteration 1 Challenger & Reviewer Regression Suite', () => {
       if (url.endsWith('/api/users/profile')) return meDeferred.promise;
       if (url.endsWith('/api/users/login')) {
         return Promise.resolve(
-          jsonRes(200, { token: 'fresh-jwt', user: { id: 99, username: 'freshUser' } }),
+          jsonRes(200, { token: 'fresh-jwt', user: { id: 99, nickname: 'freshUser', email: 'fresh@example.com' } }),
         );
       }
       return Promise.resolve(jsonRes(200, {}));
     });
 
     const hydrationPromise = authStore.hydrateSession();
-    await authStore.login({ username: 'freshUser', password: 'secret' });
+    await authStore.login({ account: 'fresh@example.com', password: 'secret' });
 
-    // Stale 401 from /api/auth/me resolves AFTER login succeeded
+    // Stale 401 from /api/users/profile resolves AFTER login succeeded
     meDeferred.resolve(jsonRes(401, { message: 'Unauthorized' }));
     await hydrationPromise;
 
-    expect(authStore.user).toMatchObject({ id: 99, username: 'freshUser' });
+    expect(authStore.user).toMatchObject({ id: 99, nickname: 'freshUser' });
     expect(authStore.token).toBe('fresh-jwt');
     expect(authStore.isAuthenticated).toBe(true);
 
@@ -223,7 +224,7 @@ describe('Iteration 1 Challenger & Reviewer Regression Suite', () => {
     fetchMock.mockImplementationOnce(() => meDeferred2.promise);
     const hydrationPromise2 = authStore.hydrateSession(true);
     authStore.clearSession();
-    meDeferred2.resolve(jsonRes(200, { id: 1, username: 'staleUser' }));
+    meDeferred2.resolve(jsonRes(200, { id: 1, nickname: 'staleUser', email: 'stale@example.com' }));
     await hydrationPromise2;
 
     expect(authStore.user).toBeNull();
@@ -386,7 +387,7 @@ describe('Iteration 1 Challenger & Reviewer Regression Suite', () => {
 
   it('[C1-7] WorkspaceView hides removed composer fork button and hides edit-last-user-msg-btn while turnStore.isRunning is true', async () => {
     const authStore = useAuthStore();
-    authStore.user = { id: 7, username: 'alice' };
+    authStore.user = makeTestUser({ id: 7, nickname: 'alice' });
     authStore.hydrated = true;
 
     const convStore = useConversationStore();
@@ -699,7 +700,7 @@ describe('Iteration 1 Challenger & Reviewer Regression Suite', () => {
 
   it('[R2-4] WebAppCanvas closes rollbackMenuOpen on Escape and outside click and cleans up listeners on unmount', async () => {
     const authStore = useAuthStore();
-    authStore.user = { id: 7, username: 'alice' };
+    authStore.user = makeTestUser({ id: 7, nickname: 'alice' });
 
     const siteStore = useSiteStore();
     siteStore.site = {
@@ -1229,13 +1230,13 @@ describe('Iteration 2 Challenger & Reviewer Remediation Regression Suite', () =>
     const p1 = authStore.hydrateSession(true);
     const p2 = authStore.hydrateSession(true);
 
-    secondDeferred.resolve(jsonRes(200, { id: 2, username: 'newerUser' }));
+    secondDeferred.resolve(jsonRes(200, { id: 2, nickname: 'newerUser', email: 'newer@example.com' }));
     await p2;
-    expect(authStore.user).toMatchObject({ id: 2, username: 'newerUser' });
+    expect(authStore.user).toMatchObject({ id: 2, nickname: 'newerUser' });
 
-    firstDeferred.resolve(jsonRes(200, { id: 1, username: 'olderUser' }));
+    firstDeferred.resolve(jsonRes(200, { id: 1, nickname: 'olderUser', email: 'older@example.com' }));
     await p1;
-    expect(authStore.user).toMatchObject({ id: 2, username: 'newerUser' });
+    expect(authStore.user).toMatchObject({ id: 2, nickname: 'newerUser' });
 
     // Also test slow first call rejecting after newer call succeeded
     resetAuthHydrationCache();
@@ -1249,11 +1250,11 @@ describe('Iteration 2 Challenger & Reviewer Remediation Regression Suite', () =>
 
     const p3 = authStore.hydrateSession(true);
     const p4 = authStore.hydrateSession(true);
-    p4Deferred.resolve(jsonRes(200, { id: 4, username: 'freshUser' }));
+    p4Deferred.resolve(jsonRes(200, { id: 4, nickname: 'freshUser', email: 'fresh@example.com' }));
     await p4;
     p3Deferred.resolve(jsonRes(401, { message: 'Unauthorized' }));
     await p3;
-    expect(authStore.user).toMatchObject({ id: 4, username: 'freshUser' });
+    expect(authStore.user).toMatchObject({ id: 4, nickname: 'freshUser' });
   });
 });
 
@@ -1467,7 +1468,7 @@ describe('Iteration 3 Challenger 2 & Hardening Regression Suite', () => {
 
   it('[C2-Caveat] draft-switch race during ensureConversationForSubmit / Composer.handleSubmit preserves switched conversation & canvas', async () => {
     const authStore = useAuthStore();
-    authStore.user = { id: 7, username: 'alice' };
+    authStore.user = makeTestUser({ id: 7, nickname: 'alice' });
     authStore.hydrated = true;
 
     const convStore = useConversationStore();

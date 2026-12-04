@@ -10,7 +10,7 @@ import com.mcc.webagent.common.enums.TurnStatusEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.common.util.BeanCopyUtils;
 import com.mcc.webagent.config.WebAgentProperties;
-import com.mcc.webagent.model.po.SysUserPO;
+import com.mcc.webagent.model.po.UserPO;
 import com.mcc.webagent.model.vo.UserVO;
 import com.mcc.webagent.strategy.site.WindowsCopyLinkStrategy;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
@@ -102,14 +102,16 @@ class TurnServiceCursorAndSandboxTest {
         assertThat(DeployVersionStatusEnum.isPublishableStatus("PREVIEW")).isTrue();
         assertThat(DeployVersionStatusEnum.isPublishableStatus("FAILED")).isFalse();
 
-        SysUserPO userPO = new SysUserPO();
+        UserPO userPO = new UserPO();
         userPO.setId(99L);
-        userPO.setUsername("dev_user");
-        userPO.setPasswordHash("bcrypt_secret_hash");
+        userPO.setEmail("dev@example.com");
+        userPO.setNickname("dev_user");
+        userPO.setPasswordHash("pbkdf2_secret_hash");
         UserVO userVO = BeanCopyUtils.copy(userPO, UserVO::new);
         assertThat(userVO).isNotNull();
         assertThat(userVO.getId()).isEqualTo(99L);
-        assertThat(userVO.getUsername()).isEqualTo("dev_user");
+        assertThat(userVO.getEmail()).isEqualTo("dev@example.com");
+        assertThat(userVO.getNickname()).isEqualTo("dev_user");
         UserVO nullCopy = BeanCopyUtils.copy(null, UserVO::new);
         assertThat(nullCopy).isNull();
 

@@ -15,6 +15,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -94,6 +95,51 @@ public class MinioFileStorageServiceImpl implements FileStorageService {
             results.add(persistValidatedFile(storageManager, bucket, target.dir(), validated));
         }
         return results;
+    }
+
+    @Override
+    public FileUploadVO uploadBytes(
+            String dirOrScene,
+            byte[] data,
+            String contentType,
+            String extension,
+            String originalFilename) {
+        UploadTarget target = resolveUploadTarget(dirOrScene);
+        if (data == null || data.length == 0) {
+            throw BusinessException.of(ErrorCodeEnum.MISSING_PARAM, "上传文件不能为空");
+        }
+        if (data.length > target.scene().getMaxSizeBytes()) {
+            long maxMb = Math.max(1L, target.scene().getMaxSizeBytes() / (1024L * 1024L));
+            throw BusinessException.of(
+                    ErrorCodeEnum.FILE_SIZE_EXCEEDED, "文件大小不能超过 " + maxMb + "MB");
+        }
+        String resolvedExt = resolveAllowedExtensionFromMeta(target.scene(), extension, contentType);
+        String resolvedContentType = target.scene().getAllowedMimeMap().get(resolvedExt);
+        String safeFilename = sanitizeOriginalFilename(originalFilename, resolvedExt);
+
+        ObjectStorageManager storageManager = requireStorage();
+        String bucket = properties.getMinio().getBucket();
+        storageManager.ensureBucket(bucket);
+
+        String objectKey = target.dir() + "/" + LocalDate.now().format(FileConstant.DATE_DIR_FORMATTER)
+                + "/" + UUID.randomUUID().toString().replace("-", "") + "." + resolvedExt;
+        try (InputStream in = new ByteArrayInputStream(data)) {
+            storageManager.putObject(bucket, objectKey, in, data.length, resolvedContentType);
+        } catch (BusinessException e) {
+            logger.error("上传字节文件到对象存储失败，objectKey={}", objectKey, e);
+            throw e;
+        } catch (Exception e) {
+            logger.error("上传字节文件失败，objectKey={}", objectKey, e);
+            throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "文件上传失败，请稍后重试", e);
+        }
+
+        FileUploadVO vo = new FileUploadVO();
+        vo.setObjectKey(objectKey);
+        vo.setUrl(buildPublicUrl(objectKey));
+        vo.setContentType(resolvedContentType);
+        vo.setSize((long) data.length);
+        vo.setOriginalFilename(safeFilename);
+        return vo;
     }
 
     @Override
@@ -216,6 +262,31 @@ public class MinioFileStorageServiceImpl implements FileStorageService {
         if (contentType != null) {
             for (Map.Entry<String, String> entry : allowedTypes.entrySet()) {
                 if (entry.getValue().equalsIgnoreCase(contentType)) {
+                    return entry.getKey();
+                }
+            }
+        }
+        throw BusinessException.of(ErrorCodeEnum.FILE_TYPE_NOT_SUPPORTED, "不支持的文件类型");
+    }
+
+    private static String resolveAllowedExtensionFromMeta(
+            FileSceneEnum scene,
+            String rawExtension,
+            String rawContentType) {
+        Map<String, String> allowedTypes = scene.getAllowedMimeMap();
+        if (rawExtension != null && !rawExtension.isBlank()) {
+            String ext = rawExtension.trim().toLowerCase(Locale.ROOT);
+            if (ext.startsWith(".")) {
+                ext = ext.substring(1);
+            }
+            if (allowedTypes.containsKey(ext)) {
+                return ext;
+            }
+        }
+        if (rawContentType != null && !rawContentType.isBlank()) {
+            String normalizedMime = rawContentType.split(";")[0].trim().toLowerCase(Locale.ROOT);
+            for (Map.Entry<String, String> entry : allowedTypes.entrySet()) {
+                if (entry.getValue().equalsIgnoreCase(normalizedMime)) {
                     return entry.getKey();
                 }
             }

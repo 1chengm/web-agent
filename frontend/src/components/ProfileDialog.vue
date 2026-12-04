@@ -3,19 +3,48 @@ import { computed, ref, watch } from 'vue';
 import {
   Brain,
   Camera,
+  CheckCircle2,
   ChevronDown,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Link2,
   Loader2,
   LogOut,
+  Mail,
+  ShieldCheck,
   Trash2,
+  Unlink,
   UserRound,
   X,
 } from 'lucide-vue-next';
 import * as userApi from '@/api/user';
 import type { DailyMemoryItem } from '@/api/user';
 import { ApiError } from '@/api/client';
+import GitHubIcon from '@/components/GitHubIcon.vue';
+import { useEmailCountdown } from '@/composables/useEmailCountdown';
 import { useAuthStore } from '@/stores/auth';
+import {
+  getUserDisplayName,
+  getUserInitial,
+  isValidEmail,
+  isValidEmailCode,
+  redirectToExternalUrl,
+} from '@/utils/auth';
 
-const props = defineProps<{ open: boolean }>();
+export type ProfileTab = 'profile' | 'security' | 'memory';
+
+const props = withDefaults(
+  defineProps<{
+    open: boolean;
+    initialTab?: ProfileTab;
+    notice?: string | null;
+  }>(),
+  {
+    initialTab: 'profile',
+    notice: null,
+  },
+);
 
 const emit = defineEmits<{
   (e: 'close'): void;
@@ -24,17 +53,39 @@ const emit = defineEmits<{
 
 const authStore = useAuthStore();
 
-type ProfileTab = 'profile' | 'memory';
 const activeTab = ref<ProfileTab>('profile');
 
-const username = ref('');
+// Tab 1: Basic Profile state
+const nickname = ref('');
 const saving = ref(false);
 const uploading = ref(false);
 const errorMessage = ref<string | null>(null);
 const successMessage = ref<string | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 
-// Long-term memory state (User-level shared across chat / web_app / ppt)
+// Tab 2: Account Security state
+const bindEmailInput = ref('');
+const bindEmailCode = ref('');
+const sendingBindCode = ref(false);
+const bindingEmail = ref(false);
+const emailCountdown = useEmailCountdown();
+const emailSecurityError = ref<string | null>(null);
+const emailSecuritySuccess = ref<string | null>(null);
+
+const oldPassword = ref('');
+const newPassword = ref('');
+const confirmNewPassword = ref('');
+const showPasswords = ref(false);
+const savingPassword = ref(false);
+const passwordError = ref<string | null>(null);
+const passwordSuccess = ref<string | null>(null);
+
+const oauthBusy = ref(false);
+const unbindConfirmOpen = ref(false);
+const oauthError = ref<string | null>(null);
+const oauthSuccess = ref<string | null>(null);
+
+// Tab 3: Long-term memory state (User-level shared across chat / web_app / ppt)
 const memoryLoaded = ref(false);
 const memoryLoading = ref(false);
 const memorySaving = ref(false);
@@ -50,25 +101,54 @@ const memoryError = ref<string | null>(null);
 const memorySuccess = ref<string | null>(null);
 
 const avatarUrl = computed(() => authStore.user?.avatarUrl ?? null);
-const initial = computed(() => (authStore.user?.username?.[0] ?? 'U').toUpperCase());
-const usernameChanged = computed(
-  () => username.value.trim().length > 0 && username.value.trim() !== authStore.user?.username,
+const displayName = computed(() => getUserDisplayName(authStore.user));
+const initial = computed(() => getUserInitial(authStore.user));
+const nicknameChanged = computed(() => {
+  const trimmed = nickname.value.trim();
+  return trimmed.length > 0 && trimmed !== (authStore.user?.nickname ?? '');
+});
+const hasPassword = computed(() => Boolean(authStore.user?.hasPassword));
+const githubBinding = computed(
+  () =>
+    authStore.user?.oauthBindings?.find((b) => b.provider.toUpperCase() === 'GITHUB') ?? null,
 );
 const memoryChanged = computed(() => memoryDraft.value !== memoryOriginal.value);
 const memoryOverLimit = computed(() => memoryDraft.value.length > memoryMaxChars.value);
+
+function resetSecurityState(): void {
+  bindEmailInput.value = '';
+  bindEmailCode.value = '';
+  emailCountdown.stop();
+  emailSecurityError.value = null;
+  emailSecuritySuccess.value = null;
+
+  oldPassword.value = '';
+  newPassword.value = '';
+  confirmNewPassword.value = '';
+  showPasswords.value = false;
+  passwordError.value = null;
+  passwordSuccess.value = null;
+
+  unbindConfirmOpen.value = false;
+  oauthError.value = null;
+  oauthSuccess.value = props.notice ?? null;
+}
 
 watch(
   () => props.open,
   (open) => {
     if (open) {
-      activeTab.value = 'profile';
-      username.value = authStore.user?.username ?? '';
+      activeTab.value = props.initialTab ?? 'profile';
+      nickname.value = authStore.user?.nickname ?? '';
       errorMessage.value = null;
       successMessage.value = null;
       memoryError.value = null;
       memorySuccess.value = null;
       clearConfirmOpen.value = false;
       memoryLoaded.value = false;
+      resetSecurityState();
+    } else {
+      emailCountdown.stop();
     }
   },
   { immediate: true },
@@ -120,19 +200,145 @@ async function handleAvatarSelected(event: Event): Promise<void> {
   }
 }
 
-async function handleSaveUsername(): Promise<void> {
-  if (!usernameChanged.value) return;
+async function handleSaveNickname(): Promise<void> {
+  if (!nicknameChanged.value) return;
   clearFeedback();
+  const trimmed = nickname.value.trim();
+  if (trimmed.length > 64) {
+    errorMessage.value = '昵称长度不能超过 64 个字符';
+    return;
+  }
   saving.value = true;
   try {
-    const updated = await userApi.updateProfile({ username: username.value.trim() });
+    const updated = await userApi.updateProfile({ nickname: trimmed });
     authStore.setUser(updated);
-    username.value = updated.username;
-    successMessage.value = '用户名已更新';
+    nickname.value = updated.nickname;
+    successMessage.value = '昵称已更新';
   } catch (err) {
-    errorMessage.value = describeError(err, '用户名修改失败');
+    errorMessage.value = describeError(err, '昵称修改失败');
   } finally {
     saving.value = false;
+  }
+}
+
+async function handleSendBindEmailCode(): Promise<void> {
+  emailSecurityError.value = null;
+  emailSecuritySuccess.value = null;
+
+  const trimmedEmail = bindEmailInput.value.trim().toLowerCase();
+  if (!isValidEmail(trimmedEmail)) {
+    emailSecurityError.value = '请输入有效的邮箱地址';
+    return;
+  }
+
+  sendingBindCode.value = true;
+  try {
+    const res = await userApi.sendBindEmailCode(trimmedEmail);
+    emailCountdown.start(res.cooldownSeconds || 60);
+    emailSecuritySuccess.value = '验证码已发送，请查收邮件';
+  } catch (err) {
+    emailSecurityError.value = describeError(err, '发送验证码失败');
+  } finally {
+    sendingBindCode.value = false;
+  }
+}
+
+async function handleBindEmail(): Promise<void> {
+  emailSecurityError.value = null;
+  emailSecuritySuccess.value = null;
+
+  const trimmedEmail = bindEmailInput.value.trim().toLowerCase();
+  const trimmedCode = bindEmailCode.value.trim();
+  if (!isValidEmail(trimmedEmail)) {
+    emailSecurityError.value = '请输入有效的邮箱地址';
+    return;
+  }
+  if (!isValidEmailCode(trimmedCode)) {
+    emailSecurityError.value = '请输入 6 位数字验证码';
+    return;
+  }
+
+  const wasBound = Boolean(authStore.user?.email);
+  bindingEmail.value = true;
+  try {
+    const updated = await userApi.bindEmail({ email: trimmedEmail, code: trimmedCode });
+    authStore.setUser(updated);
+    bindEmailInput.value = '';
+    bindEmailCode.value = '';
+    emailCountdown.stop();
+    emailSecuritySuccess.value = wasBound ? '邮箱已更换并完成验证' : '邮箱已绑定并完成验证';
+  } catch (err) {
+    emailSecurityError.value = describeError(err, '邮箱绑定失败');
+  } finally {
+    bindingEmail.value = false;
+  }
+}
+
+async function handleSavePassword(): Promise<void> {
+  passwordError.value = null;
+  passwordSuccess.value = null;
+
+  if (hasPassword.value && !oldPassword.value) {
+    passwordError.value = '请输入当前密码';
+    return;
+  }
+  if (newPassword.value.length < 6 || newPassword.value.length > 128) {
+    passwordError.value = '新密码长度至少为 6 个字符';
+    return;
+  }
+  if (newPassword.value !== confirmNewPassword.value) {
+    passwordError.value = '两次输入的新密码不一致';
+    return;
+  }
+
+  const wasSet = hasPassword.value;
+  savingPassword.value = true;
+  try {
+    const payload = wasSet
+      ? { oldPassword: oldPassword.value, newPassword: newPassword.value }
+      : { newPassword: newPassword.value };
+    const updated = await userApi.updatePassword(payload);
+    authStore.setUser(updated);
+    oldPassword.value = '';
+    newPassword.value = '';
+    confirmNewPassword.value = '';
+    passwordSuccess.value = wasSet ? '密码已更新' : '初始密码已设置';
+  } catch (err) {
+    passwordError.value = describeError(err, wasSet ? '密码修改失败' : '初始密码设置失败');
+  } finally {
+    savingPassword.value = false;
+  }
+}
+
+async function handleBindGitHub(): Promise<void> {
+  if (oauthBusy.value) return;
+  oauthError.value = null;
+  oauthSuccess.value = null;
+  oauthBusy.value = true;
+  try {
+    const res = await userApi.createOAuthBindUrl('github');
+    redirectToExternalUrl(res.authorizeUrl);
+  } catch (err) {
+    oauthError.value = describeError(err, '无法发起 GitHub 绑定');
+    oauthBusy.value = false;
+  }
+}
+
+async function handleConfirmUnbindGitHub(): Promise<void> {
+  if (oauthBusy.value) return;
+  oauthError.value = null;
+  oauthSuccess.value = null;
+  oauthBusy.value = true;
+  try {
+    const updated = await userApi.unbindOAuthProvider('github');
+    authStore.setUser(updated);
+    unbindConfirmOpen.value = false;
+    oauthSuccess.value = '已解绑 GitHub 账号';
+  } catch (err) {
+    oauthError.value = describeError(err, '解绑 GitHub 账号失败');
+    unbindConfirmOpen.value = false;
+  } finally {
+    oauthBusy.value = false;
   }
 }
 
@@ -227,12 +433,12 @@ function formatUpdatedAt(iso?: string | null): string {
 
       <div
         class="relative flex max-h-[86vh] w-full flex-col overflow-hidden rounded-2xl border shadow-2xl transition-[max-width] duration-150 wa-surface"
-        :class="activeTab === 'memory' ? 'max-w-xl' : 'max-w-md'"
+        :class="activeTab === 'profile' ? 'max-w-md' : 'max-w-xl'"
         style="border-color: var(--wa-border)"
       >
         <header class="flex shrink-0 items-center justify-between border-b px-5 py-3.5" style="border-color: var(--wa-border)">
           <div class="flex items-center gap-3">
-            <h2 id="profile-dialog-title" class="visually-hidden">个人主页与长期记忆</h2>
+            <h2 id="profile-dialog-title" class="visually-hidden">个人主页、账号安全与长期记忆</h2>
             <div role="tablist" aria-label="个人主页标签页" class="inline-flex items-center gap-1 rounded-xl p-0.5 wa-subtle">
               <button
                 type="button"
@@ -250,6 +456,24 @@ function formatUpdatedAt(iso?: string | null): string {
               >
                 <UserRound class="h-3.5 w-3.5" aria-hidden="true" />
                 <span>个人主页</span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                data-testid="profile-tab-security"
+                :aria-selected="activeTab === 'security'"
+                class="inline-flex min-h-7.5 items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition"
+                :class="activeTab === 'security' ? 'shadow-2xs wa-surface' : 'hover:opacity-80'"
+                :style="
+                  activeTab === 'security'
+                    ? 'color: var(--wa-text-primary)'
+                    : 'color: var(--wa-text-secondary)'
+                "
+                @click="activeTab = 'security'"
+              >
+                <ShieldCheck class="h-3.5 w-3.5" aria-hidden="true" />
+                <span>账号安全</span>
               </button>
 
               <button
@@ -283,12 +507,12 @@ function formatUpdatedAt(iso?: string | null): string {
           </button>
         </header>
 
-        <!-- Tab 1: Basic Profile (Click Avatar to Upload, Rename, Logout) -->
+        <!-- Tab 1: Basic Profile (Click Avatar to Upload, Nickname Edit, Logout) -->
         <div v-if="activeTab === 'profile'" class="space-y-5 overflow-y-auto px-5 py-5">
           <div class="flex items-center gap-4">
             <button
               type="button"
-              class="group relative flex h-16 w-16 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-indigo-600 to-emerald-500 text-lg font-bold text-white ring-1 ring-black/5"
+              class="group relative flex h-16 w-16 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-[#183153] to-[#0D6E76] text-lg font-bold text-white ring-1 ring-black/5"
               :aria-label="uploading ? '头像上传中' : '点击更换头像'"
               title="点击上传新头像"
               data-testid="profile-avatar-btn"
@@ -307,10 +531,28 @@ function formatUpdatedAt(iso?: string | null): string {
             </button>
 
             <div class="min-w-0 flex-1">
-              <p class="truncate text-base font-semibold" style="color: var(--wa-text-primary)">
-                {{ authStore.user?.username ?? '未登录' }}
+              <p
+                data-testid="profile-display-name"
+                class="truncate text-base font-semibold"
+                style="color: var(--wa-text-primary)"
+              >
+                {{ displayName }}
               </p>
-              <p class="mt-0.5 text-[11.5px]" style="color: var(--wa-text-muted)">
+              <div
+                v-if="authStore.user?.email"
+                data-testid="profile-email-badge"
+                class="mt-1 inline-flex max-w-full items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] wa-subtle"
+                style="border-color: var(--wa-border); color: var(--wa-text-secondary)"
+              >
+                <Mail class="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span class="truncate">{{ authStore.user.email }}</span>
+                <CheckCircle2
+                  v-if="authStore.user.emailVerified"
+                  class="h-3 w-3 shrink-0 text-emerald-500"
+                  aria-label="邮箱已验证"
+                />
+              </div>
+              <p class="mt-1 text-[11.5px]" style="color: var(--wa-text-muted)">
                 点击左侧头像可上传新头像
               </p>
             </div>
@@ -325,30 +567,31 @@ function formatUpdatedAt(iso?: string | null): string {
             />
           </div>
 
-          <!-- Username -->
+          <!-- Nickname -->
           <div class="space-y-1.5">
-            <label for="profile-username" class="text-xs font-medium" style="color: var(--wa-text-secondary)">
-              用户名
+            <label for="profile-nickname" class="text-xs font-medium" style="color: var(--wa-text-secondary)">
+              昵称
             </label>
             <div class="flex items-center gap-2">
               <input
-                id="profile-username"
-                v-model="username"
+                id="profile-nickname"
+                v-model="nickname"
                 type="text"
                 maxlength="64"
-                autocomplete="username"
-                data-testid="profile-username-input"
-                class="min-h-9 min-w-0 flex-1 rounded-lg border px-3 py-1.5 text-sm outline-none transition focus:border-slate-400"
+                autocomplete="nickname"
+                data-testid="profile-nickname-input"
+                placeholder="请输入昵称"
+                class="min-h-9 min-w-0 flex-1 rounded-lg border px-3 py-1.5 text-sm outline-none transition focus:border-[#0D6E76]"
                 style="border-color: var(--wa-border); color: var(--wa-text-primary); background-color: transparent"
-                @keyup.enter="handleSaveUsername"
+                @keyup.enter="handleSaveNickname"
               />
               <button
                 type="button"
                 data-testid="profile-save-btn"
                 class="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50"
                 style="background-color: var(--wa-brand); color: var(--wa-brand-fg)"
-                :disabled="!usernameChanged || saving || uploading"
-                @click="handleSaveUsername"
+                :disabled="!nicknameChanged || saving || uploading"
+                @click="handleSaveNickname"
               >
                 <Loader2 v-if="saving" class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                 <span>保存</span>
@@ -383,7 +626,353 @@ function formatUpdatedAt(iso?: string | null): string {
           </div>
         </div>
 
-        <!-- Tab 2: User-Level Long-Term Memory (MEMORY.md + Daily Archive) -->
+        <!-- Tab 2: Account Security (Email Bind/Rebind, Password Set/Change, GitHub OAuth) -->
+        <div
+          v-else-if="activeTab === 'security'"
+          data-testid="profile-security-panel"
+          class="space-y-4 overflow-y-auto px-5 py-4"
+        >
+          <!-- Section 1: Email Bind / Rebind -->
+          <section
+            data-testid="security-email-section"
+            class="space-y-3 rounded-xl border p-4 wa-subtle"
+            style="border-color: var(--wa-border)"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <Mail class="h-4 w-4 text-[#0D6E76]" aria-hidden="true" />
+                <h3 class="text-xs font-semibold" style="color: var(--wa-text-primary)">
+                  邮箱绑定与换绑
+                </h3>
+              </div>
+              <span
+                v-if="authStore.user?.email && authStore.user?.emailVerified"
+                data-testid="security-email-status"
+                class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
+                style="background-color: var(--wa-emerald-soft); color: var(--wa-emerald-text)"
+              >
+                <CheckCircle2 class="h-3 w-3" aria-hidden="true" />
+                <span>已验证</span>
+              </span>
+              <span
+                v-else
+                data-testid="security-email-status"
+                class="rounded-full border px-2 py-0.5 text-[11px]"
+                style="border-color: var(--wa-border); color: var(--wa-text-muted)"
+              >
+                {{ authStore.user?.email ? '待验证' : '未绑定' }}
+              </span>
+            </div>
+
+            <p class="text-xs" style="color: var(--wa-text-secondary)">
+              当前邮箱：
+              <span class="font-medium" style="color: var(--wa-text-primary)">
+                {{ authStore.user?.email || '尚未绑定邮箱' }}
+              </span>
+            </p>
+
+            <div class="space-y-2">
+              <label for="security-email-input" class="visually-hidden">新邮箱地址</label>
+              <input
+                id="security-email-input"
+                v-model="bindEmailInput"
+                data-testid="security-email-input"
+                type="email"
+                autocomplete="email"
+                :placeholder="authStore.user?.email ? '输入新邮箱地址以换绑' : '输入要绑定的邮箱地址'"
+                class="min-h-9 w-full rounded-lg border px-3 py-1.5 text-xs outline-none transition focus:border-[#0D6E76] wa-surface"
+                style="border-color: var(--wa-border); color: var(--wa-text-primary)"
+              />
+
+              <div class="flex items-center gap-2">
+                <label for="security-email-code-input" class="visually-hidden">邮箱验证码</label>
+                <input
+                  id="security-email-code-input"
+                  v-model="bindEmailCode"
+                  data-testid="security-email-code-input"
+                  type="text"
+                  inputmode="numeric"
+                  maxlength="6"
+                  placeholder="6 位验证码"
+                  class="min-h-9 min-w-0 flex-1 rounded-lg border px-3 py-1.5 text-xs tracking-widest outline-none transition focus:border-[#0D6E76] wa-surface"
+                  style="border-color: var(--wa-border); color: var(--wa-text-primary)"
+                />
+                <button
+                  type="button"
+                  data-testid="security-send-email-code-btn"
+                  :disabled="sendingBindCode || emailCountdown.isCountingDown.value"
+                  class="inline-flex min-h-9 shrink-0 items-center justify-center gap-1 rounded-lg border px-3 py-1.5 text-xs font-medium transition hover:border-[#0D6E76] disabled:cursor-not-allowed disabled:opacity-55 wa-surface"
+                  style="border-color: var(--wa-border); color: var(--wa-text-primary)"
+                  @click="handleSendBindEmailCode"
+                >
+                  <Loader2 v-if="sendingBindCode" class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  <span>
+                    {{
+                      emailCountdown.isCountingDown.value
+                        ? `${emailCountdown.remainingSeconds.value}s 后重发`
+                        : '获取验证码'
+                    }}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="security-bind-email-btn"
+                  :disabled="bindingEmail"
+                  class="inline-flex min-h-9 shrink-0 items-center justify-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-55"
+                  style="background-color: var(--wa-brand); color: var(--wa-brand-fg)"
+                  @click="handleBindEmail"
+                >
+                  <Loader2 v-if="bindingEmail" class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  <span>{{ authStore.user?.email ? '确认换绑' : '绑定邮箱' }}</span>
+                </button>
+              </div>
+            </div>
+
+            <p v-if="emailSecurityError" class="rounded-lg bg-red-500/10 px-3 py-1.5 text-xs text-red-500" role="alert">
+              {{ emailSecurityError }}
+            </p>
+            <p
+              v-if="emailSecuritySuccess"
+              class="rounded-lg bg-emerald-500/10 px-3 py-1.5 text-xs"
+              style="color: var(--wa-emerald-text)"
+              role="status"
+            >
+              {{ emailSecuritySuccess }}
+            </p>
+          </section>
+
+          <!-- Section 2: Password Management -->
+          <section
+            data-testid="security-password-section"
+            class="space-y-3 rounded-xl border p-4 wa-subtle"
+            style="border-color: var(--wa-border)"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <KeyRound class="h-4 w-4 text-[#183153] dark:text-[#63B3ED]" aria-hidden="true" />
+                <h3 class="text-xs font-semibold" style="color: var(--wa-text-primary)">
+                  {{ hasPassword ? '修改密码' : '设置初始密码' }}
+                </h3>
+              </div>
+              <button
+                type="button"
+                class="inline-flex items-center gap-1 text-[11px] transition hover:opacity-80"
+                style="color: var(--wa-text-muted)"
+                @click="showPasswords = !showPasswords"
+              >
+                <EyeOff v-if="showPasswords" class="h-3.5 w-3.5" aria-hidden="true" />
+                <Eye v-else class="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{{ showPasswords ? '隐藏' : '显示' }}</span>
+              </button>
+            </div>
+
+            <p v-if="!hasPassword" class="text-[11.5px]" style="color: var(--wa-text-muted)">
+              当前账号尚未设置密码，设置后可配合已绑定邮箱使用密码登录。
+            </p>
+
+            <div class="space-y-2">
+              <div v-if="hasPassword">
+                <label for="security-old-password" class="visually-hidden">当前密码</label>
+                <input
+                  id="security-old-password"
+                  v-model="oldPassword"
+                  data-testid="security-old-password-input"
+                  :type="showPasswords ? 'text' : 'password'"
+                  autocomplete="current-password"
+                  placeholder="请输入当前密码"
+                  class="min-h-9 w-full rounded-lg border px-3 py-1.5 text-xs outline-none transition focus:border-[#0D6E76] wa-surface"
+                  style="border-color: var(--wa-border); color: var(--wa-text-primary)"
+                />
+              </div>
+
+              <div class="grid gap-2 sm:grid-cols-2">
+                <div>
+                  <label for="security-new-password" class="visually-hidden">新密码</label>
+                  <input
+                    id="security-new-password"
+                    v-model="newPassword"
+                    data-testid="security-new-password-input"
+                    :type="showPasswords ? 'text' : 'password'"
+                    autocomplete="new-password"
+                    placeholder="新密码（至少 6 位）"
+                    class="min-h-9 w-full rounded-lg border px-3 py-1.5 text-xs outline-none transition focus:border-[#0D6E76] wa-surface"
+                    style="border-color: var(--wa-border); color: var(--wa-text-primary)"
+                  />
+                </div>
+                <div>
+                  <label for="security-confirm-password" class="visually-hidden">确认新密码</label>
+                  <input
+                    id="security-confirm-password"
+                    v-model="confirmNewPassword"
+                    data-testid="security-confirm-password-input"
+                    :type="showPasswords ? 'text' : 'password'"
+                    autocomplete="new-password"
+                    placeholder="再次输入新密码"
+                    class="min-h-9 w-full rounded-lg border px-3 py-1.5 text-xs outline-none transition focus:border-[#0D6E76] wa-surface"
+                    style="border-color: var(--wa-border); color: var(--wa-text-primary)"
+                  />
+                </div>
+              </div>
+
+              <div class="flex justify-end">
+                <button
+                  type="button"
+                  data-testid="security-password-submit-btn"
+                  :disabled="savingPassword"
+                  class="inline-flex min-h-8.5 items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-55"
+                  style="background-color: var(--wa-brand); color: var(--wa-brand-fg)"
+                  @click="handleSavePassword"
+                >
+                  <Loader2 v-if="savingPassword" class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  <span>{{ hasPassword ? '更新密码' : '设置密码' }}</span>
+                </button>
+              </div>
+            </div>
+
+            <p v-if="passwordError" class="rounded-lg bg-red-500/10 px-3 py-1.5 text-xs text-red-500" role="alert">
+              {{ passwordError }}
+            </p>
+            <p
+              v-if="passwordSuccess"
+              class="rounded-lg bg-emerald-500/10 px-3 py-1.5 text-xs"
+              style="color: var(--wa-emerald-text)"
+              role="status"
+            >
+              {{ passwordSuccess }}
+            </p>
+          </section>
+
+          <!-- Section 3: Third-Party OAuth Accounts (GitHub) -->
+          <section
+            data-testid="security-oauth-section"
+            class="space-y-3 rounded-xl border p-4 wa-subtle"
+            style="border-color: var(--wa-border)"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <GitHubIcon class="h-4 w-4" />
+                <h3 class="text-xs font-semibold" style="color: var(--wa-text-primary)">
+                  第三方账号（GitHub）
+                </h3>
+              </div>
+              <span
+                v-if="githubBinding"
+                class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
+                style="background-color: var(--wa-emerald-soft); color: var(--wa-emerald-text)"
+              >
+                <CheckCircle2 class="h-3 w-3" aria-hidden="true" />
+                <span>已绑定</span>
+              </span>
+              <span
+                v-else
+                class="rounded-full border px-2 py-0.5 text-[11px]"
+                style="border-color: var(--wa-border); color: var(--wa-text-muted)"
+              >
+                未绑定
+              </span>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div v-if="githubBinding" class="flex min-w-0 items-center gap-2.5">
+                <img
+                  v-if="githubBinding.providerAvatar"
+                  :src="githubBinding.providerAvatar"
+                  alt="GitHub 头像"
+                  class="h-8 w-8 shrink-0 rounded-full border object-cover"
+                  style="border-color: var(--wa-border)"
+                />
+                <div class="min-w-0">
+                  <p class="truncate text-xs font-semibold" style="color: var(--wa-text-primary)">
+                    {{ githubBinding.providerNickname || githubBinding.providerUsername || 'GitHub 用户' }}
+                  </p>
+                  <p
+                    v-if="githubBinding.providerUsername"
+                    class="truncate text-[11px]"
+                    style="color: var(--wa-text-muted)"
+                  >
+                    @{{ githubBinding.providerUsername }}
+                  </p>
+                </div>
+              </div>
+              <p v-else class="text-xs" style="color: var(--wa-text-secondary)">
+                绑定 GitHub 账号后，可使用 GitHub 一键快捷登录。
+              </p>
+
+              <div class="flex shrink-0 items-center gap-2">
+                <template v-if="githubBinding">
+                  <template v-if="!unbindConfirmOpen">
+                    <button
+                      type="button"
+                      data-testid="security-github-unbind-btn"
+                      :disabled="oauthBusy"
+                      class="inline-flex min-h-8 items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition hover:border-red-500/40 hover:text-red-500 disabled:opacity-55 wa-surface"
+                      style="border-color: var(--wa-border); color: var(--wa-text-secondary)"
+                      @click="unbindConfirmOpen = true; oauthError = null; oauthSuccess = null"
+                    >
+                      <Unlink class="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>解绑</span>
+                    </button>
+                  </template>
+                  <template v-else>
+                    <button
+                      type="button"
+                      data-testid="security-github-unbind-confirm-btn"
+                      :disabled="oauthBusy"
+                      class="inline-flex min-h-8 items-center gap-1 rounded-lg bg-red-600 px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-red-700 disabled:opacity-55"
+                      @click="handleConfirmUnbindGitHub"
+                    >
+                      <Loader2 v-if="oauthBusy" class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      <span>确认解绑</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="security-github-unbind-cancel-btn"
+                      :disabled="oauthBusy"
+                      class="inline-flex min-h-8 items-center rounded-lg border px-2.5 py-1 text-xs transition wa-surface"
+                      style="border-color: var(--wa-border); color: var(--wa-text-secondary)"
+                      @click="unbindConfirmOpen = false"
+                    >
+                      <span>取消</span>
+                    </button>
+                  </template>
+                </template>
+                <button
+                  v-else
+                  type="button"
+                  data-testid="security-github-bind-btn"
+                  :disabled="oauthBusy"
+                  class="inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-3 py-1 text-xs font-medium transition hover:border-[#0D6E76] disabled:opacity-55 wa-surface"
+                  style="border-color: var(--wa-border); color: var(--wa-text-primary)"
+                  @click="handleBindGitHub"
+                >
+                  <Loader2 v-if="oauthBusy" class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  <Link2 v-else class="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>绑定 GitHub</span>
+                </button>
+              </div>
+            </div>
+
+            <p
+              v-if="oauthError"
+              data-testid="security-oauth-error"
+              class="rounded-lg bg-red-500/10 px-3 py-1.5 text-xs text-red-500"
+              role="alert"
+            >
+              {{ oauthError }}
+            </p>
+            <p
+              v-if="oauthSuccess"
+              data-testid="security-oauth-success"
+              class="rounded-lg bg-emerald-500/10 px-3 py-1.5 text-xs"
+              style="color: var(--wa-emerald-text)"
+              role="status"
+            >
+              {{ oauthSuccess }}
+            </p>
+          </section>
+        </div>
+
+        <!-- Tab 3: User-Level Long-Term Memory (MEMORY.md + Daily Archive) -->
         <div v-else class="flex min-h-0 flex-1 flex-col space-y-4 overflow-y-auto px-5 py-4">
           <div class="space-y-1">
             <div class="flex items-center justify-between gap-2">

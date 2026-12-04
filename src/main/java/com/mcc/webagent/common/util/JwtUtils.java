@@ -40,11 +40,6 @@ public class JwtUtils {
     private static final Logger logger = LoggerFactory.getLogger(JwtUtils.class);
 
     /**
-     * JWT 载荷中存放用户名的自定义声明键。
-     */
-    private static final String CLAIM_USERNAME = "username";
-
-    /**
      * HS256 签名密钥最小字节长度（256 bit）。
      */
     private static final int MIN_HMAC_KEY_BYTES = 32;
@@ -66,13 +61,12 @@ public class JwtUtils {
     }
 
     /**
-     * 签发带 HS256 签名的无状态 JWT 令牌（包含 {@code sub}、{@code username}、{@code jti}、{@code iat}、{@code exp}）。
+     * 签发带 HS256 签名的无状态 JWT 令牌（仅包含标准 {@code sub}、{@code jti}、{@code iat}、{@code exp}）。
      *
-     * @param userId   用户主键 ID
-     * @param username 登录用户名
+     * @param userId 用户主键 ID
      * @return 签名后的 JWT 字符串
      */
-    public String generateToken(Long userId, String username) {
+    public String generateToken(Long userId) {
         String jti = UUID.randomUUID().toString();
         long ttl = getTtlSeconds();
         Instant now = Instant.now();
@@ -81,7 +75,6 @@ public class JwtUtils {
         return Jwts.builder()
                 .id(jti)
                 .subject(String.valueOf(userId))
-                .claim(CLAIM_USERNAME, username != null ? username : "")
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(exp))
                 .signWith(getOrInitSecretKey(), Jwts.SIG.HS256)

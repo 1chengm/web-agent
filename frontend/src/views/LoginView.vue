@@ -8,25 +8,59 @@ import {
   Eye,
   EyeOff,
   GitFork,
+  KeyRound,
   Loader2,
+  Mail,
   Presentation,
 } from 'lucide-vue-next';
+import * as authApi from '@/api/auth';
+import { ApiError } from '@/api/client';
 import BrandLogo from '@/components/BrandLogo.vue';
+import GitHubIcon from '@/components/GitHubIcon.vue';
 import IcpFooter from '@/components/IcpFooter.vue';
 import ThemeToggle from '@/components/ThemeToggle.vue';
+import { useEmailCountdown } from '@/composables/useEmailCountdown';
 import { useAuthStore } from '@/stores/auth';
+import {
+  isValidEmail,
+  isValidEmailCode,
+  redirectToExternalUrl,
+  safeRedirect,
+} from '@/utils/auth';
+
+type LoginTab = 'password' | 'email-code';
 
 const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
 
-const username = ref('');
+const activeTab = ref<LoginTab>('password');
+
+// Password login state
+const account = ref('');
 const password = ref('');
 const showPassword = ref(false);
+
+// Email-code login state
+const codeEmail = ref('');
+const emailCode = ref('');
+const sendingCode = ref(false);
+const codeSentNotice = ref<string | null>(null);
+const countdown = useEmailCountdown();
+
+// OAuth & error state
+const oauthLoading = ref(false);
 const localError = ref<string | null>(null);
 
 const justRegistered = computed(() => route.query.registered === '1');
-const displayError = computed(() => localError.value ?? authStore.error);
+const justResetPassword = computed(() => route.query.reset === '1');
+const oauthErrorQuery = computed(() => {
+  const err = route.query.oauthError;
+  return typeof err === 'string' && err.trim().length > 0 ? err.trim() : null;
+});
+const displayError = computed(
+  () => localError.value ?? authStore.error ?? oauthErrorQuery.value,
+);
 
 const capabilities = [
   {
@@ -62,41 +96,105 @@ onMounted(() => {
   authStore.error = null;
 });
 
-function safeRedirect(target: unknown): string {
-  if (typeof target !== 'string') return '/';
-  if (/[\u0000-\u001f\u007f\\]/.test(target) || !/^\/(?![/\\])/.test(target)) {
-    return '/';
+function switchTab(tab: LoginTab): void {
+  if (activeTab.value === tab) return;
+  activeTab.value = tab;
+  localError.value = null;
+  authStore.error = null;
+  codeSentNotice.value = null;
+}
+
+function describeError(err: unknown, fallback: string): string {
+  if (err instanceof ApiError) return err.message;
+  if (err instanceof Error) return err.message;
+  return fallback;
+}
+
+async function handleSendLoginCode(): Promise<void> {
+  localError.value = null;
+  authStore.error = null;
+  codeSentNotice.value = null;
+
+  const trimmedEmail = codeEmail.value.trim().toLowerCase();
+  if (!isValidEmail(trimmedEmail)) {
+    localError.value = '请输入有效的邮箱地址';
+    return;
   }
+
+  sendingCode.value = true;
   try {
-    const parsed = new URL(target, 'http://localhost');
-    if (
-      parsed.origin !== 'http://localhost' ||
-      !/^\/(?![/\\])/.test(parsed.pathname)
-    ) {
-      return '/';
-    }
-    return target;
-  } catch {
-    return '/';
+    const res = await authApi.sendEmailCode({
+      email: trimmedEmail,
+      purpose: 'LOGIN',
+    });
+    countdown.start(res.cooldownSeconds || 60);
+    codeSentNotice.value = '验证码已发送，请查收邮件。';
+  } catch (err) {
+    localError.value = describeError(err, '验证码发送失败，请稍后重试');
+  } finally {
+    sendingCode.value = false;
   }
 }
 
 async function handleSubmit(): Promise<void> {
   localError.value = null;
-  const trimmedUsername = username.value.trim();
-  if (!trimmedUsername || !password.value) {
-    localError.value = '请输入用户名和密码';
+  authStore.error = null;
+
+  if (activeTab.value === 'password') {
+    const trimmedAccount = account.value.trim();
+    if (!trimmedAccount || !password.value) {
+      localError.value = '请输入邮箱和密码';
+      return;
+    }
+
+    try {
+      await authStore.login({
+        account: trimmedAccount,
+        password: password.value,
+      });
+      await router.replace(safeRedirect(route.query.redirect));
+    } catch {
+      // Error is captured in authStore.error
+    }
+    return;
+  }
+
+  const trimmedEmail = codeEmail.value.trim().toLowerCase();
+  const trimmedCode = emailCode.value.trim();
+  if (!isValidEmail(trimmedEmail)) {
+    localError.value = '请输入有效的邮箱地址';
+    return;
+  }
+  if (!isValidEmailCode(trimmedCode)) {
+    localError.value = '请输入 6 位数字验证码';
     return;
   }
 
   try {
-    await authStore.login({
-      username: trimmedUsername,
-      password: password.value,
+    await authStore.loginWithEmailCode({
+      email: trimmedEmail,
+      code: trimmedCode,
     });
     await router.replace(safeRedirect(route.query.redirect));
   } catch {
-    // Error is captured in authStore.error
+    // Error is captured in authStore.error (including 404 "该邮箱尚未注册")
+  }
+}
+
+async function handleGitHubLogin(): Promise<void> {
+  if (oauthLoading.value) return;
+  localError.value = null;
+  authStore.error = null;
+  oauthLoading.value = true;
+  try {
+    const res = await authApi.fetchOAuthAuthorizeUrl(
+      'github',
+      safeRedirect(route.query.redirect),
+    );
+    redirectToExternalUrl(res.authorizeUrl);
+  } catch (err) {
+    localError.value = describeError(err, '无法发起 GitHub 登录，请稍后重试');
+    oauthLoading.value = false;
   }
 }
 </script>
@@ -129,212 +227,394 @@ async function handleSubmit(): Promise<void> {
 
     <div class="relative z-10 mx-auto flex w-full max-w-6xl flex-1 items-center">
       <div class="grid w-full items-center gap-10 lg:grid-cols-12 lg:gap-12">
-      <!-- Left Editorial Showcase Column (Desktop) -->
-      <section class="hidden flex-col justify-between space-y-8 pr-2 lg:col-span-7 lg:flex">
-        <div class="wa-stagger-1 space-y-5">
-          <!-- Brand Eyebrow Pill -->
-          <div class="inline-flex items-center gap-2.5 rounded-full border px-3.5 py-1.5 text-xs font-medium shadow-2xs wa-surface">
-            <span class="wa-epsilon-serif text-sm leading-none font-bold text-[#0D6E76] dark:text-[#38B2AC]">
-              Ε · ε
-            </span>
-            <span class="h-3 w-px" style="background-color: var(--wa-border-strong)" aria-hidden="true" />
-            <span style="color: var(--wa-text-secondary)">Epsilon 伊普西隆 · 以微见著，把灵感变成作品</span>
-          </div>
-
-          <h2
-            class="text-[36px] leading-[1.18] font-bold tracking-tight xl:text-[42px]"
-            style="color: var(--wa-text-primary)"
-          >
-            从一念微光，到
-            <span class="bg-gradient-to-r from-[#183153] via-[#0D6E76] to-[#B53E24] bg-clip-text text-transparent dark:from-[#63B3ED] dark:via-[#4FD1C5] dark:to-[#F6AD55]">
-              完整可交付的作品
-            </span>
-          </h2>
-
-          <p
-            class="max-w-xl text-[15px] leading-relaxed"
-            style="color: var(--wa-text-secondary)"
-          >
-            在数学与设计中，<span class="wa-epsilon-serif font-semibold" style="color: var(--wa-text-primary)">ε</span> 代表最初的一点精准增量。Epsilon 将你的每一次构思自然延展为深度对话、可交互网页与精良演示文稿——想到即可见，微调即成型。
-          </p>
-        </div>
-
-        <!-- Three Core Product Capabilities -->
-        <div class="wa-stagger-2 grid gap-3.5 sm:grid-cols-3">
-          <div
-            v-for="item in capabilities"
-            :key="item.index"
-            class="group relative flex flex-col justify-between overflow-hidden rounded-2xl border p-4 shadow-2xs transition duration-200 hover:-translate-y-0.5 hover:shadow-md wa-elevated"
-          >
-            <!-- Top micro accent edge -->
-            <span
-              class="absolute top-0 left-4 h-[2.5px] w-10 rounded-b-full opacity-80 transition-all duration-200 group-hover:w-16"
-              :style="{ backgroundColor: item.accentDot }"
-              aria-hidden="true"
-            />
-
-            <div>
-              <div class="mb-3 flex items-center justify-between">
-                <div
-                  class="inline-flex h-9 w-9 items-center justify-center rounded-xl"
-                  :style="{ backgroundColor: item.accentBg, color: item.accentColor }"
-                >
-                  <component :is="item.icon" class="h-4.5 w-4.5 dark:brightness-150" aria-hidden="true" />
-                </div>
-                <span class="font-mono text-[11px] font-semibold opacity-55" style="color: var(--wa-text-muted)">
-                  {{ item.index }}
-                </span>
-              </div>
-
-              <h3 class="text-[13.5px] font-semibold tracking-tight" style="color: var(--wa-text-primary)">
-                {{ item.title }}
-              </h3>
-              <p class="mt-1.5 text-[12px] leading-relaxed" style="color: var(--wa-text-secondary)">
-                {{ item.desc }}
-              </p>
+        <!-- Left Editorial Showcase Column (Desktop) -->
+        <section class="hidden flex-col justify-between space-y-8 pr-2 lg:col-span-7 lg:flex">
+          <div class="wa-stagger-1 space-y-5">
+            <!-- Brand Eyebrow Pill -->
+            <div class="inline-flex items-center gap-2.5 rounded-full border px-3.5 py-1.5 text-xs font-medium shadow-2xs wa-surface">
+              <span class="wa-epsilon-serif text-sm leading-none font-bold text-[#0D6E76] dark:text-[#38B2AC]">
+                Ε · ε
+              </span>
+              <span class="h-3 w-px" style="background-color: var(--wa-border-strong)" aria-hidden="true" />
+              <span style="color: var(--wa-text-secondary)">Epsilon 伊普西隆 · 以微见著，把灵感变成作品</span>
             </div>
-          </div>
-        </div>
 
-        <!-- Bottom Human-Centric Product Promise -->
-        <div class="wa-stagger-3 flex items-center gap-3 pt-1 text-xs" style="color: var(--wa-text-muted)">
-          <span class="inline-flex items-center gap-1" aria-hidden="true">
-            <span class="h-2 w-2 rounded-[2px] bg-[#183153]" />
-            <span class="h-2 w-2 rounded-[2px] bg-[#0D6E76]" />
-            <span class="h-2 w-2 rounded-[2px] bg-[#EAB028]" />
-            <span class="h-2 w-2 rounded-[2px] bg-[#B53E24]" />
-          </span>
-          <span>一处工作台 · 对话、网页与演示文稿同频协作，让创意顺畅落地</span>
-        </div>
-      </section>
+            <h2
+              class="text-[36px] leading-[1.18] font-bold tracking-tight xl:text-[42px]"
+              style="color: var(--wa-text-primary)"
+            >
+              从一念微光，到
+              <span class="bg-gradient-to-r from-[#183153] via-[#0D6E76] to-[#B53E24] bg-clip-text text-transparent dark:from-[#63B3ED] dark:via-[#4FD1C5] dark:to-[#F6AD55]">
+                完整可交付的作品
+              </span>
+            </h2>
 
-      <!-- Right Auth Form Card -->
-      <div class="wa-stagger-2 mx-auto w-full max-w-md lg:col-span-5">
-        <div class="relative overflow-hidden rounded-3xl border p-7 shadow-xl shadow-slate-900/[0.06] sm:p-8 wa-elevated">
-          <!-- Four-tone Epsilon Signature Bar -->
-          <div class="absolute top-0 right-0 left-0 flex h-1" aria-hidden="true">
-            <span class="flex-1 bg-[#183153]" />
-            <span class="flex-1 bg-[#0D6E76]" />
-            <span class="flex-1 bg-[#EAB028]" />
-            <span class="flex-1 bg-[#B53E24]" />
+            <p
+              class="max-w-xl text-[15px] leading-relaxed"
+              style="color: var(--wa-text-secondary)"
+            >
+              在数学与设计中，<span class="wa-epsilon-serif font-semibold" style="color: var(--wa-text-primary)">ε</span> 代表最初的一点精准增量。Epsilon 将你的每一次构思自然延展为深度对话、可交互网页与精良演示文稿——想到即可见，微调即成型。
+            </p>
           </div>
 
-          <div class="mb-6 flex items-center gap-3.5 pt-1">
-            <BrandLogo size-class="h-11 w-11 rounded-2xl shadow-md" />
-            <div>
-              <h1 class="text-xl font-bold tracking-tight" style="color: var(--wa-text-primary)">
-                登录 Epsilon
-              </h1>
-              <p class="mt-0.5 text-xs sm:text-sm" style="color: var(--wa-text-secondary)">
-                你的全能创意与构建工作台
-              </p>
-            </div>
-          </div>
-
-          <div
-            v-if="justRegistered"
-            role="status"
-            class="mb-4 flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-sm text-emerald-700 dark:text-emerald-300 wa-enter"
-          >
-            <CheckCircle2 class="h-4 w-4 shrink-0 text-emerald-500" aria-hidden="true" />
-            <span>注册成功，请登录您的账号。</span>
-          </div>
-
-          <div
-            v-if="displayError"
-            id="login-error-alert"
-            role="alert"
-            class="mb-4 flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-sm text-red-600 dark:text-red-300 wa-enter"
-          >
-            <AlertCircle class="h-4 w-4 shrink-0 text-red-500" aria-hidden="true" />
-            <span>{{ displayError }}</span>
-          </div>
-
-          <form class="space-y-4" novalidate @submit.prevent="handleSubmit">
-            <div>
-              <label
-                for="login-username"
-                class="mb-1.5 block text-sm font-medium"
-                style="color: var(--wa-text-primary)"
-              >
-                用户名
-              </label>
-              <input
-                id="login-username"
-                v-model="username"
-                name="username"
-                type="text"
-                autocomplete="username"
-                spellcheck="false"
-                autocorrect="off"
-                autocapitalize="none"
-                enterkeyhint="next"
-                aria-required="true"
-                :aria-invalid="Boolean(displayError)"
-                :aria-describedby="displayError ? 'login-error-alert' : undefined"
-                placeholder="请输入用户名"
-                class="w-full rounded-xl border px-3.5 py-2.5 text-sm transition focus:border-[#0D6E76] wa-surface"
+          <!-- Three Core Product Capabilities -->
+          <div class="wa-stagger-2 grid gap-3.5 sm:grid-cols-3">
+            <div
+              v-for="item in capabilities"
+              :key="item.index"
+              class="group relative flex flex-col justify-between overflow-hidden rounded-2xl border p-4 shadow-2xs transition duration-200 hover:-translate-y-0.5 hover:shadow-md wa-elevated"
+            >
+              <span
+                class="absolute top-0 left-4 h-[2.5px] w-10 rounded-b-full opacity-80 transition-all duration-200 group-hover:w-16"
+                :style="{ backgroundColor: item.accentDot }"
+                aria-hidden="true"
               />
+
+              <div>
+                <div class="mb-3 flex items-center justify-between">
+                  <div
+                    class="inline-flex h-9 w-9 items-center justify-center rounded-xl"
+                    :style="{ backgroundColor: item.accentBg, color: item.accentColor }"
+                  >
+                    <component :is="item.icon" class="h-4.5 w-4.5 dark:brightness-150" aria-hidden="true" />
+                  </div>
+                  <span class="font-mono text-[11px] font-semibold opacity-55" style="color: var(--wa-text-muted)">
+                    {{ item.index }}
+                  </span>
+                </div>
+
+                <h3 class="text-[13.5px] font-semibold tracking-tight" style="color: var(--wa-text-primary)">
+                  {{ item.title }}
+                </h3>
+                <p class="mt-1.5 text-[12px] leading-relaxed" style="color: var(--wa-text-secondary)">
+                  {{ item.desc }}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Bottom Human-Centric Product Promise -->
+          <div class="wa-stagger-3 flex items-center gap-3 pt-1 text-xs" style="color: var(--wa-text-muted)">
+            <span class="inline-flex items-center gap-1" aria-hidden="true">
+              <span class="h-2 w-2 rounded-[2px] bg-[#183153]" />
+              <span class="h-2 w-2 rounded-[2px] bg-[#0D6E76]" />
+              <span class="h-2 w-2 rounded-[2px] bg-[#EAB028]" />
+              <span class="h-2 w-2 rounded-[2px] bg-[#B53E24]" />
+            </span>
+            <span>一处工作台 · 对话、网页与演示文稿同频协作，让创意顺畅落地</span>
+          </div>
+        </section>
+
+        <!-- Right Auth Form Card -->
+        <div class="wa-stagger-2 mx-auto w-full max-w-md lg:col-span-5">
+          <div class="relative overflow-hidden rounded-3xl border p-7 shadow-xl shadow-slate-900/[0.06] sm:p-8 wa-elevated">
+            <!-- Four-tone Epsilon Signature Bar -->
+            <div class="absolute top-0 right-0 left-0 flex h-1" aria-hidden="true">
+              <span class="flex-1 bg-[#183153]" />
+              <span class="flex-1 bg-[#0D6E76]" />
+              <span class="flex-1 bg-[#EAB028]" />
+              <span class="flex-1 bg-[#B53E24]" />
             </div>
 
-            <div>
-              <label
-                for="login-password"
-                class="mb-1.5 block text-sm font-medium"
-                style="color: var(--wa-text-primary)"
-              >
-                密码
-              </label>
-              <div class="relative flex items-center">
-                <input
-                  id="login-password"
-                  v-model="password"
-                  name="password"
-                  :type="showPassword ? 'text' : 'password'"
-                  autocomplete="current-password"
-                  enterkeyhint="done"
-                  aria-required="true"
-                  :aria-invalid="Boolean(displayError)"
-                  :aria-describedby="displayError ? 'login-error-alert' : undefined"
-                  placeholder="请输入密码"
-                  class="w-full rounded-xl border py-2.5 pr-10 pl-3.5 text-sm transition focus:border-[#0D6E76] wa-surface"
-                />
-                <button
-                  type="button"
-                  :aria-label="showPassword ? '隐藏密码' : '显示密码'"
-                  :aria-pressed="showPassword"
-                  class="absolute right-2 inline-flex h-7 w-7 items-center justify-center rounded-lg transition hover:opacity-80"
-                  style="color: var(--wa-text-muted)"
-                  @click="showPassword = !showPassword"
-                >
-                  <EyeOff v-if="showPassword" class="h-4 w-4" aria-hidden="true" />
-                  <Eye v-else class="h-4 w-4" aria-hidden="true" />
-                </button>
+            <div class="mb-5 flex items-center gap-3.5 pt-1">
+              <BrandLogo size-class="h-11 w-11 rounded-2xl shadow-md" />
+              <div>
+                <h1 class="text-xl font-bold tracking-tight" style="color: var(--wa-text-primary)">
+                  登录 Epsilon
+                </h1>
+                <p class="mt-0.5 text-xs sm:text-sm" style="color: var(--wa-text-secondary)">
+                  你的全能创意与构建工作台
+                </p>
               </div>
+            </div>
+
+            <!-- Login Mode Tabs -->
+            <div
+              role="tablist"
+              aria-label="登录方式"
+              class="mb-5 grid grid-cols-2 gap-1 rounded-xl p-1 wa-subtle"
+            >
+              <button
+                type="button"
+                role="tab"
+                data-testid="login-tab-password"
+                :aria-selected="activeTab === 'password'"
+                class="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition"
+                :class="activeTab === 'password' ? 'shadow-2xs wa-surface' : 'hover:opacity-80'"
+                :style="
+                  activeTab === 'password'
+                    ? 'color: var(--wa-text-primary)'
+                    : 'color: var(--wa-text-secondary)'
+                "
+                @click="switchTab('password')"
+              >
+                <KeyRound class="h-3.5 w-3.5" aria-hidden="true" />
+                <span>密码登录</span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                data-testid="login-tab-email-code"
+                :aria-selected="activeTab === 'email-code'"
+                class="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition"
+                :class="activeTab === 'email-code' ? 'shadow-2xs wa-surface' : 'hover:opacity-80'"
+                :style="
+                  activeTab === 'email-code'
+                    ? 'color: var(--wa-text-primary)'
+                    : 'color: var(--wa-text-secondary)'
+                "
+                @click="switchTab('email-code')"
+              >
+                <Mail class="h-3.5 w-3.5" aria-hidden="true" />
+                <span>验证码登录</span>
+              </button>
+            </div>
+
+            <div
+              v-if="justRegistered"
+              role="status"
+              data-testid="login-registered-banner"
+              class="mb-4 flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-sm text-emerald-700 dark:text-emerald-300 wa-enter"
+            >
+              <CheckCircle2 class="h-4 w-4 shrink-0 text-emerald-500" aria-hidden="true" />
+              <span>注册成功，请登录您的账号。</span>
+            </div>
+
+            <div
+              v-if="justResetPassword"
+              role="status"
+              data-testid="login-reset-banner"
+              class="mb-4 flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-sm text-emerald-700 dark:text-emerald-300 wa-enter"
+            >
+              <CheckCircle2 class="h-4 w-4 shrink-0 text-emerald-500" aria-hidden="true" />
+              <span>密码已重置，请使用新密码登录。</span>
+            </div>
+
+            <div
+              v-if="codeSentNotice && !displayError"
+              role="status"
+              data-testid="login-code-sent-banner"
+              class="mb-4 flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-sm text-emerald-700 dark:text-emerald-300 wa-enter"
+            >
+              <CheckCircle2 class="h-4 w-4 shrink-0 text-emerald-500" aria-hidden="true" />
+              <span>{{ codeSentNotice }}</span>
+            </div>
+
+            <div
+              v-if="displayError"
+              id="login-error-alert"
+              role="alert"
+              class="mb-4 flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-sm text-red-600 dark:text-red-300 wa-enter"
+            >
+              <AlertCircle class="h-4 w-4 shrink-0 text-red-500" aria-hidden="true" />
+              <span>{{ displayError }}</span>
+            </div>
+
+            <form class="space-y-4" novalidate @submit.prevent="handleSubmit">
+              <template v-if="activeTab === 'password'">
+                <div>
+                  <label
+                    for="login-account"
+                    class="mb-1.5 block text-sm font-medium"
+                    style="color: var(--wa-text-primary)"
+                  >
+                    邮箱账号
+                  </label>
+                  <input
+                    id="login-account"
+                    v-model="account"
+                    data-testid="login-account-input"
+                    name="account"
+                    type="email"
+                    autocomplete="email"
+                    spellcheck="false"
+                    autocorrect="off"
+                    autocapitalize="none"
+                    enterkeyhint="next"
+                    aria-required="true"
+                    :aria-invalid="Boolean(displayError)"
+                    :aria-describedby="displayError ? 'login-error-alert' : undefined"
+                    placeholder="请输入注册邮箱"
+                    class="w-full rounded-xl border px-3.5 py-2.5 text-sm transition focus:border-[#0D6E76] wa-surface"
+                  />
+                </div>
+
+                <div>
+                  <div class="mb-1.5 flex items-center justify-between">
+                    <label
+                      for="login-password"
+                      class="block text-sm font-medium"
+                      style="color: var(--wa-text-primary)"
+                    >
+                      密码
+                    </label>
+                    <RouterLink
+                      to="/forgot-password"
+                      data-testid="forgot-password-link"
+                      class="text-xs font-medium underline-offset-4 transition hover:underline"
+                      style="color: var(--wa-text-secondary)"
+                    >
+                      忘记密码？
+                    </RouterLink>
+                  </div>
+                  <div class="relative flex items-center">
+                    <input
+                      id="login-password"
+                      v-model="password"
+                      data-testid="login-password-input"
+                      name="password"
+                      :type="showPassword ? 'text' : 'password'"
+                      autocomplete="current-password"
+                      enterkeyhint="done"
+                      aria-required="true"
+                      :aria-invalid="Boolean(displayError)"
+                      :aria-describedby="displayError ? 'login-error-alert' : undefined"
+                      placeholder="请输入密码"
+                      class="w-full rounded-xl border py-2.5 pr-10 pl-3.5 text-sm transition focus:border-[#0D6E76] wa-surface"
+                    />
+                    <button
+                      type="button"
+                      :aria-label="showPassword ? '隐藏密码' : '显示密码'"
+                      :aria-pressed="showPassword"
+                      class="absolute right-2 inline-flex h-7 w-7 items-center justify-center rounded-lg transition hover:opacity-80"
+                      style="color: var(--wa-text-muted)"
+                      @click="showPassword = !showPassword"
+                    >
+                      <EyeOff v-if="showPassword" class="h-4 w-4" aria-hidden="true" />
+                      <Eye v-else class="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+              </template>
+
+              <template v-else>
+                <div>
+                  <label
+                    for="login-email"
+                    class="mb-1.5 block text-sm font-medium"
+                    style="color: var(--wa-text-primary)"
+                  >
+                    邮箱地址
+                  </label>
+                  <input
+                    id="login-email"
+                    v-model="codeEmail"
+                    data-testid="login-email-input"
+                    name="email"
+                    type="email"
+                    autocomplete="email"
+                    spellcheck="false"
+                    autocorrect="off"
+                    autocapitalize="none"
+                    enterkeyhint="next"
+                    aria-required="true"
+                    :aria-invalid="Boolean(displayError)"
+                    :aria-describedby="displayError ? 'login-error-alert' : undefined"
+                    placeholder="请输入已注册的邮箱"
+                    class="w-full rounded-xl border px-3.5 py-2.5 text-sm transition focus:border-[#0D6E76] wa-surface"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    for="login-code"
+                    class="mb-1.5 block text-sm font-medium"
+                    style="color: var(--wa-text-primary)"
+                  >
+                    邮箱验证码
+                  </label>
+                  <div class="flex items-center gap-2">
+                    <input
+                      id="login-code"
+                      v-model="emailCode"
+                      data-testid="login-code-input"
+                      name="code"
+                      type="text"
+                      inputmode="numeric"
+                      autocomplete="one-time-code"
+                      maxlength="6"
+                      enterkeyhint="done"
+                      aria-required="true"
+                      :aria-invalid="Boolean(displayError)"
+                      :aria-describedby="displayError ? 'login-error-alert' : undefined"
+                      placeholder="6 位数字验证码"
+                      class="min-w-0 flex-1 rounded-xl border px-3.5 py-2.5 text-sm tracking-widest transition focus:border-[#0D6E76] wa-surface"
+                    />
+                    <button
+                      type="button"
+                      data-testid="login-send-code-btn"
+                      :disabled="sendingCode || countdown.isCountingDown.value"
+                      class="inline-flex min-h-10.5 shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition hover:border-[#0D6E76] disabled:cursor-not-allowed disabled:opacity-55 wa-surface"
+                      style="color: var(--wa-text-primary)"
+                      @click="handleSendLoginCode"
+                    >
+                      <Loader2 v-if="sendingCode" class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      <span>
+                        {{
+                          countdown.isCountingDown.value
+                            ? `${countdown.remainingSeconds.value}s 后重发`
+                            : sendingCode
+                              ? '发送中...'
+                              : '获取验证码'
+                        }}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              </template>
+
+              <button
+                type="submit"
+                data-testid="login-submit-btn"
+                :disabled="authStore.loading || oauthLoading"
+                class="mt-2 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#183153] via-[#0D6E76] to-[#0D6E76] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <Loader2 v-if="authStore.loading" class="h-4 w-4 animate-spin" aria-hidden="true" />
+                <span>
+                  {{
+                    authStore.loading
+                      ? '登录中...'
+                      : activeTab === 'password'
+                        ? '进入工作台'
+                        : '验证并登录'
+                  }}
+                </span>
+              </button>
+            </form>
+
+            <!-- OAuth Divider & GitHub Login -->
+            <div class="my-5 flex items-center gap-3">
+              <span class="h-px flex-1" style="background-color: var(--wa-border)" aria-hidden="true" />
+              <span class="text-xs" style="color: var(--wa-text-muted)">或使用第三方账号</span>
+              <span class="h-px flex-1" style="background-color: var(--wa-border)" aria-hidden="true" />
             </div>
 
             <button
-              type="submit"
-              :disabled="authStore.loading"
-              class="mt-2 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#183153] via-[#0D6E76] to-[#0D6E76] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              <Loader2 v-if="authStore.loading" class="h-4 w-4 animate-spin" aria-hidden="true" />
-              <span>{{ authStore.loading ? '登录中...' : '进入工作台' }}</span>
-            </button>
-          </form>
-
-          <p class="mt-6 text-center text-sm" style="color: var(--wa-text-secondary)">
-            还没有账号？
-            <RouterLink
-              to="/register"
-              class="font-semibold underline-offset-4 hover:underline"
+              type="button"
+              data-testid="github-login-btn"
+              :disabled="oauthLoading || authStore.loading"
+              class="flex min-h-10.5 w-full items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-medium transition hover:border-slate-400/60 hover:shadow-2xs disabled:cursor-not-allowed disabled:opacity-60 wa-surface"
               style="color: var(--wa-text-primary)"
+              @click="handleGitHubLogin"
             >
-              立即注册
-            </RouterLink>
-          </p>
+              <Loader2 v-if="oauthLoading" class="h-4 w-4 animate-spin" aria-hidden="true" />
+              <GitHubIcon v-else class="h-4.5 w-4.5" />
+              <span>{{ oauthLoading ? '正在跳转 GitHub...' : '使用 GitHub 登录' }}</span>
+            </button>
+
+            <p class="mt-6 text-center text-sm" style="color: var(--wa-text-secondary)">
+              还没有账号？
+              <RouterLink
+                to="/register"
+                class="font-semibold underline-offset-4 hover:underline"
+                style="color: var(--wa-text-primary)"
+              >
+                立即注册
+              </RouterLink>
+            </p>
+          </div>
         </div>
-      </div>
       </div>
     </div>
 

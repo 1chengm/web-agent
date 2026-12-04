@@ -45,7 +45,7 @@ class AuthTokenInterceptorTest {
 
     @Test
     void setsUserContextOnValidBearerOrCookieAndClearsOnAfterCompletion() {
-        String token = jwtUtils.generateToken(88L, "alice");
+        String token = jwtUtils.generateToken(88L);
 
         MockHttpServletRequest bearerReq = new MockHttpServletRequest("GET", "/api/users/profile");
         bearerReq.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + token);

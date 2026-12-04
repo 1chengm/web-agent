@@ -75,22 +75,77 @@ public enum ErrorCodeEnum {
     /**
      * 缺少或非法的认证凭据。
      */
-    INVALID_CREDENTIALS(20003, HttpStatus.BAD_REQUEST, "Username and password are required"),
+    INVALID_CREDENTIALS(20003, HttpStatus.BAD_REQUEST, "账号和密码不能为空"),
 
     /**
-     * 注册或改名时用户名已存在。
+     * 注册或绑定时邮箱已被占用。
      */
-    USERNAME_EXISTS(20004, HttpStatus.CONFLICT, "Username already exists"),
+    EMAIL_EXISTS(20004, HttpStatus.CONFLICT, "该邮箱已被注册"),
 
     /**
-     * 用户名长度或格式不合法。
+     * 邮箱格式或长度不合法。
      */
-    INVALID_USERNAME(20005, HttpStatus.BAD_REQUEST, "Username must be 1-64 characters"),
+    INVALID_EMAIL(20005, HttpStatus.BAD_REQUEST, "邮箱格式不正确"),
 
     /**
      * 密码长度或格式不合法。
      */
-    INVALID_PASSWORD(20006, HttpStatus.BAD_REQUEST, "Password must be 1-128 characters"),
+    INVALID_PASSWORD(20006, HttpStatus.BAD_REQUEST, "密码长度须为 6-128 个字符"),
+
+    /**
+     * 昵称长度或格式不合法。
+     */
+    INVALID_NICKNAME(20007, HttpStatus.BAD_REQUEST, "昵称长度须为 1-64 个字符"),
+
+    /**
+     * 目标邮箱或用户不存在。
+     */
+    USER_NOT_FOUND(20008, HttpStatus.NOT_FOUND, "该邮箱尚未注册"),
+
+    /**
+     * 用户账号已被禁用。
+     */
+    USER_DISABLED(20009, HttpStatus.FORBIDDEN, "账号已被禁用"),
+
+    /**
+     * 邮箱验证码处于发送冷却期内。
+     */
+    EMAIL_CODE_COOLDOWN(20010, HttpStatus.TOO_MANY_REQUESTS, "验证码发送过于频繁，请稍后再试"),
+
+    /**
+     * 邮箱或 IP 今日验证码发送次数超限。
+     */
+    EMAIL_CODE_LIMIT_EXCEEDED(20011, HttpStatus.TOO_MANY_REQUESTS, "今日验证码发送次数已达上限"),
+
+    /**
+     * 邮箱验证码不存在、已过期或不匹配。
+     */
+    EMAIL_CODE_INVALID(20012, HttpStatus.BAD_REQUEST, "验证码错误或已过期"),
+
+    /**
+     * 邮箱验证码连续输错次数超限已被作废。
+     */
+    EMAIL_CODE_TOO_MANY_ATTEMPTS(20013, HttpStatus.TOO_MANY_REQUESTS, "验证码错误次数过多，请重新获取"),
+
+    /**
+     * 第三方 OAuth 渠道不支持或未启用。
+     */
+    OAUTH_PROVIDER_UNSUPPORTED(20014, HttpStatus.BAD_REQUEST, "不支持或未启用的第三方登录渠道"),
+
+    /**
+     * OAuth 一次性 state 不存在、已过期或渠道不匹配。
+     */
+    OAUTH_STATE_INVALID(20015, HttpStatus.BAD_REQUEST, "无效或已过期的授权状态"),
+
+    /**
+     * 第三方 OAuth 身份绑定或合并冲突。
+     */
+    OAUTH_IDENTITY_CONFLICT(20016, HttpStatus.CONFLICT, "第三方账号绑定冲突"),
+
+    /**
+     * 解绑第三方账号后将导致用户失去全部可登录凭据。
+     */
+    OAUTH_UNBIND_LOCKOUT(20017, HttpStatus.BAD_REQUEST, "解绑后将无法登录，请先绑定并验证邮箱或其他第三方账号"),
 
     // ==================== 30xxx 对话与站点业务错误 ====================
 
@@ -141,7 +196,12 @@ public enum ErrorCodeEnum {
     /**
      * 第三方服务调用异常（大模型 API、MinIO、Docker 等）。
      */
-    THIRD_PARTY_ERROR(50003, HttpStatus.BAD_GATEWAY, "Third-party service error");
+    THIRD_PARTY_ERROR(50003, HttpStatus.BAD_GATEWAY, "Third-party service error"),
+
+    /**
+     * 邮件发信服务调用失败。
+     */
+    MAIL_SEND_FAILED(50004, HttpStatus.BAD_GATEWAY, "邮件发送失败，请稍后重试");
 
     private final int code;
     private final HttpStatus httpStatus;

@@ -11,6 +11,7 @@ import { useConversationStore } from '@/stores/conversation';
 import { usePptStore } from '@/stores/ppt';
 import { useSiteStore } from '@/stores/site';
 import { useTurnStore } from '@/stores/turn';
+import { makeTestUser } from './helpers/user';
 
 describe('Sidebar, Composer & WorkspaceView Layout (Features #27–#28)', () => {
   beforeEach(() => {
@@ -33,7 +34,7 @@ describe('Sidebar, Composer & WorkspaceView Layout (Features #27–#28)', () => 
 
   it('Sidebar renders clean single new-chat pill, overflow action menu with fork/delete, and triggers logout', async () => {
     const authStore = useAuthStore();
-    authStore.user = { id: 7, username: 'alice' };
+    authStore.user = makeTestUser({ id: 7, nickname: 'alice' });
     authStore.hydrated = true;
     const logoutSpy = vi.spyOn(authStore, 'logout').mockResolvedValue();
 
@@ -105,7 +106,7 @@ describe('Sidebar, Composer & WorkspaceView Layout (Features #27–#28)', () => 
 
   it('WorkspaceView uses centered full-width layout in chat mode and split layout when WebAppCanvas is open', async () => {
     const authStore = useAuthStore();
-    authStore.user = { id: 7, username: 'alice' };
+    authStore.user = makeTestUser({ id: 7, nickname: 'alice' });
     authStore.hydrated = true;
 
     const convStore = useConversationStore();
@@ -171,7 +172,7 @@ describe('Sidebar, Composer & WorkspaceView Layout (Features #27–#28)', () => 
 
   it('Composer toggles draft mode capsules, hides removed cross-mode fork buttons, swaps Send/Stop, guards IME, and preserves input on 409', async () => {
     const authStore = useAuthStore();
-    authStore.user = { id: 7, username: 'alice' };
+    authStore.user = makeTestUser({ id: 7, nickname: 'alice' });
     authStore.hydrated = true;
 
     const convStore = useConversationStore();
@@ -293,7 +294,7 @@ describe('Sidebar, Composer & WorkspaceView Layout (Features #27–#28)', () => 
     Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 });
     try {
       const authStore = useAuthStore();
-      authStore.user = { id: 7, username: 'alice' };
+      authStore.user = makeTestUser({ id: 7, nickname: 'alice' });
       authStore.hydrated = true;
 
       const convStore = useConversationStore();

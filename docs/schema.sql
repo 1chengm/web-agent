@@ -1,31 +1,195 @@
 -- =====================================================================
 -- web-agent · PostgreSQL schema (PG 15+)
--- 设计文档：docs/agent-architecture.md（v3.2 · 最终冻结版）
+-- 设计文档：docs/agent-architecture.md（v3.2）+ 认证/RBAC/邮箱/OAuth 终版规范
 --
 -- 重要：AgentScope 的内部持久化表由官方扩展自动创建，**不要手写**：
 --   · agentscope_store        ← PostgresBaseStore / JdbcBaseStore（workspace / MEMORY.md / sessions）
 --   · agentscope_*_state      ← PostgresAgentStateStore / JdbcAgentStateStore（对话上下文/状态）
 --   建表方式交由官方扩展管理；后续纳入 Flyway 时关闭自动建表，改用官方 DDL 快照。
--- 本文件只放 **MVP 业务表**；M4 扩展表置于文件末尾注释保留。
+--
+-- =====================================================================
+-- 【内测环境人工清库重建指引】（严禁在正式生产环境执行！切勿由代码自动执行！）
+-- 清空重建后请同步清空宿主机站点目录：rm -rf /data/sites/*
+-- 避免 users.id 从 1 重新自增导致串读历史记忆（agentscope_store）或历史静态站点。
+--
+-- -- 1) 删除全部业务表、RBAC/OAuth/用户表及旧 sys_user 表：
+-- drop table if exists
+--     ppt_deck, tool_call_log, deploy_version, artifact, site,
+--     chat_message, chat_turn, chat_conversation,
+--     user_oauth_identities, role_permissions, user_roles, permissions, roles,
+--     users, sys_user,
+--     agentscope_store
+-- cascade;
+--
+-- -- 2) 动态删除 AgentScope 自动创建的 agentscope_*_state 表：
+-- do $$
+-- declare
+--     r record;
+-- begin
+--     for r in (
+--         select tablename from pg_tables
+--         where schemaname = 'public' and tablename like 'agentscope_%_state'
+--     ) loop
+--         execute format('drop table if exists %I cascade', r.tablename);
+--     end loop;
+-- end $$;
 -- =====================================================================
 
 create extension if not exists pg_trgm;
 
 -- =====================================================================
--- 0. 用户账号（MVP 独立极简登录，统一 JWT + HttpOnly Cookie）
+-- 0. 用户、RBAC 权限基础表与第三方 OAuth 身份表
+--    约定：字符串字段采用精确 varchar(N)，逻辑删除统一使用 delete_flag (0=未删 1=已删)
 -- =====================================================================
 
-create table if not exists sys_user (
+create table if not exists users (
+    id             bigserial    primary key,
+    email          varchar(255),                             -- 登录邮箱（入库统一 trim + lower），纯 OAuth/未来纯手机用户可空
+    email_verified boolean      not null default false,      -- 邮箱是否已通过验证码或可信 OAuth 验证
+    phone          varchar(32),                              -- 预留手机号登录账号（E.164 或 11 位标准化）
+    phone_verified boolean      not null default false,      -- 手机号是否已验证
+    password_hash  varchar(255),                             -- 加盐 PBKDF2 密码哈希（可空，纯 OAuth/免密用户暂未设密码）
+    nickname       varchar(64)  not null,                    -- 前端展示昵称（允许重名与 Emoji）
+    avatar_url     varchar(512),                             -- 头像完整访问 URL（优先本平台 MinIO）
+    status         smallint     not null default 1,          -- 1=正常 0=禁用
+    delete_flag    smallint     not null default 0,          -- 逻辑删除标记：0=未删除 1=已删除（MyBatis-Plus @TableLogic）
+    last_login_at  timestamptz,
+    created_at     timestamptz  not null default now(),
+    updated_at     timestamptz  not null default now()
+);
+
+create unique index if not exists uk_users_email
+    on users (email)
+    where email is not null and delete_flag = 0;
+
+create unique index if not exists uk_users_phone
+    on users (phone)
+    where phone is not null and delete_flag = 0;
+
+create index if not exists idx_users_status_active
+    on users (status, created_at desc)
+    where delete_flag = 0;
+
+-- ---------------------------------------------------------------------
+-- 0.1 roles —— 角色表
+-- ---------------------------------------------------------------------
+create table if not exists roles (
+    id          bigserial    primary key,
+    code        varchar(64)  not null,                       -- 角色唯一编码：USER / ADMIN
+    name        varchar(64)  not null,                       -- 角色展示名称
+    description varchar(255),
+    status      smallint     not null default 1,             -- 1=启用 0=停用
+    delete_flag smallint     not null default 0,             -- 0=未删除 1=已删除
+    created_at  timestamptz  not null default now(),
+    updated_at  timestamptz  not null default now()
+);
+
+create unique index if not exists uk_roles_code
+    on roles (code)
+    where delete_flag = 0;
+
+-- ---------------------------------------------------------------------
+-- 0.2 permissions —— 权限点表
+-- ---------------------------------------------------------------------
+create table if not exists permissions (
+    id          bigserial    primary key,
+    code        varchar(128) not null,                       -- 权限编码，如 admin:user:read
+    name        varchar(64)  not null,
+    resource    varchar(64)  not null,                       -- 资源模块，如 user / site / conversation
+    action      varchar(32)  not null,                       -- 操作动作，如 read / write / delete / manage
+    description varchar(255),
+    delete_flag smallint     not null default 0,             -- 0=未删除 1=已删除
+    created_at  timestamptz  not null default now(),
+    updated_at  timestamptz  not null default now()
+);
+
+create unique index if not exists uk_permissions_code
+    on permissions (code)
+    where delete_flag = 0;
+
+-- ---------------------------------------------------------------------
+-- 0.3 user_roles —— 用户-角色关联表（代理主键 + 逻辑删除，支持回收后重新赋权）
+-- ---------------------------------------------------------------------
+create table if not exists user_roles (
+    id          bigserial   primary key,
+    user_id     bigint      not null references users (id),
+    role_id     bigint      not null references roles (id),
+    delete_flag smallint    not null default 0,              -- 0=未删除 1=已删除
+    created_at  timestamptz not null default now(),
+    updated_at  timestamptz not null default now()
+);
+
+create unique index if not exists uk_user_roles_active
+    on user_roles (user_id, role_id)
+    where delete_flag = 0;
+
+create index if not exists idx_user_roles_role
+    on user_roles (role_id)
+    where delete_flag = 0;
+
+-- ---------------------------------------------------------------------
+-- 0.4 role_permissions —— 角色-权限关联表
+-- ---------------------------------------------------------------------
+create table if not exists role_permissions (
     id            bigserial   primary key,
-    username      text        not null,
-    password_hash text        not null,
-    avatar_url    text,                                      -- 头像完整访问 URL（MinIO），未上传为 null
-    status        smallint    not null default 1,       -- 1=正常 0=禁用
+    role_id       bigint      not null references roles (id),
+    permission_id bigint      not null references permissions (id),
+    delete_flag   smallint    not null default 0,            -- 0=未删除 1=已删除
     created_at    timestamptz not null default now(),
     updated_at    timestamptz not null default now()
 );
 
-create unique index if not exists uk_sys_user_username on sys_user (username);
+create unique index if not exists uk_role_permissions_active
+    on role_permissions (role_id, permission_id)
+    where delete_flag = 0;
+
+create index if not exists idx_role_permissions_perm
+    on role_permissions (permission_id)
+    where delete_flag = 0;
+
+-- ---------------------------------------------------------------------
+-- 0.5 user_oauth_identities —— 第三方 OAuth 身份绑定表（1:N）
+-- ---------------------------------------------------------------------
+create table if not exists user_oauth_identities (
+    id                bigserial    primary key,
+    user_id           bigint       not null references users (id),
+    provider_family   varchar(32)  not null,                 -- 平台生态族：GITHUB / GITEE / WECHAT / FEISHU / QQ
+    provider          varchar(32)  not null,                 -- 具体渠道：GITHUB / GITEE / WECHAT_OPEN / WECHAT_MINIAPP / FEISHU / QQ
+    provider_app_id   varchar(128) not null default '',      -- 对应第三方应用 AppID/ClientID
+    provider_user_id  varchar(128) not null,                 -- 第三方应用内用户唯一 ID（GitHub 数字 id、微信 openid 等）
+    union_id          varchar(128),                          -- 同生态跨应用唯一 ID（微信 unionid / 飞书 union_id）
+    provider_username varchar(128),                          -- 第三方账号名快照（如 GitHub login，展示用，非唯一键）
+    provider_nickname varchar(128),                          -- 第三方昵称快照
+    provider_avatar   varchar(512),                          -- 第三方头像快照
+    provider_email    varchar(255),                          -- 第三方返回邮箱快照
+    raw_profile       jsonb        not null default '{}',    -- 原始用户信息快照
+    delete_flag       smallint     not null default 0,       -- 0=未删除 1=已删除（解绑走逻辑删除，允许后续重绑）
+    last_login_at     timestamptz,
+    created_at        timestamptz  not null default now(),
+    updated_at        timestamptz  not null default now()
+);
+
+create unique index if not exists uk_oauth_provider_uid
+    on user_oauth_identities (provider, provider_app_id, provider_user_id)
+    where delete_flag = 0;
+
+create unique index if not exists uk_oauth_user_provider
+    on user_oauth_identities (user_id, provider, provider_app_id)
+    where delete_flag = 0;
+
+create index if not exists idx_oauth_family_union
+    on user_oauth_identities (provider_family, union_id)
+    where union_id is not null and delete_flag = 0;
+
+create index if not exists idx_oauth_user_id
+    on user_oauth_identities (user_id)
+    where delete_flag = 0;
+
+-- 初始化基础角色（与部分唯一索引 uk_roles_code 严格匹配）
+insert into roles (code, name, description) values
+    ('USER',  '普通用户',   '默认注册用户角色'),
+    ('ADMIN', '系统管理员', '管理后台最高权限角色')
+on conflict (code) where delete_flag = 0 do nothing;
 
 -- =====================================================================
 -- 1. 会话、轮次与消息（模式绑定会话，支持一键派生新模式会话）
@@ -33,7 +197,7 @@ create unique index if not exists uk_sys_user_username on sys_user (username);
 
 create table if not exists chat_conversation (
     id                     bigserial   primary key,
-    user_id                bigint      not null references sys_user (id),
+    user_id                bigint      not null references users (id),
     -- agent_id 对应 AgentScope 状态域（如 chat / web-app / ppt-maker / deep-researcher）
     agent_id               text        not null default 'chat',
     -- mode 表示前端交互模式：chat / web_app（MVP）| ppt / deep_research（后期）
@@ -63,7 +227,7 @@ create index if not exists idx_conv_user_recent
 create table if not exists chat_turn (
     id                bigserial   primary key,
     conversation_id   bigint      not null references chat_conversation (id),
-    user_id           bigint      not null references sys_user (id),
+    user_id           bigint      not null references users (id),
     mode              text        not null default 'chat',    -- 与所属会话模式一致，便于按模式统计
     -- 状态预留 WAITING_INPUT，供后期 PPT 大纲确认 / DeepResearch Plan Mode HITL 使用
     status            text        not null default 'RUNNING', -- RUNNING / WAITING_INPUT / DONE / STOPPED / ERROR
@@ -115,7 +279,7 @@ create index if not exists idx_msg_preview_trgm on chat_message using gin (text_
 
 create table if not exists site (
     id              bigserial   primary key,
-    user_id         bigint      not null references sys_user (id),
+    user_id         bigint      not null references users (id),
     conversation_id bigint      references chat_conversation (id),
     title           text        not null default '我的应用',
     -- 沙箱工作区标识：对应显式派生 sessionId = "webapp:site-" + id
@@ -142,7 +306,7 @@ create index if not exists idx_site_user on site (user_id, updated_at desc);
 -- ---------------------------------------------------------------------
 create table if not exists artifact (
     id              bigserial   primary key,
-    user_id         bigint      references sys_user (id),
+    user_id         bigint      references users (id),
     conversation_id bigint      references chat_conversation (id),
     turn_id         bigint      references chat_turn (id),
     site_id         bigint      references site (id),
@@ -175,7 +339,7 @@ create index if not exists idx_artifact_user on artifact (user_id, created_at de
 create table if not exists deploy_version (
     id              bigserial   primary key,
     site_id         bigint      not null references site (id),
-    user_id         bigint      not null references sys_user (id),
+    user_id         bigint      not null references users (id),
     turn_id         bigint      references chat_turn (id),
     version         int         not null,                  -- 递增序号，对应磁盘目录 v{n}
     content_hash    text        not null,                  -- dist/ 的 sha256，用于幂等校验
@@ -200,7 +364,7 @@ create table if not exists tool_call_log (
     id              bigserial   primary key,
     turn_id         bigint      references chat_turn (id),
     conversation_id bigint      references chat_conversation (id),
-    user_id         bigint      references sys_user (id),
+    user_id         bigint      references users (id),
     source          text        not null default 'main',   -- 调用来源（main / web-builder / 未来子 Agent）
     call_id         text,
     tool_name       text        not null,
@@ -222,7 +386,7 @@ create index if not exists idx_tool_log_user_time on tool_call_log (user_id, cre
 -- =====================================================================
 create table if not exists ppt_deck (
     id              bigserial   primary key,
-    user_id         bigint      not null references sys_user (id),
+    user_id         bigint      not null references users (id),
     conversation_id bigint      not null references chat_conversation (id),
     artifact_id     bigint      references artifact (id),
     title           text        not null default '未命名演示文稿',

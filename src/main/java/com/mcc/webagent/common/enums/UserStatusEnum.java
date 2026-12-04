@@ -3,7 +3,7 @@ package com.mcc.webagent.common.enums;
 import java.util.Objects;
 
 /**
- * 用户账号状态枚举（对应 {@code sys_user.status}）。
+ * 用户账号状态枚举（对应 {@code users.status}）。
  *
  * @author web-agent
  * @since 2026-11-24

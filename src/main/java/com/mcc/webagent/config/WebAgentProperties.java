@@ -37,6 +37,16 @@ public class WebAgentProperties {
     private Jwt jwt = new Jwt();
 
     /**
+     * 邮件验证码发信与风控配置。
+     */
+    private Mail mail = new Mail();
+
+    /**
+     * 第三方 OAuth 2.0 授权登录与绑定配置。
+     */
+    private OAuth oauth = new OAuth();
+
+    /**
      * 静态站点构建产物与托管配置。
      */
     private Site site = new Site();
@@ -119,6 +129,60 @@ public class WebAgentProperties {
         private String secret = "";
         private long ttlSeconds = 604800L;
         private String cookieName = "access_token";
+    }
+
+    /**
+     * 邮件发信策略与验证码风控配置（前缀 {@code webagent.mail}）。
+     */
+    @Data
+    public static class Mail {
+        private String provider = "console";
+        private String fromAddress = "no-reply@epsilon.beauty";
+        private String fromName = "Epsilon";
+        private int codeTtlSeconds = 300;
+        private int cooldownSeconds = 60;
+        private int dailyEmailLimit = 20;
+        private int dailyIpLimit = 60;
+        private int maxVerifyAttempts = 5;
+        private Smtp smtp = new Smtp();
+        private Resend resend = new Resend();
+
+        @Data
+        public static class Smtp {
+            private String host = "";
+            private int port = 465;
+            private String username = "";
+            private String password = "";
+            private boolean sslEnabled = true;
+            private boolean starttlsEnabled = false;
+            private int connectTimeoutMs = 10_000;
+            private int readTimeoutMs = 10_000;
+        }
+
+        @Data
+        public static class Resend {
+            private String apiKey = "";
+            private String endpoint = "https://api.resend.com/emails";
+        }
+    }
+
+    /**
+     * 第三方 OAuth 2.0 配置（前缀 {@code webagent.oauth}）。
+     */
+    @Data
+    public static class OAuth {
+        private String httpProxy = "";
+        private int stateTtlSeconds = 600;
+        private int timeoutSeconds = 15;
+        private Github github = new Github();
+
+        @Data
+        public static class Github {
+            private boolean enabled = false;
+            private String clientId = "";
+            private String clientSecret = "";
+            private String redirectUri = "http://localhost:5173/oauth/github/callback";
+        }
     }
 
     /**

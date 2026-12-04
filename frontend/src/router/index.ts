@@ -1,6 +1,8 @@
 import { createRouter, createWebHistory, type Router } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
+import ForgotPasswordView from '@/views/ForgotPasswordView.vue';
 import LoginView from '@/views/LoginView.vue';
+import OAuthCallbackView from '@/views/OAuthCallbackView.vue';
 import RegisterView from '@/views/RegisterView.vue';
 import WorkspaceView from '@/views/WorkspaceView.vue';
 
@@ -16,6 +18,18 @@ export const routes = [
     name: 'register',
     component: RegisterView,
     meta: { guestOnly: true, title: '注册账号 | Epsilon' },
+  },
+  {
+    path: '/forgot-password',
+    name: 'forgot-password',
+    component: ForgotPasswordView,
+    meta: { guestOnly: true, title: '找回密码 | Epsilon' },
+  },
+  {
+    path: '/oauth/:provider/callback',
+    name: 'oauth-callback',
+    component: OAuthCallbackView,
+    meta: { title: '第三方授权 | Epsilon' },
   },
   {
     path: '/',

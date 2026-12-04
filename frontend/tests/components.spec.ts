@@ -9,6 +9,7 @@ import { useAuthStore } from '@/stores/auth';
 import { useConversationStore } from '@/stores/conversation';
 import { useSiteStore } from '@/stores/site';
 import { useTurnStore } from '@/stores/turn';
+import { makeTestUser } from './helpers/user';
 
 describe('Components: ChatStream, VersionCard, WebAppCanvas, CodeViewer (Features #29–#30)', () => {
   const fetchMock = vi.fn<typeof fetch>();
@@ -52,7 +53,7 @@ describe('Components: ChatStream, VersionCard, WebAppCanvas, CodeViewer (Feature
 
   it('ChatStream renders fork divider for inherited messages, source-grouped activity cards, Stop button, and clickable VersionCards', async () => {
     const authStore = useAuthStore();
-    authStore.user = { id: 7, username: 'alice' };
+    authStore.user = makeTestUser({ id: 7, nickname: 'alice' });
 
     const convStore = useConversationStore();
     convStore.activeConversationId = 25;
@@ -267,7 +268,7 @@ describe('Components: ChatStream, VersionCard, WebAppCanvas, CodeViewer (Feature
 
   it('WebAppCanvas renders preview iframe without restrictive sandbox, switches to Code tab, and triggers Publish/Rollback', async () => {
     const authStore = useAuthStore();
-    authStore.user = { id: 7, username: 'alice' };
+    authStore.user = makeTestUser({ id: 7, nickname: 'alice' });
 
     const siteStore = useSiteStore();
     siteStore.site = {

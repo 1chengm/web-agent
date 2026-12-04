@@ -55,7 +55,7 @@ class SiteServiceImplTest {
 
     @Test
     void authorizesOwnerAndBlocksCrossUserAndUnsafeUris() {
-        String token = jwtUtils.generateToken(1L, "alice");
+        String token = jwtUtils.generateToken(1L);
 
         assertThat(siteService.authorizeSiteAccess(new SiteAccessParam("/sites/1/15/", token))).isTrue();
         assertThat(siteService.authorizeSiteAccess(new SiteAccessParam("/sites-preview/1/15/v2/assets/app.js", token)))
@@ -77,7 +77,7 @@ class SiteServiceImplTest {
 
     @Test
     void rejectsTamperedTokenAndMissingCookie() {
-        String token = jwtUtils.generateToken(7L, "bob");
+        String token = jwtUtils.generateToken(7L);
         String tampered = tamperSignature(token);
 
         assertThat(siteService.authorizeSiteAccess(new SiteAccessParam("/sites/7/1/", tampered))).isFalse();
@@ -117,7 +117,7 @@ class SiteServiceImplTest {
         assertThat(siteService.authorizeSiteAccess(new SiteAccessParam("/sites-preview/2/11/v1/assets/app.js", null)))
                 .isTrue();
 
-        String otherUserToken = jwtUtils.generateToken(9L, "visitor");
+        String otherUserToken = jwtUtils.generateToken(9L);
         assertThat(siteService.authorizeSiteAccess(new SiteAccessParam("/sites/2/11/", otherUserToken))).isTrue();
         assertThat(siteService.authorizeSiteAccess(new SiteAccessParam("/sites-preview/2/11/v1/", otherUserToken)))
                 .isTrue();
@@ -127,7 +127,7 @@ class SiteServiceImplTest {
         assertThat(siteService.authorizeSiteAccess(new SiteAccessParam("/sites-preview/2/11/v1-src/package.json", null)))
                 .isFalse();
 
-        String ownerToken = jwtUtils.generateToken(2L, "owner");
+        String ownerToken = jwtUtils.generateToken(2L);
         assertThat(siteService.authorizeSiteAccess(new SiteAccessParam("/sites-preview/2/11/v2/", ownerToken)))
                 .isTrue();
     }

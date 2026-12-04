@@ -1,8 +1,15 @@
-import { apiRequest } from './client';
-import type { User } from '@/types/auth';
+import { normalizeUser } from './auth';
+import { ApiError, apiRequest } from './client';
+import type {
+  BindEmailRequest,
+  EmailCodeSendResponse,
+  OAuthAuthorizeResponse,
+  UpdatePasswordRequest,
+  User,
+} from '@/types/auth';
 
 export interface UpdateUserRequest {
-  username?: string;
+  nickname?: string;
   avatarUrl?: string;
 }
 
@@ -27,22 +34,74 @@ export interface UserMemoryData {
   dailyFiles: DailyMemoryItem[];
 }
 
+function requireNormalizedUser(raw: unknown, context: string): User {
+  const user = normalizeUser(raw);
+  if (!user) {
+    throw new ApiError(500, `Invalid ${context} response payload`, raw);
+  }
+  return user;
+}
+
 /** 查询当前登录用户资料。 */
 export async function fetchProfile(): Promise<User> {
-  return apiRequest<User>('/api/users/profile', { method: 'GET' });
+  const raw = await apiRequest<Record<string, unknown>>('/api/users/profile', { method: 'GET' });
+  return requireNormalizedUser(raw, 'profile');
 }
 
-/** 修改当前登录用户的账号字段（用户名、头像 URL）。 */
+/** 修改当前登录用户的账号资料（昵称、头像 URL）。 */
 export async function updateProfile(payload: UpdateUserRequest): Promise<User> {
-  return apiRequest<User>('/api/users/profile/update', { method: 'POST', body: payload });
+  const raw = await apiRequest<Record<string, unknown>>('/api/users/profile/update', {
+    method: 'POST',
+    body: payload,
+  });
+  return requireNormalizedUser(raw, 'profile update');
 }
 
-/** 注销当前登录账号（需二次校验密码）。 */
-export async function deleteAccount(password: string): Promise<{ userId: number; deleted: boolean }> {
-  return apiRequest<{ userId: number; deleted: boolean }>('/api/users/delete', {
+/** 修改或设置当前账号密码。 */
+export async function updatePassword(payload: UpdatePasswordRequest): Promise<User> {
+  const raw = await apiRequest<Record<string, unknown>>('/api/users/password/update', {
     method: 'POST',
-    body: { password },
+    body: payload,
   });
+  return requireNormalizedUser(raw, 'password update');
+}
+
+/** 发送绑定/换绑邮箱验证码。 */
+export async function sendBindEmailCode(email: string): Promise<EmailCodeSendResponse> {
+  return apiRequest<EmailCodeSendResponse>('/api/users/email/bind-code', {
+    method: 'POST',
+    body: { email },
+  });
+}
+
+/** 提交绑定/换绑邮箱。 */
+export async function bindEmail(payload: BindEmailRequest): Promise<User> {
+  const raw = await apiRequest<Record<string, unknown>>('/api/users/email/bind', {
+    method: 'POST',
+    body: payload,
+  });
+  return requireNormalizedUser(raw, 'email bind');
+}
+
+/** 获取已登录态绑定第三方 OAuth 账号的授权地址。 */
+export async function createOAuthBindUrl(provider: string): Promise<OAuthAuthorizeResponse> {
+  return apiRequest<OAuthAuthorizeResponse>(
+    `/api/users/oauth/${encodeURIComponent(provider)}/bind-url`,
+    {
+      method: 'POST',
+    },
+  );
+}
+
+/** 解绑第三方 OAuth 账号。 */
+export async function unbindOAuthProvider(provider: string): Promise<User> {
+  const raw = await apiRequest<Record<string, unknown>>(
+    `/api/users/oauth/${encodeURIComponent(provider)}/unbind`,
+    {
+      method: 'POST',
+    },
+  );
+  return requireNormalizedUser(raw, 'oauth unbind');
 }
 
 /** 通用文件上传：返回 MinIO 完整访问 URL。 */

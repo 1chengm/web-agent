@@ -63,16 +63,16 @@ describe('src/api/client.ts', () => {
 
   it('unwraps Result<T> envelopes and passes raw DTOs untouched', async () => {
     fetchMock.mockResolvedValueOnce(
-      makeJsonResponse(200, { code: 0, message: 'ok', data: { id: 7, username: 'alice' } }),
+      makeJsonResponse(200, { code: 0, message: 'ok', data: { id: 7, nickname: 'alice' } }),
     );
-    const wrapped = await apiRequest<{ id: number; username: string }>('/api/users/profile');
-    expect(wrapped).toEqual({ id: 7, username: 'alice' });
+    const wrapped = await apiRequest<{ id: number; nickname: string }>('/api/users/profile');
+    expect(wrapped).toEqual({ id: 7, nickname: 'alice' });
 
     fetchMock.mockResolvedValueOnce(
-      makeJsonResponse(200, { id: 8, username: 'bob' }),
+      makeJsonResponse(200, { id: 8, nickname: 'bob' }),
     );
-    const rawDto = await apiRequest<{ id: number; username: string }>('/api/users/profile');
-    expect(rawDto).toEqual({ id: 8, username: 'bob' });
+    const rawDto = await apiRequest<{ id: number; nickname: string }>('/api/users/profile');
+    expect(rawDto).toEqual({ id: 8, nickname: 'bob' });
   });
 
   it('extracts RFC 9457 ProblemDetail and custom error messages while preserving 409 status', async () => {

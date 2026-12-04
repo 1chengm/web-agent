@@ -99,9 +99,19 @@ public final class ChatConstant {
     public static final long DEFAULT_JWT_TTL_SECONDS = 604800L;
 
     /**
-     * 用户名最大长度。
+     * 邮箱最大长度。
      */
-    public static final int MAX_USERNAME_LENGTH = 64;
+    public static final int MAX_EMAIL_LENGTH = 255;
+
+    /**
+     * 用户昵称最大长度。
+     */
+    public static final int MAX_NICKNAME_LENGTH = 64;
+
+    /**
+     * 密码最小长度。
+     */
+    public static final int MIN_PASSWORD_LENGTH = 6;
 
     /**
      * 密码最大长度。
@@ -112,6 +122,16 @@ public final class ChatConstant {
      * 用户头像 URL 最大长度。
      */
     public static final int MAX_AVATAR_URL_LENGTH = 512;
+
+    /**
+     * 逻辑删除状态：未删除。
+     */
+    public static final short DELETE_FLAG_ACTIVE = 0;
+
+    /**
+     * 逻辑删除状态：已删除。
+     */
+    public static final short DELETE_FLAG_DELETED = 1;
 
     private ChatConstant() {
     }

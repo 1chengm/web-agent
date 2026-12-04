@@ -7,6 +7,7 @@ import { useAuthStore } from '@/stores/auth';
 import { useConversationStore } from '@/stores/conversation';
 import type { MessageBlock } from '@/types/message';
 import { buildRenderSegments, describeToolCall, normalizeToolOutput } from '@/utils/blocks';
+import { makeTestUser } from './helpers/user';
 
 describe('DeepSeek-style Execution Chain & Sub-Agent Nesting', () => {
   beforeEach(() => {
@@ -203,7 +204,7 @@ describe('DeepSeek-style Execution Chain & Sub-Agent Nesting', () => {
 
   it('Sidebar groups conversations by recency and filters by search query', async () => {
     const authStore = useAuthStore();
-    authStore.user = { id: 1, username: 'mcc' };
+    authStore.user = makeTestUser({ id: 1, nickname: 'mcc' });
 
     const now = new Date();
     const yesterday = new Date(now.getTime() - 86_400_000);

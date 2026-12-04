@@ -40,10 +40,18 @@ class JwtUtilsTest {
 
     @Test
     void generatesAndParsesValidToken() {
-        String token = jwtUtils.generateToken(101L, "alice");
+        String token = jwtUtils.generateToken(101L);
 
         assertThat(token).isNotBlank();
         assertThat(jwtUtils.parseUserId(token)).contains(101L);
+        var claims = Jwts.parser()
+                .verifyWith(Keys.hmacShaKeyFor(TEST_SECRET.getBytes(StandardCharsets.UTF_8)))
+                .build()
+                .parseSignedClaims(token)
+                .getPayload();
+        assertThat(claims.getSubject()).isEqualTo("101");
+        assertThat(claims.getId()).isNotBlank();
+        assertThat(claims.containsKey("username")).isFalse();
     }
 
     @Test
@@ -57,7 +65,7 @@ class JwtUtilsTest {
                 .compact();
         assertThat(jwtUtils.parseUserId(expired)).isEmpty();
 
-        String valid = jwtUtils.generateToken(101L, "alice");
+        String valid = jwtUtils.generateToken(101L);
         String[] parts = valid.split("\\.");
         String sig = parts[2];
         int mid = sig.length() / 2;
@@ -75,13 +83,13 @@ class JwtUtilsTest {
         WebAgentProperties shortSecretProps = new WebAgentProperties();
         shortSecretProps.getJwt().setSecret("short");
         JwtUtils shortUtils = new JwtUtils(shortSecretProps);
-        String shortToken = shortUtils.generateToken(7L, "bob");
+        String shortToken = shortUtils.generateToken(7L);
         assertThat(shortUtils.parseUserId(shortToken)).contains(7L);
 
         WebAgentProperties blankProps = new WebAgentProperties();
         blankProps.getJwt().setSecret("");
         JwtUtils fallbackUtils = new JwtUtils(blankProps);
-        String fallbackToken = fallbackUtils.generateToken(9L, "charlie");
+        String fallbackToken = fallbackUtils.generateToken(9L);
         assertThat(fallbackUtils.parseUserId(fallbackToken)).contains(9L);
     }
 

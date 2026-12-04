@@ -7,6 +7,7 @@ import CodeViewer from '@/components/CodeViewer.vue';
 import Composer from '@/components/Composer.vue';
 import PptCanvas from '@/components/ppt/PptCanvas.vue';
 import ProfileDialog from '@/components/ProfileDialog.vue';
+import { makeTestUser } from './helpers/user';
 import WebAppCanvas from '@/components/WebAppCanvas.vue';
 import { createAppRouter } from '@/router';
 import { useAuthStore } from '@/stores/auth';
@@ -198,7 +199,7 @@ describe('Dual-Canvas Visual Selection (WebAppCanvas, CodeViewer, PptCanvas, Com
 
   it('Composer renders removable selection chips, jumps to source/PPT on click, submits selections, and clears after send', async () => {
     const authStore = useAuthStore();
-    authStore.user = { id: 7, username: 'alice' };
+    authStore.user = makeTestUser({ id: 7, nickname: 'alice' });
     authStore.hydrated = true;
 
     const convStore = useConversationStore();
@@ -388,7 +389,7 @@ describe('Dual-Canvas Visual Selection (WebAppCanvas, CodeViewer, PptCanvas, Com
 
   it('ProfileDialog supports click-to-upload avatar and User-level long-term memory editing & daily deletion without account delete button', async () => {
     const authStore = useAuthStore();
-    authStore.user = { id: 2, username: 'mengcheng', avatarUrl: '/api/files/view/avatars/a.png' };
+    authStore.user = makeTestUser({ id: 2, nickname: 'mengcheng', avatarUrl: '/api/files/view/avatars/a.png' });
 
     fetchMock.mockImplementation((input) => {
       const url = String(input);
