@@ -68,7 +68,7 @@ public class PptDeckManager {
                 .last("LIMIT 1"));
     }
 
-    public PptDeckPO requireOwnedDeckByConversation(Long userId, Long conversationId) {
+    public PptDeckPO findOwnedDeckByConversation(Long userId, Long conversationId) {
         PptDeckPO deck = findByConversationId(conversationId);
         if (deck == null) {
             throw BusinessException.notFound("当前会话尚未创建 PPT 演示文稿");
@@ -79,7 +79,7 @@ public class PptDeckManager {
         return deck;
     }
 
-    public PptDeckPO requireOwnedDeckById(Long userId, Long deckId) {
+    public PptDeckPO findOwnedDeckById(Long userId, Long deckId) {
         if (deckId == null || deckId <= 0L) {
             throw BusinessException.badRequest("演示文稿 ID 非法");
         }
@@ -93,7 +93,7 @@ public class PptDeckManager {
         return deck;
     }
 
-    public PptDeckPO requireOwnedDeckByArtifactId(Long userId, Long artifactId) {
+    public PptDeckPO findOwnedDeckByArtifactId(Long userId, Long artifactId) {
         if (artifactId == null || artifactId <= 0L) {
             throw BusinessException.badRequest("产物 ID 非法");
         }
@@ -112,7 +112,7 @@ public class PptDeckManager {
             return;
         }
         ArtifactPO artifact = createInitialPptArtifact(
-                deck.getUserId(), deck.getConversationId(), turnId, deck.getTitle(), OffsetDateTime.now());
+                deck.getUserId(), deck.getConversationId(), turnId, deck.getTitle());
         deck.setArtifactId(artifact.getId());
         pptDeckMapper.update(null, new LambdaUpdateWrapper<PptDeckPO>()
                 .eq(PptDeckPO::getId, deck.getId())
@@ -120,7 +120,7 @@ public class PptDeckManager {
     }
 
     public ArtifactPO createInitialPptArtifact(
-            Long userId, Long conversationId, Long turnId, String title, OffsetDateTime now) {
+            Long userId, Long conversationId, Long turnId, String title) {
         ArtifactPO artifact = new ArtifactPO();
         artifact.setUserId(userId);
         artifact.setConversationId(conversationId);
@@ -131,7 +131,7 @@ public class PptDeckManager {
         artifact.setFilename(buildPptxFilename(title));
         artifact.setContentType(PPTX_CONTENT_TYPE);
         artifact.setMeta(new LinkedHashMap<>(Map.of("stage", "outline")));
-        artifact.setCreatedAt(now);
+        artifact.setCreatedAt(OffsetDateTime.now());
         artifactMapper.insert(artifact);
         return artifact;
     }
@@ -187,7 +187,7 @@ public class PptDeckManager {
             return existing;
         }
 
-        ArtifactPO artifact = createInitialPptArtifact(userId, conversationId, turnId, outline.getTitle(), now);
+        ArtifactPO artifact = createInitialPptArtifact(userId, conversationId, turnId, outline.getTitle());
         PptDeckPO created = new PptDeckPO();
         created.setUserId(userId);
         created.setConversationId(conversationId);

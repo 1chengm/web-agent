@@ -107,7 +107,7 @@ public class TurnServiceImpl implements TurnService {
         }
         validateContent(request.getContent());
 
-        ConversationDTO convDTO = conversationService.requireOwnedConversation(userId, request.getConversationId());
+        ConversationDTO convDTO = conversationService.findOwnedConversation(userId, request.getConversationId());
         AgentModeEnum mode = resolveMode(convDTO);
         AgentModeHandler handler = modeRegistry.requireHandler(mode);
         List<Long> boundAttachments = persistenceManager.validateAndBindUploadAttachments(
@@ -129,7 +129,7 @@ public class TurnServiceImpl implements TurnService {
         }
         validateContent(request.getContent());
 
-        ConversationDTO convDTO = conversationService.requireOwnedConversation(userId, request.getConversationId());
+        ConversationDTO convDTO = conversationService.findOwnedConversation(userId, request.getConversationId());
         AgentModeEnum mode = resolveMode(convDTO);
         AgentModeHandler handler = modeRegistry.requireHandler(mode);
 
@@ -180,7 +180,7 @@ public class TurnServiceImpl implements TurnService {
 
     @Override
     public SseEmitter subscribeEvents(Long userId, Long turnId, String lastEventIdHeader, String afterQuery) {
-        ChatTurnPO turnPO = persistenceManager.requireOwnedTurn(userId, turnId);
+        ChatTurnPO turnPO = persistenceManager.findOwnedTurnById(userId, turnId);
         int afterSeq = parseCursor(lastEventIdHeader, afterQuery);
         boolean terminal = TurnStatusEnum.isTerminalStatus(turnPO.getStatus()) && !activeTurns.containsKey(turnId);
         return turnEventService.subscribe(turnId, afterSeq, terminal);
@@ -188,7 +188,7 @@ public class TurnServiceImpl implements TurnService {
 
     @Override
     public StopTurnVO stopTurn(Long userId, Long turnId) {
-        ChatTurnPO turnPO = persistenceManager.requireOwnedTurn(userId, turnId);
+        ChatTurnPO turnPO = persistenceManager.findOwnedTurnById(userId, turnId);
         if (TurnStatusEnum.isTerminalStatus(turnPO.getStatus())) {
             return new StopTurnVO(turnId, turnPO.getStatus());
         }
@@ -198,11 +198,10 @@ public class TurnServiceImpl implements TurnService {
             state.requestStop();
         }
 
-        OffsetDateTime now = OffsetDateTime.now();
-        persistenceManager.markActiveTurnStopped(turnId, now);
+        persistenceManager.updateTurnStopped(turnId);
 
         if (state == null) {
-            finalizeOrphanedTurn(turnPO, now);
+            finalizeOrphanedTurn(turnPO);
         }
         return new StopTurnVO(turnId, TurnStatusEnum.STOPPED.getCode());
     }
@@ -224,13 +223,12 @@ public class TurnServiceImpl implements TurnService {
             boolean enableThinking,
             boolean enableWebSearch) {
 
-        OffsetDateTime now = OffsetDateTime.now();
         ModelSlotEnum preferredSlot = handler.primaryModelSlot() != null ? handler.primaryModelSlot() : ModelSlotEnum.CHAT;
         ModelSlotEnum effectiveSlot = modelFactory.hasSlot(preferredSlot) ? preferredSlot : ModelSlotEnum.CHAT;
         String modelId = modelFactory.hasSlot(effectiveSlot) ? modelFactory.getModelName(effectiveSlot) : null;
         int beforeContextSize = agentStateManager.getContextSize(userId, convDTO.getSessionId());
         ChatTurnPO turnPO = persistenceManager.insertRunningTurn(
-                convDTO.getId(), userId, mode, modelId, beforeContextSize, now);
+                convDTO.getId(), userId, mode, modelId, beforeContextSize);
 
         Long siteId = resolveOrCreateSiteId(mode, userId, convDTO);
         Map<String, Object> attachmentBlock = (attachmentIds != null && !attachmentIds.isEmpty())
@@ -243,16 +241,16 @@ public class TurnServiceImpl implements TurnService {
                 ? visualSelectionService.toMessageBlock(selections)
                 : null;
         if (attachmentBlock != null && selectionBlock != null) {
-            persistenceManager.saveUserMessageAndTouchConversation(
-                    convDTO, turnPO.getId(), content, List.of(attachmentBlock, selectionBlock), now);
+            persistenceManager.insertUserMessage(
+                    convDTO, turnPO.getId(), content, List.of(attachmentBlock, selectionBlock));
         } else if (attachmentBlock != null) {
-            persistenceManager.saveUserMessageAndTouchConversation(
-                    convDTO, turnPO.getId(), content, List.of(attachmentBlock), now);
+            persistenceManager.insertUserMessage(
+                    convDTO, turnPO.getId(), content, List.of(attachmentBlock));
         } else if (selectionBlock != null) {
-            persistenceManager.saveUserMessageAndTouchConversation(
-                    convDTO, turnPO.getId(), content, selectionBlock, now);
+            persistenceManager.insertUserMessage(
+                    convDTO, turnPO.getId(), content, selectionBlock);
         } else {
-            persistenceManager.saveUserMessageAndTouchConversation(convDTO, turnPO.getId(), content, now);
+            persistenceManager.insertUserMessage(convDTO, turnPO.getId(), content);
         }
 
         int startSeq = publishTurnStartFrame(turnPO.getId(), convDTO.getId(), mode);
@@ -377,9 +375,8 @@ public class TurnServiceImpl implements TurnService {
             turnEventService.publish(turnPO.getId(), SseEventTypeEnum.USAGE, usageFrame);
 
             List<Map<String, Object>> blocks = mapper.snapshotBlocks();
-            OffsetDateTime finishedAt = OffsetDateTime.now();
-            Long assistantMsgId = persistenceManager.saveAssistantMessageAndTouchConversation(
-                    convDTO.getId(), turnPO.getId(), blocks, mapper.textPreview(), finishReason, finishedAt);
+            Long assistantMsgId = persistenceManager.insertAssistantMessage(
+                    convDTO.getId(), turnPO.getId(), blocks, mapper.textPreview(), finishReason);
 
             int afterContextSize = agentStateManager.getContextSize(turnPO.getUserId(), convDTO.getSessionId());
             persistenceManager.finalizeTurnRecord(
@@ -391,8 +388,7 @@ public class TurnServiceImpl implements TurnService {
                     mapper.toolCallCount(),
                     elapsedMs,
                     errorCode,
-                    afterContextSize,
-                    finishedAt);
+                    afterContextSize);
 
             int lastSeq = publishTurnEndFrame(turnPO.getId(), assistantMsgId, finishReason);
             persistenceManager.updateLastSeq(turnPO.getId(), lastSeq);
@@ -404,14 +400,13 @@ public class TurnServiceImpl implements TurnService {
         }
     }
 
-    private void finalizeOrphanedTurn(ChatTurnPO turnPO, OffsetDateTime now) {
-        Long msgId = persistenceManager.saveAssistantMessageAndTouchConversation(
+    private void finalizeOrphanedTurn(ChatTurnPO turnPO) {
+        Long msgId = persistenceManager.insertAssistantMessage(
                 turnPO.getConversationId(),
                 turnPO.getId(),
                 Collections.emptyList(),
                 "",
-                FinishReasonEnum.INTERRUPTED,
-                now);
+                FinishReasonEnum.INTERRUPTED);
         int lastSeq = publishTurnEndFrame(turnPO.getId(), msgId, FinishReasonEnum.INTERRUPTED);
         persistenceManager.updateLastSeq(turnPO.getId(), lastSeq);
         turnEventService.completeTurn(turnPO.getId());

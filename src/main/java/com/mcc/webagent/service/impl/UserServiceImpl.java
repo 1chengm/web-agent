@@ -1,6 +1,5 @@
 package com.mcc.webagent.service.impl;
 
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.mcc.webagent.common.constant.ChatConstant;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.enums.MailPurposeEnum;
@@ -8,15 +7,19 @@ import com.mcc.webagent.common.enums.UserStatusEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.common.util.JwtUtils;
 import com.mcc.webagent.common.util.PasswordHashUtils;
+import com.mcc.webagent.common.util.UserValidationUtils;
 import com.mcc.webagent.manager.UserAccountManager;
-import com.mcc.webagent.mapper.UserMapper;
+import com.mcc.webagent.model.dto.UserCreateDTO;
+import com.mcc.webagent.model.dto.UserUpdateDTO;
+import com.mcc.webagent.model.param.EmailCodeSendParam;
+import com.mcc.webagent.model.param.EmailCodeVerifyParam;
+import com.mcc.webagent.model.param.SendBindEmailCodeParam;
 import com.mcc.webagent.model.po.UserPO;
 import com.mcc.webagent.model.request.BindEmailRequest;
 import com.mcc.webagent.model.request.EmailCodeLoginRequest;
 import com.mcc.webagent.model.request.EmailRegisterRequest;
 import com.mcc.webagent.model.request.PasswordLoginRequest;
 import com.mcc.webagent.model.request.ResetPasswordRequest;
-import com.mcc.webagent.model.request.SendBindEmailCodeRequest;
 import com.mcc.webagent.model.request.SendEmailCodeRequest;
 import com.mcc.webagent.model.request.UpdatePasswordRequest;
 import com.mcc.webagent.model.request.UpdateUserRequest;
@@ -32,6 +35,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 import java.time.OffsetDateTime;
 import java.util.Locale;
@@ -39,8 +43,7 @@ import java.util.Objects;
 
 /**
  * 统一用户认证与账号管理业务服务实现：
- * 覆盖邮箱验证码注册、账号密码登录、邮箱免密登录、忘记密码重置、个人资料修改、
- * 初始/修改密码、绑定与换绑邮箱等全流程；密码统一采用加盐 PBKDF2-HMAC-SHA256 哈希。
+ * 专注业务规则编排，所有数据持久化统一通过 {@link UserAccountManager} 标准原子 CRUD 完成。
  *
  * @author web-agent
  * @since 2026-12-04
@@ -51,7 +54,6 @@ public class UserServiceImpl implements UserService {
 
     private static final Logger logger = LoggerFactory.getLogger(UserServiceImpl.class);
 
-    private final UserMapper userMapper;
     private final UserAccountManager userAccountManager;
     private final EmailVerificationService emailVerificationService;
     private final JwtUtils jwtUtils;
@@ -66,15 +68,14 @@ public class UserServiceImpl implements UserService {
         if (purpose == null || !purpose.isPublicAllowed()) {
             throw BusinessException.of(ErrorCodeEnum.INVALID_PARAM, "不支持的验证码发送场景");
         }
-        String email = userAccountManager.normalizeAndValidateEmail(request.getEmail());
-        UserPO existing = userAccountManager.findByEmail(email);
+        String email = UserValidationUtils.normalizeAndValidateEmail(request.getEmail());
+        UserPO existing = userAccountManager.findUserByEmail(email);
 
         if (purpose == MailPurposeEnum.REGISTER) {
             if (existing != null) {
                 throw BusinessException.of(ErrorCodeEnum.EMAIL_EXISTS);
             }
         } else {
-            // LOGIN / RESET_PASSWORD 遇到未注册邮箱严格返回 404
             if (existing == null) {
                 throw BusinessException.of(ErrorCodeEnum.USER_NOT_FOUND, "该邮箱尚未注册");
             }
@@ -82,7 +83,7 @@ public class UserServiceImpl implements UserService {
                 throw BusinessException.of(ErrorCodeEnum.USER_DISABLED);
             }
         }
-        return emailVerificationService.sendCode(purpose, email, clientIp);
+        return emailVerificationService.sendCode(new EmailCodeSendParam(purpose, email, clientIp));
     }
 
     @Override
@@ -91,50 +92,42 @@ public class UserServiceImpl implements UserService {
         if (request == null) {
             throw BusinessException.of(ErrorCodeEnum.MISSING_PARAM);
         }
-        String email = userAccountManager.normalizeAndValidateEmail(request.getEmail());
-        userAccountManager.validatePassword(request.getPassword());
-        String nickname = userAccountManager.resolveEmailRegisterNickname(request.getNickname(), email);
+        String email = UserValidationUtils.normalizeAndValidateEmail(request.getEmail());
+        UserValidationUtils.validatePassword(request.getPassword());
+        String nickname = UserValidationUtils.resolveEmailRegisterNickname(request.getNickname(), email);
 
-        if (userAccountManager.findByEmail(email) != null) {
+        if (userAccountManager.findUserByEmail(email) != null) {
             throw BusinessException.of(ErrorCodeEnum.EMAIL_EXISTS);
         }
+        emailVerificationService.verifyAndConsume(
+                new EmailCodeVerifyParam(MailPurposeEnum.REGISTER, email, request.getCode()));
 
-        emailVerificationService.verifyAndConsume(MailPurposeEnum.REGISTER, email, request.getCode());
-
-        OffsetDateTime now = OffsetDateTime.now();
-        UserPO user = new UserPO();
-        user.setEmail(email);
-        user.setEmailVerified(Boolean.TRUE);
-        user.setPhone(null);
-        user.setPhoneVerified(Boolean.FALSE);
-        user.setPasswordHash(PasswordHashUtils.hash(request.getPassword()));
-        user.setNickname(nickname);
-        user.setAvatarUrl(null);
-        user.setStatus(UserStatusEnum.NORMAL.getCode());
-        user.setDeleteFlag(ChatConstant.DELETE_FLAG_ACTIVE);
-        user.setLastLoginAt(now);
-        user.setCreatedAt(now);
-        user.setUpdatedAt(now);
-
+        UserCreateDTO createDTO = UserCreateDTO.builder()
+                .email(email)
+                .emailVerified(Boolean.TRUE)
+                .phoneVerified(Boolean.FALSE)
+                .passwordHash(PasswordHashUtils.hash(request.getPassword()))
+                .nickname(nickname)
+                .build();
+        UserPO user;
         try {
-            userMapper.insert(user);
+            user = userAccountManager.insertUser(createDTO);
         } catch (DuplicateKeyException e) {
             throw BusinessException.of(ErrorCodeEnum.EMAIL_EXISTS);
         }
 
-        userAccountManager.assignDefaultUserRole(user.getId());
-        String token = jwtUtils.generateToken(user.getId());
-        return new AuthVO(token, userAccountManager.buildUserVO(user));
+        return new AuthVO(jwtUtils.generateToken(user.getId()), userAccountManager.getUserVO(user));
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public AuthVO login(PasswordLoginRequest request) {
-        if (request == null || isBlank(request.getAccount()) || request.getPassword() == null || request.getPassword().isEmpty()) {
+        if (request == null || !StringUtils.hasText(request.getAccount())
+                || request.getPassword() == null || request.getPassword().isEmpty()) {
             throw BusinessException.of(ErrorCodeEnum.INVALID_CREDENTIALS);
         }
         String account = request.getAccount().trim().toLowerCase(Locale.ROOT);
-        UserPO user = userAccountManager.findByEmail(account);
+        UserPO user = userAccountManager.findUserByEmail(account);
         if (user == null) {
             throw BusinessException.unauthorized("邮箱或密码错误");
         }
@@ -145,12 +138,12 @@ public class UserServiceImpl implements UserService {
             throw BusinessException.unauthorized("邮箱或密码错误");
         }
 
-        OffsetDateTime now = OffsetDateTime.now();
-        userAccountManager.touchLastLoginAt(user.getId(), now);
-        user.setLastLoginAt(now);
+        userAccountManager.updateUser(UserUpdateDTO.builder()
+                .id(user.getId())
+                .lastLoginAt(OffsetDateTime.now())
+                .build());
 
-        String token = jwtUtils.generateToken(user.getId());
-        return new AuthVO(token, userAccountManager.buildUserVO(user));
+        return new AuthVO(jwtUtils.generateToken(user.getId()), userAccountManager.getUserVO(user));
     }
 
     @Override
@@ -159,8 +152,8 @@ public class UserServiceImpl implements UserService {
         if (request == null) {
             throw BusinessException.of(ErrorCodeEnum.MISSING_PARAM);
         }
-        String email = userAccountManager.normalizeAndValidateEmail(request.getEmail());
-        UserPO user = userAccountManager.findByEmail(email);
+        String email = UserValidationUtils.normalizeAndValidateEmail(request.getEmail());
+        UserPO user = userAccountManager.findUserByEmail(email);
         if (user == null) {
             throw BusinessException.of(ErrorCodeEnum.USER_NOT_FOUND, "该邮箱尚未注册");
         }
@@ -168,22 +161,19 @@ public class UserServiceImpl implements UserService {
             throw BusinessException.of(ErrorCodeEnum.USER_DISABLED);
         }
 
-        emailVerificationService.verifyAndConsume(MailPurposeEnum.LOGIN, email, request.getCode());
+        emailVerificationService.verifyAndConsume(
+                new EmailCodeVerifyParam(MailPurposeEnum.LOGIN, email, request.getCode()));
 
-        OffsetDateTime now = OffsetDateTime.now();
-        LambdaUpdateWrapper<UserPO> wrapper = new LambdaUpdateWrapper<UserPO>()
-                .eq(UserPO::getId, user.getId())
-                .set(UserPO::getLastLoginAt, now)
-                .set(UserPO::getUpdatedAt, now);
+        UserUpdateDTO.UserUpdateDTOBuilder updateBuilder = UserUpdateDTO.builder()
+                .id(user.getId())
+                .lastLoginAt(OffsetDateTime.now());
         if (!Boolean.TRUE.equals(user.getEmailVerified())) {
-            wrapper.set(UserPO::getEmailVerified, Boolean.TRUE);
+            updateBuilder.emailVerified(Boolean.TRUE);
             user.setEmailVerified(Boolean.TRUE);
         }
-        userMapper.update(null, wrapper);
-        user.setLastLoginAt(now);
+        userAccountManager.updateUser(updateBuilder.build());
 
-        String token = jwtUtils.generateToken(user.getId());
-        return new AuthVO(token, userAccountManager.buildUserVO(user));
+        return new AuthVO(jwtUtils.generateToken(user.getId()), userAccountManager.getUserVO(user));
     }
 
     @Override
@@ -192,10 +182,10 @@ public class UserServiceImpl implements UserService {
         if (request == null) {
             throw BusinessException.of(ErrorCodeEnum.MISSING_PARAM);
         }
-        String email = userAccountManager.normalizeAndValidateEmail(request.getEmail());
-        userAccountManager.validatePassword(request.getNewPassword());
+        String email = UserValidationUtils.normalizeAndValidateEmail(request.getEmail());
+        UserValidationUtils.validatePassword(request.getNewPassword());
 
-        UserPO user = userAccountManager.findByEmail(email);
+        UserPO user = userAccountManager.findUserByEmail(email);
         if (user == null) {
             throw BusinessException.of(ErrorCodeEnum.USER_NOT_FOUND, "该邮箱尚未注册");
         }
@@ -203,15 +193,14 @@ public class UserServiceImpl implements UserService {
             throw BusinessException.of(ErrorCodeEnum.USER_DISABLED);
         }
 
-        emailVerificationService.verifyAndConsume(MailPurposeEnum.RESET_PASSWORD, email, request.getCode());
+        emailVerificationService.verifyAndConsume(
+                new EmailCodeVerifyParam(MailPurposeEnum.RESET_PASSWORD, email, request.getCode()));
 
-        OffsetDateTime now = OffsetDateTime.now();
-        String newHash = PasswordHashUtils.hash(request.getNewPassword());
-        userMapper.update(null, new LambdaUpdateWrapper<UserPO>()
-                .eq(UserPO::getId, user.getId())
-                .set(UserPO::getPasswordHash, newHash)
-                .set(UserPO::getEmailVerified, Boolean.TRUE)
-                .set(UserPO::getUpdatedAt, now));
+        userAccountManager.updateUser(UserUpdateDTO.builder()
+                .id(user.getId())
+                .passwordHash(PasswordHashUtils.hash(request.getNewPassword()))
+                .emailVerified(Boolean.TRUE)
+                .build());
     }
 
     @Override
@@ -221,7 +210,7 @@ public class UserServiceImpl implements UserService {
 
     @Override
     public UserVO getUser(Long userId) {
-        return userAccountManager.buildUserVO(requireActiveUser(userId));
+        return userAccountManager.getUserVO(userAccountManager.findActiveUserById(userId));
     }
 
     @Override
@@ -230,11 +219,10 @@ public class UserServiceImpl implements UserService {
         if (request == null) {
             throw BusinessException.of(ErrorCodeEnum.MISSING_PARAM);
         }
-        UserPO user = requireActiveUser(userId);
+        UserPO user = userAccountManager.findActiveUserById(userId);
         boolean changed = false;
         String replacedAvatarUrl = null;
-        LambdaUpdateWrapper<UserPO> wrapper = new LambdaUpdateWrapper<UserPO>()
-                .eq(UserPO::getId, userId);
+        UserUpdateDTO.UserUpdateDTOBuilder updateBuilder = UserUpdateDTO.builder().id(userId);
 
         if (request.getNickname() != null) {
             String nickname = request.getNickname().trim();
@@ -242,7 +230,7 @@ public class UserServiceImpl implements UserService {
                 throw BusinessException.of(ErrorCodeEnum.INVALID_NICKNAME);
             }
             if (!nickname.equals(user.getNickname())) {
-                wrapper.set(UserPO::getNickname, nickname);
+                updateBuilder.nickname(nickname);
                 user.setNickname(nickname);
                 changed = true;
             }
@@ -256,22 +244,23 @@ public class UserServiceImpl implements UserService {
             String nextAvatar = rawAvatar.isEmpty() ? null : rawAvatar;
             if (!Objects.equals(nextAvatar, user.getAvatarUrl())) {
                 replacedAvatarUrl = user.getAvatarUrl();
-                wrapper.set(UserPO::getAvatarUrl, nextAvatar);
+                if (nextAvatar == null) {
+                    updateBuilder.clearAvatar(true);
+                } else {
+                    updateBuilder.avatarUrl(nextAvatar);
+                }
                 user.setAvatarUrl(nextAvatar);
                 changed = true;
             }
         }
 
         if (changed) {
-            OffsetDateTime now = OffsetDateTime.now();
-            wrapper.set(UserPO::getUpdatedAt, now);
-            userMapper.update(null, wrapper);
-            user.setUpdatedAt(now);
-            if (replacedAvatarUrl != null && !replacedAvatarUrl.isBlank() && fileStorageService != null) {
+            userAccountManager.updateUser(updateBuilder.build());
+            if (StringUtils.hasText(replacedAvatarUrl) && fileStorageService != null) {
                 fileStorageService.deleteByUrl(replacedAvatarUrl);
             }
         }
-        return userAccountManager.buildUserVO(user);
+        return userAccountManager.getUserVO(user);
     }
 
     @Override
@@ -280,86 +269,72 @@ public class UserServiceImpl implements UserService {
         if (request == null) {
             throw BusinessException.of(ErrorCodeEnum.MISSING_PARAM);
         }
-        UserPO user = requireActiveUser(userId);
-        userAccountManager.validatePassword(request.getNewPassword());
+        UserPO user = userAccountManager.findActiveUserById(userId);
+        UserValidationUtils.validatePassword(request.getNewPassword());
 
-        boolean hasExistingPassword = user.getPasswordHash() != null && !user.getPasswordHash().isBlank();
-        if (hasExistingPassword) {
-            if (isBlank(request.getOldPassword())
+        if (StringUtils.hasText(user.getPasswordHash())) {
+            if (!StringUtils.hasText(request.getOldPassword())
                     || !PasswordHashUtils.verify(request.getOldPassword(), user.getPasswordHash())) {
                 throw BusinessException.of(ErrorCodeEnum.INVALID_PASSWORD, "原密码不正确");
             }
         }
 
         String nextHash = PasswordHashUtils.hash(request.getNewPassword());
-        OffsetDateTime now = OffsetDateTime.now();
-        userMapper.update(null, new LambdaUpdateWrapper<UserPO>()
-                .eq(UserPO::getId, userId)
-                .set(UserPO::getPasswordHash, nextHash)
-                .set(UserPO::getUpdatedAt, now));
+        userAccountManager.updateUser(UserUpdateDTO.builder()
+                .id(userId)
+                .passwordHash(nextHash)
+                .build());
         user.setPasswordHash(nextHash);
-        user.setUpdatedAt(now);
 
-        return userAccountManager.buildUserVO(user);
+        return userAccountManager.getUserVO(user);
     }
 
     @Override
-    public EmailCodeSendVO sendBindEmailCode(Long userId, SendBindEmailCodeRequest request, String clientIp) {
-        UserPO user = requireActiveUser(userId);
-        if (request == null) {
+    public EmailCodeSendVO sendBindEmailCode(SendBindEmailCodeParam param) {
+        if (param == null) {
             throw BusinessException.of(ErrorCodeEnum.MISSING_PARAM);
         }
-        String email = userAccountManager.normalizeAndValidateEmail(request.getEmail());
+        UserPO user = userAccountManager.findActiveUserById(param.getUserId());
+        String email = UserValidationUtils.normalizeAndValidateEmail(param.getEmail());
         if (email.equals(user.getEmail()) && Boolean.TRUE.equals(user.getEmailVerified())) {
             throw BusinessException.of(ErrorCodeEnum.INVALID_PARAM, "当前账号已绑定该邮箱");
         }
-        UserPO occupant = userAccountManager.findByEmail(email);
-        if (occupant != null && !userId.equals(occupant.getId())) {
+        UserPO occupant = userAccountManager.findUserByEmail(email);
+        if (occupant != null && !param.getUserId().equals(occupant.getId())) {
             throw BusinessException.of(ErrorCodeEnum.EMAIL_EXISTS, "该邮箱已被其他账号使用");
         }
-        return emailVerificationService.sendCode(MailPurposeEnum.BIND_EMAIL, email, clientIp);
+        return emailVerificationService.sendCode(
+                new EmailCodeSendParam(MailPurposeEnum.BIND_EMAIL, email, param.getClientIp()));
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public UserVO bindEmail(Long userId, BindEmailRequest request) {
-        UserPO user = requireActiveUser(userId);
+        UserPO user = userAccountManager.findActiveUserById(userId);
         if (request == null) {
             throw BusinessException.of(ErrorCodeEnum.MISSING_PARAM);
         }
-        String email = userAccountManager.normalizeAndValidateEmail(request.getEmail());
-        UserPO occupant = userAccountManager.findByEmail(email);
+        String email = UserValidationUtils.normalizeAndValidateEmail(request.getEmail());
+        UserPO occupant = userAccountManager.findUserByEmail(email);
         if (occupant != null && !userId.equals(occupant.getId())) {
             throw BusinessException.of(ErrorCodeEnum.EMAIL_EXISTS, "该邮箱已被其他账号使用");
         }
 
-        emailVerificationService.verifyAndConsume(MailPurposeEnum.BIND_EMAIL, email, request.getCode());
+        emailVerificationService.verifyAndConsume(
+                new EmailCodeVerifyParam(MailPurposeEnum.BIND_EMAIL, email, request.getCode()));
 
-        OffsetDateTime now = OffsetDateTime.now();
         try {
-            userMapper.update(null, new LambdaUpdateWrapper<UserPO>()
-                    .eq(UserPO::getId, userId)
-                    .set(UserPO::getEmail, email)
-                    .set(UserPO::getEmailVerified, Boolean.TRUE)
-                    .set(UserPO::getUpdatedAt, now));
+            userAccountManager.updateUser(UserUpdateDTO.builder()
+                    .id(userId)
+                    .email(email)
+                    .emailVerified(Boolean.TRUE)
+                    .build());
         } catch (DuplicateKeyException e) {
             throw BusinessException.of(ErrorCodeEnum.EMAIL_EXISTS, "该邮箱已被其他账号使用");
         }
 
         user.setEmail(email);
         user.setEmailVerified(Boolean.TRUE);
-        user.setUpdatedAt(now);
-        return userAccountManager.buildUserVO(user);
-    }
-
-    /**
-     * 校验用户存在且状态为正常（{@code status == NORMAL}）。
-     */
-    UserPO requireActiveUser(Long userId) {
-        return userAccountManager.requireActiveUser(userId);
-    }
-
-    private static boolean isBlank(String value) {
-        return value == null || value.isBlank();
+        return userAccountManager.getUserVO(user);
     }
 }

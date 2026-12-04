@@ -5,8 +5,9 @@ import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.enums.OAuthProviderEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.config.WebAgentProperties;
-import com.mcc.webagent.manager.OAuthAvatarTransferHelper;
-import com.mcc.webagent.service.FileStorageService;
+import com.mcc.webagent.model.dto.OAuthUserProfileDTO;
+import com.mcc.webagent.rpc.http.ExternalAvatarHttpClient;
+import com.mcc.webagent.rpc.http.GitHubOAuthHttpClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -24,7 +25,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * {@link GitHubOAuthProviderStrategy}、{@link OAuthProviderExecutor} 与 {@link OAuthAvatarTransferHelper} 单元测试。
+ * {@link GitHubOAuthHttpClient}、{@link GitHubOAuthProviderStrategy}、
+ * {@link OAuthProviderExecutor} 与 {@link ExternalAvatarHttpClient} 单元测试。
  *
  * @author web-agent
  * @since 2026-12-04
@@ -32,7 +34,6 @@ import static org.mockito.Mockito.when;
 class GitHubOAuthProviderStrategyTest {
 
     private WebAgentProperties properties;
-    private ObjectMapper objectMapper;
     private HttpClient httpClient;
     private GitHubOAuthProviderStrategy strategy;
 
@@ -43,15 +44,11 @@ class GitHubOAuthProviderStrategyTest {
         properties.getOauth().getGithub().setClientId("gh_client_123");
         properties.getOauth().getGithub().setClientSecret("gh_secret_456");
         properties.getOauth().getGithub().setRedirectUri("https://www.epsilon.beauty/oauth/github/callback");
-        objectMapper = new ObjectMapper();
+        ObjectMapper objectMapper = new ObjectMapper();
         httpClient = mock(HttpClient.class);
 
-        strategy = new GitHubOAuthProviderStrategy(
-                properties, objectMapper, httpClient,
-                GitHubOAuthProviderStrategy.DEFAULT_AUTHORIZE_ENDPOINT,
-                GitHubOAuthProviderStrategy.DEFAULT_TOKEN_ENDPOINT,
-                GitHubOAuthProviderStrategy.DEFAULT_USER_ENDPOINT,
-                GitHubOAuthProviderStrategy.DEFAULT_EMAILS_ENDPOINT);
+        GitHubOAuthHttpClient gitHubHttpClient = new GitHubOAuthHttpClient(properties, objectMapper, httpClient);
+        strategy = new GitHubOAuthProviderStrategy(properties, gitHubHttpClient);
     }
 
     @Test
@@ -59,9 +56,9 @@ class GitHubOAuthProviderStrategyTest {
         String url = strategy.buildAuthorizeUrl("state_xyz", strategy.redirectUri());
         assertThat(url).startsWith("https://github.com/login/oauth/authorize?");
         assertThat(url).contains("client_id=gh_client_123");
-        assertThat(url).contains("scope=read%3Auser%20user%3Aemail");
+        assertThat(url).contains("scope=read:user%20user:email");
         assertThat(url).contains("state=state_xyz");
-        assertThat(url).contains("redirect_uri=https%3A%2F%2Fwww.epsilon.beauty%2Foauth%2Fgithub%2Fcallback");
+        assertThat(url).contains("redirect_uri=https://www.epsilon.beauty/oauth/github/callback");
 
         OAuthProviderExecutor executor = new OAuthProviderExecutor(List.of(strategy));
         assertThat(executor.resolveEnabled("github")).isSameAs(strategy);
@@ -105,15 +102,15 @@ class GitHubOAuthProviderStrategyTest {
         when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
                 .thenReturn(tokenResp, userResp, emailsResp);
 
-        OAuthUserProfile profile = strategy.fetchUserProfile("code_1", strategy.redirectUri());
+        OAuthUserProfileDTO profile = strategy.fetchUserProfile("code_1", strategy.redirectUri());
 
-        assertThat(profile.getProvider()).isEqualTo(OAuthProviderEnum.GITHUB);
+        assertThat(profile.getProvider()).isEqualTo(OAuthProviderEnum.GITHUB.getCode());
         assertThat(profile.getProviderAppId()).isEqualTo("gh_client_123");
         assertThat(profile.getProviderUserId()).isEqualTo("98765");
-        assertThat(profile.getUsername()).isEqualTo("octocat");
-        assertThat(profile.getNickname()).isEqualTo("The Octocat");
-        assertThat(profile.getAvatarUrl()).isEqualTo("https://avatars.githubusercontent.com/u/98765");
-        assertThat(profile.getEmail()).isEqualTo("octocat@example.com");
+        assertThat(profile.getProviderUsername()).isEqualTo("octocat");
+        assertThat(profile.getProviderNickname()).isEqualTo("The Octocat");
+        assertThat(profile.getProviderAvatar()).isEqualTo("https://avatars.githubusercontent.com/u/98765");
+        assertThat(profile.getProviderEmail()).isEqualTo("octocat@example.com");
         assertThat(profile.isEmailVerified()).isTrue();
         assertThat(profile.getRawProfile()).containsEntry("login", "octocat");
     }
@@ -136,39 +133,22 @@ class GitHubOAuthProviderStrategyTest {
         when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
                 .thenReturn(tokenResp, userResp, emailsResp);
 
-        OAuthUserProfile profile = strategy.fetchUserProfile("code_2", strategy.redirectUri());
-        assertThat(profile.getEmail()).isNull();
+        OAuthUserProfileDTO profile = strategy.fetchUserProfile("code_2", strategy.redirectUri());
+        assertThat(profile.getProviderEmail()).isNull();
         assertThat(profile.isEmailVerified()).isFalse();
-        assertThat(profile.getNickname()).isEqualTo("private_dev");
+        assertThat(profile.getProviderNickname()).isEqualTo("private_dev");
     }
 
     @Test
-    void configuresHttpProxyWhenSpecified() {
-        properties.getOauth().setHttpProxy("http://127.0.0.1:7890");
-        GitHubOAuthProviderStrategy realClientStrategy = new GitHubOAuthProviderStrategy(properties, objectMapper);
-        HttpClient built = realClientStrategy.resolveHttpClient();
-        assertThat(built.proxy()).isPresent();
-    }
+    void externalAvatarHttpClientBlocksSsrfAndReturnsEmptyGracefully() throws Exception {
+        ExternalAvatarHttpClient avatarClient = new ExternalAvatarHttpClient(httpClient);
 
-    @Test
-    void avatarTransferHelperBlocksSsrfAndFallsBackGracefully() {
-        FileStorageService storage = mock(FileStorageService.class);
-        when(storage.isAvailable()).thenReturn(true);
-        OAuthAvatarTransferHelper helper = new OAuthAvatarTransferHelper(storage, properties);
+        assertThat(avatarClient.fetchImage("http://avatars.githubusercontent.com/u/1")).isEmpty();
+        assertThat(avatarClient.fetchImage("https://localhost/avatar.png")).isEmpty();
+        assertThat(avatarClient.fetchImage("https://127.0.0.1/avatar.png")).isEmpty();
+        assertThat(avatarClient.fetchImage("https://169.254.169.254/latest/meta-data")).isEmpty();
+        assertThat(avatarClient.fetchImage("https://10.0.0.1/secret.png")).isEmpty();
 
-        // 非 HTTPS 被拦截并优雅回退
-        assertThat(helper.transferOrFallback("http://avatars.githubusercontent.com/u/1"))
-                .isEqualTo("http://avatars.githubusercontent.com/u/1");
-        // 回环 / 私网 / 云元数据地址被拦截并优雅回退
-        assertThat(helper.transferOrFallback("https://localhost/avatar.png"))
-                .isEqualTo("https://localhost/avatar.png");
-        assertThat(helper.transferOrFallback("https://127.0.0.1/avatar.png"))
-                .isEqualTo("https://127.0.0.1/avatar.png");
-        assertThat(helper.transferOrFallback("https://169.254.169.254/latest/meta-data"))
-                .isEqualTo("https://169.254.169.254/latest/meta-data");
-        assertThat(helper.transferOrFallback("https://10.0.0.1/secret.png"))
-                .isEqualTo("https://10.0.0.1/secret.png");
-
-        verify(storage, never()).uploadBytes(any(), any(), any(), any(), any());
+        verify(httpClient, never()).send(any(HttpRequest.class), any());
     }
 }

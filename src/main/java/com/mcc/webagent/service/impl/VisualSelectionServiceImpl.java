@@ -179,7 +179,7 @@ public class VisualSelectionServiceImpl implements VisualSelectionService {
             return "";
         }
 
-        PptDeckVO deck = loadCurrentDeckSilently(userId, conversationId);
+        PptDeckVO deck = findCurrentDeckSilently(userId, conversationId);
         StringBuilder out = new StringBuilder(512);
         out.append("<selected_ppt_blocks>\n");
         out.append("用户在 PPT 画布中精准点选了以下 ").append(pptItems.size())
@@ -283,7 +283,7 @@ public class VisualSelectionServiceImpl implements VisualSelectionService {
         }
     }
 
-    private PptDeckVO loadCurrentDeckSilently(Long userId, Long conversationId) {
+    private PptDeckVO findCurrentDeckSilently(Long userId, Long conversationId) {
         if (pptService == null || userId == null || conversationId == null) {
             return null;
         }

@@ -1,5 +1,6 @@
 package com.mcc.webagent.strategy.mail;
 
+import com.mcc.webagent.model.dto.MailMessageDTO;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -24,14 +25,14 @@ public class ConsoleMailSenderStrategy implements MailSenderStrategy {
     }
 
     @Override
-    public void send(MailMessage message) {
+    public void send(MailMessageDTO message) {
         if (message == null) {
             return;
         }
         logger.info("[MAIL-CONSOLE] to={} | purpose={} | subject={} | code={}",
-                message.to(),
-                message.purpose() != null ? message.purpose().name() : "-",
-                message.subject(),
-                message.code() != null ? message.code() : "-");
+                message.getTo(),
+                message.getPurpose() != null ? message.getPurpose().name() : "-",
+                message.getSubject(),
+                message.getCode() != null ? message.getCode() : "-");
     }
 }

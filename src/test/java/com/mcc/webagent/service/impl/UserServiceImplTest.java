@@ -13,6 +13,10 @@ import com.mcc.webagent.mapper.RoleMapper;
 import com.mcc.webagent.mapper.UserMapper;
 import com.mcc.webagent.mapper.UserOAuthIdentityMapper;
 import com.mcc.webagent.mapper.UserRoleMapper;
+import com.mcc.webagent.model.param.EmailCodeSendParam;
+import com.mcc.webagent.model.param.EmailCodeVerifyParam;
+import com.mcc.webagent.model.param.SendBindEmailCodeParam;
+import com.mcc.webagent.model.param.UploadBytesParam;
 import com.mcc.webagent.model.po.RolePO;
 import com.mcc.webagent.model.po.UserOAuthIdentityPO;
 import com.mcc.webagent.model.po.UserPO;
@@ -22,7 +26,6 @@ import com.mcc.webagent.model.request.EmailCodeLoginRequest;
 import com.mcc.webagent.model.request.EmailRegisterRequest;
 import com.mcc.webagent.model.request.PasswordLoginRequest;
 import com.mcc.webagent.model.request.ResetPasswordRequest;
-import com.mcc.webagent.model.request.SendBindEmailCodeRequest;
 import com.mcc.webagent.model.request.SendEmailCodeRequest;
 import com.mcc.webagent.model.request.UpdatePasswordRequest;
 import com.mcc.webagent.model.request.UpdateUserRequest;
@@ -81,8 +84,7 @@ class UserServiceImplTest {
         }
 
         @Override
-        public FileUploadVO uploadBytes(
-                String dirOrScene, byte[] data, String contentType, String extension, String originalFilename) {
+        public FileUploadVO uploadBytes(UploadBytesParam param) {
             throw new UnsupportedOperationException();
         }
 
@@ -129,7 +131,7 @@ class UserServiceImplTest {
         UserAccountManager accountManager = new UserAccountManager(
                 userMapper, roleMapper, userRoleMapper, oauthIdentityMapper);
         userService = new UserServiceImpl(
-                userMapper, accountManager, emailVerificationService, jwtUtils, fileStorage);
+                accountManager, emailVerificationService, jwtUtils, fileStorage);
     }
 
     @Test
@@ -168,7 +170,7 @@ class UserServiceImplTest {
         SendEmailCodeRequest regReq = new SendEmailCodeRequest();
         regReq.setEmail("NewUser@Example.com");
         regReq.setPurpose("REGISTER");
-        when(emailVerificationService.sendCode(MailPurposeEnum.REGISTER, "newuser@example.com", "1.2.3.4"))
+        when(emailVerificationService.sendCode(new EmailCodeSendParam(MailPurposeEnum.REGISTER, "newuser@example.com", "1.2.3.4")))
                 .thenReturn(new EmailCodeSendVO(60, 300));
         EmailCodeSendVO vo = userService.sendPublicEmailCode(regReq, "1.2.3.4");
         assertThat(vo.getCooldownSeconds()).isEqualTo(60);
@@ -201,7 +203,8 @@ class UserServiceImplTest {
 
         AuthVO auth = userService.register(req);
 
-        verify(emailVerificationService).verifyAndConsume(MailPurposeEnum.REGISTER, "alice@example.com", "123456");
+        verify(emailVerificationService).verifyAndConsume(
+                new EmailCodeVerifyParam(MailPurposeEnum.REGISTER, "alice@example.com", "123456"));
         verify(userRoleMapper).insert(any(UserRolePO.class));
         assertThat(jwtUtils.parseUserId(auth.getToken())).contains(42L);
         assertThat(auth.getUser().getEmail()).isEqualTo("alice@example.com");
@@ -221,7 +224,7 @@ class UserServiceImplTest {
         AuthVO auth = userService.login(ok);
 
         assertThat(jwtUtils.parseUserId(auth.getToken())).contains(1L);
-        verify(userMapper).update(eq(null), any());
+        verify(userMapper).updateById(any(UserPO.class));
 
         PasswordLoginRequest wrong = new PasswordLoginRequest();
         wrong.setAccount("bob@example.com");
@@ -250,7 +253,7 @@ class UserServiceImplTest {
                 .hasMessageContaining("该邮箱尚未注册")
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCodeEnum.USER_NOT_FOUND);
-        verify(emailVerificationService, never()).verifyAndConsume(any(), any(), any());
+        verify(emailVerificationService, never()).verifyAndConsume(any());
 
         UserPO registered = sampleUser(7L, "alice@example.com", "Alice", null);
         when(userMapper.selectOne(any())).thenReturn(registered);
@@ -259,9 +262,10 @@ class UserServiceImplTest {
         okReq.setCode("654321");
 
         AuthVO auth = userService.loginByEmailCode(okReq);
-        verify(emailVerificationService).verifyAndConsume(MailPurposeEnum.LOGIN, "alice@example.com", "654321");
+        verify(emailVerificationService).verifyAndConsume(
+                new EmailCodeVerifyParam(MailPurposeEnum.LOGIN, "alice@example.com", "654321"));
         assertThat(jwtUtils.parseUserId(auth.getToken())).contains(7L);
-        verify(userMapper).update(eq(null), any());
+        verify(userMapper).updateById(any(UserPO.class));
     }
 
     @Test
@@ -275,8 +279,9 @@ class UserServiceImplTest {
         req.setNewPassword("NewSecret99");
 
         userService.resetPassword(req);
-        verify(emailVerificationService).verifyAndConsume(MailPurposeEnum.RESET_PASSWORD, "reset@example.com", "888888");
-        verify(userMapper).update(eq(null), any());
+        verify(emailVerificationService).verifyAndConsume(
+                new EmailCodeVerifyParam(MailPurposeEnum.RESET_PASSWORD, "reset@example.com", "888888"));
+        verify(userMapper).updateById(any(UserPO.class));
     }
 
     @Test
@@ -345,9 +350,7 @@ class UserServiceImplTest {
         // 邮箱被他人占用 -> 409
         UserPO other = sampleUser(2L, "taken@example.com", "Other", null);
         when(userMapper.selectOne(any())).thenReturn(other);
-        SendBindEmailCodeRequest codeReq = new SendBindEmailCodeRequest();
-        codeReq.setEmail("taken@example.com");
-        assertThatThrownBy(() -> userService.sendBindEmailCode(1L, codeReq, "1.1.1.1"))
+        assertThatThrownBy(() -> userService.sendBindEmailCode(new SendBindEmailCodeParam(1L, "taken@example.com", "1.1.1.1")))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCodeEnum.EMAIL_EXISTS);
@@ -359,7 +362,8 @@ class UserServiceImplTest {
         bindReq.setCode("999999");
 
         UserVO bound = userService.bindEmail(1L, bindReq);
-        verify(emailVerificationService).verifyAndConsume(MailPurposeEnum.BIND_EMAIL, "mynew@example.com", "999999");
+        verify(emailVerificationService).verifyAndConsume(
+                new EmailCodeVerifyParam(MailPurposeEnum.BIND_EMAIL, "mynew@example.com", "999999"));
         assertThat(bound.getEmail()).isEqualTo("mynew@example.com");
         assertThat(bound.getEmailVerified()).isTrue();
     }

@@ -10,24 +10,27 @@ import com.mcc.webagent.common.enums.OAuthProviderFamilyEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.common.util.JwtUtils;
 import com.mcc.webagent.config.WebAgentProperties;
-import com.mcc.webagent.manager.OAuthAvatarTransferHelper;
 import com.mcc.webagent.manager.UserAccountManager;
 import com.mcc.webagent.mapper.RoleMapper;
 import com.mcc.webagent.mapper.UserMapper;
 import com.mcc.webagent.mapper.UserOAuthIdentityMapper;
 import com.mcc.webagent.mapper.UserRoleMapper;
+import com.mcc.webagent.model.dto.OAuthStateDTO;
+import com.mcc.webagent.model.dto.OAuthUserProfileDTO;
+import com.mcc.webagent.model.param.OAuthCallbackParam;
+import com.mcc.webagent.model.param.UploadBytesParam;
 import com.mcc.webagent.model.po.RolePO;
 import com.mcc.webagent.model.po.UserOAuthIdentityPO;
 import com.mcc.webagent.model.po.UserPO;
 import com.mcc.webagent.model.po.UserRolePO;
-import com.mcc.webagent.model.request.OAuthCallbackRequest;
+import com.mcc.webagent.model.vo.FileUploadVO;
 import com.mcc.webagent.model.vo.OAuthAuthorizeVO;
 import com.mcc.webagent.model.vo.OAuthCallbackVO;
 import com.mcc.webagent.model.vo.UserVO;
+import com.mcc.webagent.rpc.http.ExternalAvatarHttpClient;
+import com.mcc.webagent.service.FileStorageService;
 import com.mcc.webagent.strategy.oauth.OAuthProviderExecutor;
 import com.mcc.webagent.strategy.oauth.OAuthProviderStrategy;
-import com.mcc.webagent.strategy.oauth.OAuthStatePayload;
-import com.mcc.webagent.strategy.oauth.OAuthUserProfile;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -41,6 +44,7 @@ import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -67,7 +71,8 @@ class OAuthServiceImplTest {
     private RoleMapper roleMapper;
     private UserRoleMapper userRoleMapper;
     private UserOAuthIdentityMapper identityMapper;
-    private OAuthAvatarTransferHelper avatarHelper;
+    private ExternalAvatarHttpClient avatarHttpClient;
+    private FileStorageService fileStorageService;
     private StringRedisTemplate redisTemplate;
     private ValueOperations<String, String> valueOps;
     private ObjectMapper objectMapper;
@@ -96,8 +101,14 @@ class OAuthServiceImplTest {
         roleMapper = mock(RoleMapper.class);
         userRoleMapper = mock(UserRoleMapper.class);
         identityMapper = mock(UserOAuthIdentityMapper.class);
-        avatarHelper = mock(OAuthAvatarTransferHelper.class);
-        when(avatarHelper.transferOrFallback(anyString())).thenAnswer(inv -> "https://minio/avatars/mirrored.png");
+        avatarHttpClient = mock(ExternalAvatarHttpClient.class);
+        fileStorageService = mock(FileStorageService.class);
+        when(fileStorageService.isAvailable()).thenReturn(true);
+        when(avatarHttpClient.fetchImage(anyString())).thenReturn(Optional.of(
+                new ExternalAvatarHttpClient.RemoteImage(new byte[]{1, 2, 3}, "image/png", "png")));
+        FileUploadVO uploadedAvatar = new FileUploadVO();
+        uploadedAvatar.setUrl("https://minio/avatars/mirrored.png");
+        when(fileStorageService.uploadBytes(any(UploadBytesParam.class))).thenReturn(uploadedAvatar);
 
         redisTemplate = mock(StringRedisTemplate.class);
         valueOps = mock(ValueOperations.class);
@@ -116,8 +127,8 @@ class OAuthServiceImplTest {
         OAuthProviderExecutor executor = new OAuthProviderExecutor(List.of(githubStrategy));
 
         service = new OAuthServiceImpl(
-                executor, accountManager, userMapper, identityMapper,
-                avatarHelper, jwtUtils, props, redisProvider, objectMapper);
+                executor, accountManager, identityMapper,
+                avatarHttpClient, fileStorageService, jwtUtils, props, redisProvider, objectMapper);
     }
 
     @Test
@@ -135,11 +146,10 @@ class OAuthServiceImplTest {
         assertThat(OAuthServiceImpl.sanitizeRedirect("/workspace?tab=1")).isEqualTo("/workspace?tab=1");
     }
 
-    @SuppressWarnings("unchecked")
     @Test
     void loginHitExistingIdentityUpdatesSnapshotAndIssuesJwt() throws Exception {
-        mockStatePayload(new OAuthStatePayload(OAuthActionEnum.LOGIN, "GITHUB", null, "/chat"));
-        OAuthUserProfile profile = sampleProfile("1001", "octocat", "The Octocat", "alice@example.com", true);
+        mockStateDTO(new OAuthStateDTO(OAuthActionEnum.LOGIN, "GITHUB", null, "/chat"));
+        OAuthUserProfileDTO profile = sampleProfile("1001", "octocat", "The Octocat", "alice@example.com", true);
         when(githubStrategy.fetchUserProfile("gh_code", githubStrategy.redirectUri())).thenReturn(profile);
 
         UserOAuthIdentityPO existingId = new UserOAuthIdentityPO();
@@ -153,22 +163,20 @@ class OAuthServiceImplTest {
         when(userRoleMapper.selectList(any())).thenReturn(Collections.emptyList());
         when(identityMapper.selectList(any())).thenReturn(List.of(existingId));
 
-        OAuthCallbackRequest req = callbackReq("gh_code", "st1");
-        OAuthCallbackVO vo = service.handleCallback("github", req, null);
+        OAuthCallbackVO vo = service.handleCallback(new OAuthCallbackParam("github", "gh_code", "st1", null));
 
         assertThat(vo.getAction()).isEqualTo("LOGIN");
         assertThat(vo.getRedirect()).isEqualTo("/chat");
         assertThat(vo.getAuth()).isNotNull();
         assertThat(jwtUtils.parseUserId(vo.getAuth().getToken())).contains(10L);
         verify(identityMapper).update(eq(null), any());
-        verify(userMapper).update(eq(null), any());
+        verify(userMapper).updateById(any(UserPO.class));
     }
 
-    @SuppressWarnings("unchecked")
     @Test
     void loginAutoMergesWhenVerifiedEmailAccountExistsAndHasNoOtherGitHub() throws Exception {
-        mockStatePayload(new OAuthStatePayload(OAuthActionEnum.LOGIN, "GITHUB", null, "/"));
-        OAuthUserProfile profile = sampleProfile("1002", "octo2", "Octo 2", "merge@example.com", true);
+        mockStateDTO(new OAuthStateDTO(OAuthActionEnum.LOGIN, "GITHUB", null, "/"));
+        OAuthUserProfileDTO profile = sampleProfile("1002", "octo2", "Octo 2", "merge@example.com", true);
         when(githubStrategy.fetchUserProfile("code", githubStrategy.redirectUri())).thenReturn(profile);
 
         UserPO existingUser = activeUser(20L, "merge@example.com", true, "pbkdf2_hash");
@@ -177,49 +185,49 @@ class OAuthServiceImplTest {
         when(userRoleMapper.selectList(any())).thenReturn(Collections.emptyList());
         when(identityMapper.selectList(any())).thenReturn(Collections.emptyList());
 
-        OAuthCallbackVO vo = service.handleCallback("github", callbackReq("code", "st2"), null);
+        OAuthCallbackVO vo = service.handleCallback(new OAuthCallbackParam("github", "code", "st2", null));
 
         assertThat(vo.getAction()).isEqualTo("LOGIN");
         assertThat(vo.getAuth()).isNotNull();
         assertThat(jwtUtils.parseUserId(vo.getAuth().getToken())).contains(20L);
-        verify(identityMapper).insert(any(UserOAuthIdentityPO.class));
+        ArgumentCaptor<UserOAuthIdentityPO> idCaptor = ArgumentCaptor.forClass(UserOAuthIdentityPO.class);
+        verify(identityMapper).insert(idCaptor.capture());
+        assertThat(idCaptor.getValue().getProvider()).isEqualTo("GITHUB");
+        assertThat(idCaptor.getValue().getProviderUserId()).isEqualTo("1002");
+        assertThat(idCaptor.getValue().getProviderUsername()).isEqualTo("octo2");
         verify(userMapper, never()).insert(any(UserPO.class));
     }
 
-    @SuppressWarnings("unchecked")
     @Test
     void loginReturns409WhenExistingEmailUserIsUnverifiedOrAlreadyBoundToOtherGitHub() throws Exception {
-        // 情况 1：已存在同邮箱账号但 email_verified=false -> 409
-        mockStatePayload(new OAuthStatePayload(OAuthActionEnum.LOGIN, "GITHUB", null, "/"));
-        OAuthUserProfile profile = sampleProfile("1003", "octo3", "Octo 3", "unverified@example.com", true);
+        mockStateDTO(new OAuthStateDTO(OAuthActionEnum.LOGIN, "GITHUB", null, "/"));
+        OAuthUserProfileDTO profile = sampleProfile("1003", "octo3", "Octo 3", "unverified@example.com", true);
         when(githubStrategy.fetchUserProfile("code", githubStrategy.redirectUri())).thenReturn(profile);
         when(identityMapper.selectOne(any())).thenReturn(null);
         when(userMapper.selectOne(any())).thenReturn(activeUser(21L, "unverified@example.com", false, "hash"));
 
-        assertThatThrownBy(() -> service.handleCallback("github", callbackReq("code", "st3"), null))
+        assertThatThrownBy(() -> service.handleCallback(new OAuthCallbackParam("github", "code", "st3", null)))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCodeEnum.OAUTH_IDENTITY_CONFLICT);
 
-        // 情况 2：已验证邮箱账号但已绑定其他 GitHub 账号 -> 409
-        mockStatePayload(new OAuthStatePayload(OAuthActionEnum.LOGIN, "GITHUB", null, "/"));
+        mockStateDTO(new OAuthStateDTO(OAuthActionEnum.LOGIN, "GITHUB", null, "/"));
         UserOAuthIdentityPO otherGh = new UserOAuthIdentityPO();
         otherGh.setId(99L);
         otherGh.setUserId(22L);
         when(identityMapper.selectOne(any())).thenReturn(null, otherGh);
         when(userMapper.selectOne(any())).thenReturn(activeUser(22L, "verified@example.com", true, "hash"));
 
-        assertThatThrownBy(() -> service.handleCallback("github", callbackReq("code", "st4"), null))
+        assertThatThrownBy(() -> service.handleCallback(new OAuthCallbackParam("github", "code", "st4", null)))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCodeEnum.OAUTH_IDENTITY_CONFLICT);
     }
 
-    @SuppressWarnings("unchecked")
     @Test
     void loginSilentRegistersWithOrWithoutEmailAssignsUserRoleAndMirrorsAvatar() throws Exception {
-        mockStatePayload(new OAuthStatePayload(OAuthActionEnum.LOGIN, "GITHUB", null, "/"));
-        OAuthUserProfile noEmailProfile = sampleProfile("7777", null, null, null, false);
+        mockStateDTO(new OAuthStateDTO(OAuthActionEnum.LOGIN, "GITHUB", null, "/"));
+        OAuthUserProfileDTO noEmailProfile = sampleProfile("7777", null, null, null, false);
         when(githubStrategy.fetchUserProfile("code_no_email", githubStrategy.redirectUri())).thenReturn(noEmailProfile);
         when(identityMapper.selectOne(any())).thenReturn(null);
 
@@ -237,7 +245,7 @@ class OAuthServiceImplTest {
             return 1;
         }).when(userMapper).insert(any(UserPO.class));
 
-        OAuthCallbackVO vo = service.handleCallback("github", callbackReq("code_no_email", "st5"), null);
+        OAuthCallbackVO vo = service.handleCallback(new OAuthCallbackParam("github", "code_no_email", "st5", null));
 
         assertThat(vo.getAction()).isEqualTo("LOGIN");
         assertThat(vo.getAuth()).isNotNull();
@@ -250,45 +258,40 @@ class OAuthServiceImplTest {
         verify(identityMapper).insert(any(UserOAuthIdentityPO.class));
     }
 
-    @SuppressWarnings("unchecked")
     @Test
     void bindEnforcesSessionMatchChecksConflictAndReturnsNullAuth() throws Exception {
-        // 未登录 -> 401
-        mockStatePayload(new OAuthStatePayload(OAuthActionEnum.BIND, "GITHUB", 10L, "/"));
-        assertThatThrownBy(() -> service.handleCallback("github", callbackReq("c", "s"), null))
+        mockStateDTO(new OAuthStateDTO(OAuthActionEnum.BIND, "GITHUB", 10L, "/"));
+        assertThatThrownBy(() -> service.handleCallback(new OAuthCallbackParam("github", "c", "s", null)))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCodeEnum.UNAUTHORIZED);
 
-        // 登录人与 state.userId 不一致 -> 403
-        mockStatePayload(new OAuthStatePayload(OAuthActionEnum.BIND, "GITHUB", 10L, "/"));
-        assertThatThrownBy(() -> service.handleCallback("github", callbackReq("c", "s"), 99L))
+        mockStateDTO(new OAuthStateDTO(OAuthActionEnum.BIND, "GITHUB", 10L, "/"));
+        assertThatThrownBy(() -> service.handleCallback(new OAuthCallbackParam("github", "c", "s", 99L)))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCodeEnum.FORBIDDEN);
 
-        // 目标 GitHub 已被他人绑定 -> 409
-        mockStatePayload(new OAuthStatePayload(OAuthActionEnum.BIND, "GITHUB", 10L, "/"));
+        mockStateDTO(new OAuthStateDTO(OAuthActionEnum.BIND, "GITHUB", 10L, "/"));
         when(userMapper.selectById(10L)).thenReturn(activeUser(10L, "me@example.com", true, "hash"));
-        OAuthUserProfile profile = sampleProfile("555", "taken_gh", "Taken", "x@example.com", true);
+        OAuthUserProfileDTO profile = sampleProfile("555", "taken_gh", "Taken", "x@example.com", true);
         when(githubStrategy.fetchUserProfile("c", githubStrategy.redirectUri())).thenReturn(profile);
         UserOAuthIdentityPO occupied = new UserOAuthIdentityPO();
         occupied.setId(1L);
         occupied.setUserId(20L);
         when(identityMapper.selectOne(any())).thenReturn(occupied);
 
-        assertThatThrownBy(() -> service.handleCallback("github", callbackReq("c", "s"), 10L))
+        assertThatThrownBy(() -> service.handleCallback(new OAuthCallbackParam("github", "c", "s", 10L)))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCodeEnum.OAUTH_IDENTITY_CONFLICT);
 
-        // 正常绑定 -> 返回 action=BIND 且 auth=null
-        mockStatePayload(new OAuthStatePayload(OAuthActionEnum.BIND, "GITHUB", 10L, "/"));
+        mockStateDTO(new OAuthStateDTO(OAuthActionEnum.BIND, "GITHUB", 10L, "/"));
         when(identityMapper.selectOne(any())).thenReturn(null, (UserOAuthIdentityPO) null);
         when(userRoleMapper.selectList(any())).thenReturn(Collections.emptyList());
         when(identityMapper.selectList(any())).thenReturn(Collections.emptyList());
 
-        OAuthCallbackVO bound = service.handleCallback("github", callbackReq("c", "s"), 10L);
+        OAuthCallbackVO bound = service.handleCallback(new OAuthCallbackParam("github", "c", "s", 10L));
         assertThat(bound.getAction()).isEqualTo("BIND");
         assertThat(bound.getAuth()).isNull();
         assertThat(bound.getUser().getId()).isEqualTo(10L);
@@ -302,7 +305,6 @@ class OAuthServiceImplTest {
         ghBinding.setUserId(10L);
         ghBinding.setProvider("GITHUB");
 
-        // 仅有 passwordHash 但没有已验证邮箱/手机且无其他 OAuth -> 严禁解绑！
         UserPO passwordOnlyUser = activeUser(10L, null, false, "$pbkdf2-sha256$120000$salt$hash");
         when(userMapper.selectById(10L)).thenReturn(passwordOnlyUser);
         when(identityMapper.selectList(any())).thenReturn(List.of(ghBinding));
@@ -313,7 +315,6 @@ class OAuthServiceImplTest {
                 .isEqualTo(ErrorCodeEnum.OAUTH_UNBIND_LOCKOUT);
         verify(identityMapper, never()).update(any(), any());
 
-        // 绑定已验证邮箱后允许解绑，并走 LambdaUpdateWrapper 软删除
         UserPO verifiedEmailUser = activeUser(10L, "safe@example.com", true, null);
         when(userMapper.selectById(10L)).thenReturn(verifiedEmailUser);
         when(userRoleMapper.selectList(any())).thenReturn(Collections.emptyList());
@@ -326,29 +327,22 @@ class OAuthServiceImplTest {
     }
 
     @SuppressWarnings("unchecked")
-    private void mockStatePayload(OAuthStatePayload payload) throws Exception {
+    private void mockStateDTO(OAuthStateDTO payload) throws Exception {
         String json = objectMapper.writeValueAsString(payload);
         when(redisTemplate.execute(any(RedisScript.class), anyList())).thenReturn(json);
     }
 
-    private static OAuthCallbackRequest callbackReq(String code, String state) {
-        OAuthCallbackRequest req = new OAuthCallbackRequest();
-        req.setCode(code);
-        req.setState(state);
-        return req;
-    }
-
-    private static OAuthUserProfile sampleProfile(
+    private static OAuthUserProfileDTO sampleProfile(
             String uid, String login, String name, String email, boolean verified) {
-        return OAuthUserProfile.builder()
-                .providerFamily(OAuthProviderFamilyEnum.GITHUB)
-                .provider(OAuthProviderEnum.GITHUB)
+        return OAuthUserProfileDTO.builder()
+                .providerFamily(OAuthProviderFamilyEnum.GITHUB.getCode())
+                .provider(OAuthProviderEnum.GITHUB.getCode())
                 .providerAppId("gh_app_1")
                 .providerUserId(uid)
-                .username(login)
-                .nickname(name)
-                .avatarUrl("https://avatars.githubusercontent.com/u/" + uid)
-                .email(email)
+                .providerUsername(login)
+                .providerNickname(name)
+                .providerAvatar("https://avatars.githubusercontent.com/u/" + uid)
+                .providerEmail(email)
                 .emailVerified(verified)
                 .rawProfile(Map.of("id", uid))
                 .build();

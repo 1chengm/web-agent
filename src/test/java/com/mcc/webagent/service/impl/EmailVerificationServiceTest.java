@@ -4,8 +4,10 @@ import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.enums.MailPurposeEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.config.WebAgentProperties;
+import com.mcc.webagent.model.dto.MailMessageDTO;
+import com.mcc.webagent.model.param.EmailCodeSendParam;
+import com.mcc.webagent.model.param.EmailCodeVerifyParam;
 import com.mcc.webagent.model.vo.EmailCodeSendVO;
-import com.mcc.webagent.strategy.mail.MailMessage;
 import com.mcc.webagent.strategy.mail.MailSenderExecutor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -24,7 +26,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
-import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
@@ -46,7 +47,6 @@ class EmailVerificationServiceTest {
     private ValueOperations<String, String> valueOps;
     private HashOperations<String, Object, Object> hashOps;
     private MailSenderExecutor mailSenderExecutor;
-    private WebAgentProperties properties;
     private EmailVerificationServiceImpl service;
 
     @SuppressWarnings("unchecked")
@@ -62,7 +62,7 @@ class EmailVerificationServiceTest {
         when(provider.getIfAvailable()).thenReturn(redisTemplate);
 
         mailSenderExecutor = mock(MailSenderExecutor.class);
-        properties = new WebAgentProperties();
+        WebAgentProperties properties = new WebAgentProperties();
         properties.getMail().setCodeTtlSeconds(300);
         properties.getMail().setCooldownSeconds(60);
         properties.getMail().setDailyEmailLimit(20);
@@ -79,50 +79,47 @@ class EmailVerificationServiceTest {
                 .thenReturn(true);
         when(valueOps.increment(anyString())).thenReturn(1L);
 
-        EmailCodeSendVO vo = service.sendCode(MailPurposeEnum.REGISTER, "alice@example.com", "203.0.113.10");
+        EmailCodeSendVO vo = service.sendCode(new EmailCodeSendParam(MailPurposeEnum.REGISTER, "alice@example.com", "203.0.113.10"));
 
         assertThat(vo.getCooldownSeconds()).isEqualTo(60);
         assertThat(vo.getExpireSeconds()).isEqualTo(300);
 
-        ArgumentCaptor<MailMessage> msgCaptor = ArgumentCaptor.forClass(MailMessage.class);
+        ArgumentCaptor<MailMessageDTO> msgCaptor = ArgumentCaptor.forClass(MailMessageDTO.class);
         verify(mailSenderExecutor).send(msgCaptor.capture());
-        MailMessage sent = msgCaptor.getValue();
-        assertThat(sent.to()).isEqualTo("alice@example.com");
-        assertThat(sent.purpose()).isEqualTo(MailPurposeEnum.REGISTER);
-        assertThat(sent.code()).matches("\\d{6}");
+        MailMessageDTO sent = msgCaptor.getValue();
+        assertThat(sent.getTo()).isEqualTo("alice@example.com");
+        assertThat(sent.getPurpose()).isEqualTo(MailPurposeEnum.REGISTER);
+        assertThat(sent.getCode()).matches("\\d{6}");
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Map<Object, Object>> hashCaptor = ArgumentCaptor.forClass(Map.class);
         verify(hashOps).putAll(eq("auth:email:code:REGISTER:alice@example.com"), hashCaptor.capture());
         assertThat(hashCaptor.getValue().get("codeHash"))
-                .isEqualTo(EmailVerificationServiceImpl.hashCode(MailPurposeEnum.REGISTER, "alice@example.com", sent.code()));
+                .isEqualTo(EmailVerificationServiceImpl.hashCode(MailPurposeEnum.REGISTER, "alice@example.com", sent.getCode()));
         assertThat(hashCaptor.getValue().get("attempts")).isEqualTo("0");
         verify(redisTemplate).expire("auth:email:code:REGISTER:alice@example.com", Duration.ofSeconds(300));
     }
 
     @Test
     void sendCodeRejectsDuringCooldownAndDailyLimits() {
-        // 冷却中
         when(valueOps.get(anyString())).thenReturn("1");
         when(valueOps.setIfAbsent(anyString(), eq("1"), any(Duration.class))).thenReturn(false);
 
-        assertThatThrownBy(() -> service.sendCode(MailPurposeEnum.LOGIN, "alice@example.com", "1.1.1.1"))
+        assertThatThrownBy(() -> service.sendCode(new EmailCodeSendParam(MailPurposeEnum.LOGIN, "alice@example.com", "1.1.1.1")))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCodeEnum.EMAIL_CODE_COOLDOWN);
         verify(mailSenderExecutor, never()).send(any());
 
-        // 邮箱日限额超限
         when(valueOps.get(contains("auth:email:daily:email:"))).thenReturn("20");
-        assertThatThrownBy(() -> service.sendCode(MailPurposeEnum.LOGIN, "alice@example.com", "1.1.1.1"))
+        assertThatThrownBy(() -> service.sendCode(new EmailCodeSendParam(MailPurposeEnum.LOGIN, "alice@example.com", "1.1.1.1")))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCodeEnum.EMAIL_CODE_LIMIT_EXCEEDED);
 
-        // IP 日限额超限
         when(valueOps.get(contains("auth:email:daily:email:"))).thenReturn("5");
         when(valueOps.get(contains("auth:email:daily:ip:"))).thenReturn("60");
-        assertThatThrownBy(() -> service.sendCode(MailPurposeEnum.LOGIN, "alice@example.com", "1.1.1.1"))
+        assertThatThrownBy(() -> service.sendCode(new EmailCodeSendParam(MailPurposeEnum.LOGIN, "alice@example.com", "1.1.1.1")))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCodeEnum.EMAIL_CODE_LIMIT_EXCEEDED);
@@ -134,7 +131,7 @@ class EmailVerificationServiceTest {
         when(valueOps.setIfAbsent(anyString(), eq("1"), any(Duration.class))).thenReturn(true);
         doThrow(BusinessException.of(ErrorCodeEnum.MAIL_SEND_FAILED)).when(mailSenderExecutor).send(any());
 
-        assertThatThrownBy(() -> service.sendCode(MailPurposeEnum.REGISTER, "fail@example.com", "2.2.2.2"))
+        assertThatThrownBy(() -> service.sendCode(new EmailCodeSendParam(MailPurposeEnum.REGISTER, "fail@example.com", "2.2.2.2")))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCodeEnum.MAIL_SEND_FAILED);
@@ -149,39 +146,33 @@ class EmailVerificationServiceTest {
     void verifyAndConsumeExecutesAtomicLuaScriptAndHandlesAllOutcomes() {
         String expectedHash = EmailVerificationServiceImpl.hashCode(MailPurposeEnum.LOGIN, "bob@example.com", "654321");
 
-        // 1 -> 成功消费
         when(redisTemplate.execute(any(RedisScript.class), eq(List.of("auth:email:code:LOGIN:bob@example.com")),
                 eq(expectedHash), eq("5"))).thenReturn(1L);
-        service.verifyAndConsume(MailPurposeEnum.LOGIN, "bob@example.com", "654321");
+        service.verifyAndConsume(new EmailCodeVerifyParam(MailPurposeEnum.LOGIN, "bob@example.com", "654321"));
 
-        // -1 -> 不存在/过期
         when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any())).thenReturn(-1L);
-        assertThatThrownBy(() -> service.verifyAndConsume(MailPurposeEnum.LOGIN, "bob@example.com", "654321"))
+        assertThatThrownBy(() -> service.verifyAndConsume(new EmailCodeVerifyParam(MailPurposeEnum.LOGIN, "bob@example.com", "654321")))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCodeEnum.EMAIL_CODE_INVALID);
 
-        // 0 -> 错误但未达上限
         when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any())).thenReturn(0L);
-        assertThatThrownBy(() -> service.verifyAndConsume(MailPurposeEnum.LOGIN, "bob@example.com", "111111"))
+        assertThatThrownBy(() -> service.verifyAndConsume(new EmailCodeVerifyParam(MailPurposeEnum.LOGIN, "bob@example.com", "111111")))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCodeEnum.EMAIL_CODE_INVALID);
 
-        // -2 -> 输错 5 次触发锁定并删除
         when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any())).thenReturn(-2L);
-        assertThatThrownBy(() -> service.verifyAndConsume(MailPurposeEnum.LOGIN, "bob@example.com", "111111"))
+        assertThatThrownBy(() -> service.verifyAndConsume(new EmailCodeVerifyParam(MailPurposeEnum.LOGIN, "bob@example.com", "111111")))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCodeEnum.EMAIL_CODE_TOO_MANY_ATTEMPTS);
 
-        // 非 6 位数字直接拒绝，不打 Redis
-        assertThatThrownBy(() -> service.verifyAndConsume(MailPurposeEnum.LOGIN, "bob@example.com", "12ab"))
+        assertThatThrownBy(() -> service.verifyAndConsume(new EmailCodeVerifyParam(MailPurposeEnum.LOGIN, "bob@example.com", "12ab")))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCodeEnum.EMAIL_CODE_INVALID);
 
-        // 场景隔离：同邮箱同验证码在不同 purpose 下哈希不同
         String registerHash = EmailVerificationServiceImpl.hashCode(MailPurposeEnum.REGISTER, "bob@example.com", "654321");
         assertThat(registerHash).isNotEqualTo(expectedHash);
     }

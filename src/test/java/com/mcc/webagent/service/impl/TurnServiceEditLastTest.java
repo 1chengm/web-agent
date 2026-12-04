@@ -86,7 +86,7 @@ class TurnServiceEditLastTest {
     @Test
     void editLastTurnRewindsStateEvictsCacheDeletesMessagesAndLaunchesNewTurn() {
         ConversationDTO conv = sampleConv(10L, 1L);
-        when(conversationService.requireOwnedConversation(1L, 10L)).thenReturn(conv);
+        when(conversationService.findOwnedConversation(1L, 10L)).thenReturn(conv);
         when(persistenceManager.hasActiveTurn(10L)).thenReturn(false);
 
         ChatMessagePO lastUserMsg = new ChatMessagePO();
@@ -108,7 +108,7 @@ class TurnServiceEditLastTest {
         newTurn.setId(6L);
         newTurn.setConversationId(10L);
         newTurn.setUserId(1L);
-        when(persistenceManager.insertRunningTurn(eq(10L), eq(1L), eq(AgentModeEnum.CHAT), eq("qwen-plus"), eq(4), any()))
+        when(persistenceManager.insertRunningTurn(eq(10L), eq(1L), eq(AgentModeEnum.CHAT), eq("qwen-plus"), eq(4)))
                 .thenReturn(newTurn);
         when(turnEventService.publish(eq(6L), eq(SseEventTypeEnum.TURN_START), any())).thenReturn(1);
 
@@ -124,14 +124,14 @@ class TurnServiceEditLastTest {
         verify(agentStateManager).rewindStateBeforeLastTurn(1L, "chat-10", 4, remaining);
         verify(chatHandler).evictStateCache(1L, "chat-10");
         verify(persistenceManager).rewindMessagesFrom(conv, 50L);
-        verify(persistenceManager).saveUserMessageAndTouchConversation(eq(conv), eq(6L), eq("修改后的新提问"), any());
+        verify(persistenceManager).insertUserMessage(eq(conv), eq(6L), eq("修改后的新提问"));
         verify(turnExecutor).submit(any(Runnable.class));
     }
 
     @Test
     void editLastTurnRejectsNonLastUserMessage() {
         ConversationDTO conv = sampleConv(10L, 1L);
-        when(conversationService.requireOwnedConversation(1L, 10L)).thenReturn(conv);
+        when(conversationService.findOwnedConversation(1L, 10L)).thenReturn(conv);
         when(persistenceManager.hasActiveTurn(10L)).thenReturn(false);
 
         ChatMessagePO lastUserMsg = new ChatMessagePO();
@@ -153,7 +153,7 @@ class TurnServiceEditLastTest {
     @Test
     void editLastTurnRejectsWhenActiveTurnRunningWith409Conflict() {
         ConversationDTO conv = sampleConv(10L, 1L);
-        when(conversationService.requireOwnedConversation(1L, 10L)).thenReturn(conv);
+        when(conversationService.findOwnedConversation(1L, 10L)).thenReturn(conv);
         when(persistenceManager.hasActiveTurn(10L)).thenReturn(true);
 
         EditLastTurnRequest req = new EditLastTurnRequest();

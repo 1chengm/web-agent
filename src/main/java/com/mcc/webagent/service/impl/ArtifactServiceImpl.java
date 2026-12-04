@@ -88,7 +88,7 @@ public class ArtifactServiceImpl implements ArtifactService {
 
     @Override
     public Object getArtifactContent(Long userId, Long artifactId) {
-        ArtifactPO artifact = requireOwnedArtifact(userId, artifactId);
+        ArtifactPO artifact = findOwnedArtifact(userId, artifactId);
         if (ArtifactKindEnum.PPT_FILE.getCode().equals(artifact.getKind())
                 || ArtifactKindEnum.PPT.getCode().equals(artifact.getKind())) {
             return pptService.getDeckByArtifactId(userId, artifactId);
@@ -107,7 +107,7 @@ public class ArtifactServiceImpl implements ArtifactService {
 
     @Override
     public ArtifactDownloadDTO openDownload(Long userId, Long artifactId) {
-        ArtifactPO artifact = requireOwnedArtifact(userId, artifactId);
+        ArtifactPO artifact = findOwnedArtifact(userId, artifactId);
         if (!ArtifactStatusEnum.READY.getDbCode().equals(artifact.getStatus())
                 || artifact.getObjectKey() == null
                 || artifact.getObjectKey().isBlank()) {
@@ -130,7 +130,7 @@ public class ArtifactServiceImpl implements ArtifactService {
         return new ArtifactDownloadDTO(artifact.getId(), filename, contentType, artifact.getSizeBytes(), stream);
     }
 
-    private ArtifactPO requireOwnedArtifact(Long userId, Long artifactId) {
+    private ArtifactPO findOwnedArtifact(Long userId, Long artifactId) {
         if (artifactId == null || artifactId <= 0L) {
             throw BusinessException.badRequest("产物 ID 非法");
         }

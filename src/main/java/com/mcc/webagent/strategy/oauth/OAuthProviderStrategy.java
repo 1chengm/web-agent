@@ -2,6 +2,7 @@ package com.mcc.webagent.strategy.oauth;
 
 import com.mcc.webagent.common.enums.OAuthProviderEnum;
 import com.mcc.webagent.common.enums.OAuthProviderFamilyEnum;
+import com.mcc.webagent.model.dto.OAuthUserProfileDTO;
 
 /**
  * 第三方 OAuth 2.0 授权渠道策略接口。
@@ -23,5 +24,5 @@ public interface OAuthProviderStrategy {
 
     String buildAuthorizeUrl(String state, String redirectUri);
 
-    OAuthUserProfile fetchUserProfile(String code, String redirectUri);
+    OAuthUserProfileDTO fetchUserProfile(String code, String redirectUri);
 }

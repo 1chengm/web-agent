@@ -1,11 +1,11 @@
 package com.mcc.webagent.service;
 
+import com.mcc.webagent.model.param.SendBindEmailCodeParam;
 import com.mcc.webagent.model.request.BindEmailRequest;
 import com.mcc.webagent.model.request.EmailCodeLoginRequest;
 import com.mcc.webagent.model.request.EmailRegisterRequest;
 import com.mcc.webagent.model.request.PasswordLoginRequest;
 import com.mcc.webagent.model.request.ResetPasswordRequest;
-import com.mcc.webagent.model.request.SendBindEmailCodeRequest;
 import com.mcc.webagent.model.request.SendEmailCodeRequest;
 import com.mcc.webagent.model.request.UpdatePasswordRequest;
 import com.mcc.webagent.model.request.UpdateUserRequest;
@@ -39,7 +39,7 @@ public interface UserService {
 
     UserVO updatePassword(Long userId, UpdatePasswordRequest request);
 
-    EmailCodeSendVO sendBindEmailCode(Long userId, SendBindEmailCodeRequest request, String clientIp);
+    EmailCodeSendVO sendBindEmailCode(SendBindEmailCodeParam param);
 
     UserVO bindEmail(Long userId, BindEmailRequest request);
 }

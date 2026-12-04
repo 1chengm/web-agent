@@ -171,7 +171,6 @@ public class WebAgentProperties {
      */
     @Data
     public static class OAuth {
-        private String httpProxy = "";
         private int stateTtlSeconds = 600;
         private int timeoutSeconds = 15;
         private Github github = new Github();

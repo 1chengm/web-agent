@@ -6,6 +6,7 @@ import com.mcc.webagent.common.enums.FileSceneEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.manager.ObjectStorageManager;
+import com.mcc.webagent.model.param.UploadBytesParam;
 import com.mcc.webagent.model.vo.FileUploadVO;
 import com.mcc.webagent.service.FileStorageService;
 import lombok.RequiredArgsConstructor;
@@ -98,13 +99,12 @@ public class MinioFileStorageServiceImpl implements FileStorageService {
     }
 
     @Override
-    public FileUploadVO uploadBytes(
-            String dirOrScene,
-            byte[] data,
-            String contentType,
-            String extension,
-            String originalFilename) {
-        UploadTarget target = resolveUploadTarget(dirOrScene);
+    public FileUploadVO uploadBytes(UploadBytesParam param) {
+        if (param == null) {
+            throw BusinessException.of(ErrorCodeEnum.MISSING_PARAM, "上传文件不能为空");
+        }
+        UploadTarget target = resolveUploadTarget(param.getDirOrScene());
+        byte[] data = param.getData();
         if (data == null || data.length == 0) {
             throw BusinessException.of(ErrorCodeEnum.MISSING_PARAM, "上传文件不能为空");
         }
@@ -113,9 +113,9 @@ public class MinioFileStorageServiceImpl implements FileStorageService {
             throw BusinessException.of(
                     ErrorCodeEnum.FILE_SIZE_EXCEEDED, "文件大小不能超过 " + maxMb + "MB");
         }
-        String resolvedExt = resolveAllowedExtensionFromMeta(target.scene(), extension, contentType);
+        String resolvedExt = resolveAllowedExtensionFromMeta(target.scene(), param.getExtension(), param.getContentType());
         String resolvedContentType = target.scene().getAllowedMimeMap().get(resolvedExt);
-        String safeFilename = sanitizeOriginalFilename(originalFilename, resolvedExt);
+        String safeFilename = sanitizeOriginalFilename(param.getOriginalFilename(), resolvedExt);
 
         ObjectStorageManager storageManager = requireStorage();
         String bucket = properties.getMinio().getBucket();

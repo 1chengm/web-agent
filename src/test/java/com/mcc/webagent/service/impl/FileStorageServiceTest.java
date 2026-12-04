@@ -5,6 +5,7 @@ import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.manager.ObjectStorageManager;
+import com.mcc.webagent.model.param.UploadBytesParam;
 import com.mcc.webagent.model.vo.FileUploadVO;
 import com.mcc.webagent.service.FileStorageService;
 import org.junit.jupiter.api.BeforeEach;
@@ -255,7 +256,8 @@ class FileStorageServiceTest {
     @Test
     void uploadBytesStoresAvatarAndEnforcesTypeAndSizeLimits() {
         byte[] png = "fake-avatar-bytes".getBytes(StandardCharsets.UTF_8);
-        FileUploadVO vo = service.uploadBytes("AVATAR", png, "image/png", "png", "oauth-avatar.png");
+        FileUploadVO vo = service.uploadBytes(
+                new UploadBytesParam("AVATAR", png, "image/png", "png", "oauth-avatar.png"));
 
         assertThat(vo.getObjectKey()).startsWith("avatars/").endsWith(".png");
         assertThat(vo.getUrl()).isEqualTo("http://8.156.40.181/" + vo.getObjectKey());
@@ -263,18 +265,20 @@ class FileStorageServiceTest {
         assertThat(vo.getSize()).isEqualTo(png.length);
         assertThat(vo.getOriginalFilename()).isEqualTo("oauth-avatar.png");
 
-        assertThatThrownBy(() -> service.uploadBytes("AVATAR", new byte[0], "image/png", "png", "empty.png"))
+        assertThatThrownBy(() -> service.uploadBytes(
+                new UploadBytesParam("AVATAR", new byte[0], "image/png", "png", "empty.png")))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCodeEnum.MISSING_PARAM);
 
-        assertThatThrownBy(() -> service.uploadBytes(
-                "AVATAR", new byte[(int) (FileConstant.AVATAR_MAX_BYTES + 1)], "image/png", "png", "big.png"))
+        assertThatThrownBy(() -> service.uploadBytes(new UploadBytesParam(
+                "AVATAR", new byte[(int) (FileConstant.AVATAR_MAX_BYTES + 1)], "image/png", "png", "big.png")))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCodeEnum.FILE_SIZE_EXCEEDED);
 
-        assertThatThrownBy(() -> service.uploadBytes("AVATAR", png, "text/html", "html", "x.html"))
+        assertThatThrownBy(() -> service.uploadBytes(
+                new UploadBytesParam("AVATAR", png, "text/html", "html", "x.html")))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCodeEnum.FILE_TYPE_NOT_SUPPORTED);

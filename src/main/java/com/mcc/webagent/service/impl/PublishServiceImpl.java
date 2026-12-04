@@ -201,7 +201,7 @@ public class PublishServiceImpl implements PublishService {
         byte[] distTarGz = dto.getDistTarGz();
         byte[] srcTarGz = dto.getSrcTarGz();
 
-        SitePO sitePO = requireSiteOwned(userId, siteId);
+        SitePO sitePO = findOwnedSite(userId, siteId);
         int nextVersion = resolveNextVersion(siteId);
         String resolvedTitle = resolveTitle(dto.getTitle(), sitePO.getTitle());
         String previewUrl = SitePathUtils.previewUrl(properties.getSite(), userId, siteId, nextVersion);
@@ -217,17 +217,16 @@ public class PublishServiceImpl implements PublishService {
 
         unpackVersionDirectories(userId, siteId, nextVersion, distTarGz, srcTarGz);
 
-        OffsetDateTime now = OffsetDateTime.now();
         ArtifactPO distArtifact = insertDistArtifact(
                 userId, siteId, conversationId, turnId, nextVersion, resolvedTitle, previewUrl,
-                validation, distTarGz.length, distSha, uploadedDist ? bucket : null, uploadedDist ? distKey : null, now);
+                validation, distTarGz.length, distSha, uploadedDist ? bucket : null, uploadedDist ? distKey : null);
         Long srcArtifactId = hasBytes(srcTarGz)
                 ? insertSrcArtifact(userId, siteId, conversationId, turnId, nextVersion, resolvedTitle,
-                srcTarGz.length, srcSha, uploadedSrc ? bucket : null, uploadedSrc ? srcKey : null, now)
+                srcTarGz.length, srcSha, uploadedSrc ? bucket : null, uploadedSrc ? srcKey : null)
                 : null;
 
-        insertDeployVersion(siteId, userId, turnId, nextVersion, validation, distArtifact.getId(), srcArtifactId, now);
-        updateSiteAfterBuild(sitePO, resolvedTitle, nextVersion, now);
+        insertDeployVersion(siteId, userId, turnId, nextVersion, validation, distArtifact.getId(), srcArtifactId);
+        updateSiteAfterBuild(sitePO, resolvedTitle, nextVersion);
         scheduleLocalCacheCleanup(userId, siteId, sitePO.getCurrentVersion());
 
         return new StagePreviewResultDTO(
@@ -237,7 +236,7 @@ public class PublishServiceImpl implements PublishService {
 
     @Override
     public PublishResultVO publish(SiteVersionParam param) {
-        SitePO sitePO = requireSiteOwned(param.getUserId(), param.getSiteId());
+        SitePO sitePO = findOwnedSite(param.getUserId(), param.getSiteId());
         Integer targetVersion = param.getVersion() != null ? param.getVersion() : sitePO.getPreviewVersion();
         if (targetVersion == null || targetVersion <= 0) {
             throw BusinessException.badRequest("暂无可发布的有效版本");
@@ -251,7 +250,7 @@ public class PublishServiceImpl implements PublishService {
         if (targetVersion == null || targetVersion <= 0) {
             throw BusinessException.badRequest("回滚目标版本号必须为正整数");
         }
-        SitePO sitePO = requireSiteOwned(param.getUserId(), param.getSiteId());
+        SitePO sitePO = findOwnedSite(param.getUserId(), param.getSiteId());
         return switchPublishedVersion(sitePO, targetVersion, DeployVersionStatusEnum.ROLLED_BACK);
     }
 
@@ -260,7 +259,7 @@ public class PublishServiceImpl implements PublishService {
         if (param == null || param.getVersion() == null || param.getVersion() <= 0) {
             throw BusinessException.badRequest("版本号必须为正整数");
         }
-        requireSiteOwned(param.getUserId(), param.getSiteId());
+        findOwnedSite(param.getUserId(), param.getSiteId());
         DeployVersionPO dv = findDeployVersion(param.getSiteId(), param.getVersion());
         if (dv == null) {
             throw BusinessException.notFound("版本 v" + param.getVersion() + " 不存在");
@@ -299,7 +298,7 @@ public class PublishServiceImpl implements PublishService {
         }
     }
 
-    private SitePO requireSiteOwned(Long userId, Long siteId) {
+    private SitePO findOwnedSite(Long userId, Long siteId) {
         SitePO sitePO = siteMapper.selectById(siteId);
         if (sitePO == null) {
             throw BusinessException.notFound("站点不存在：" + siteId);
@@ -402,7 +401,7 @@ public class PublishServiceImpl implements PublishService {
     private ArtifactPO insertDistArtifact(
             Long userId, Long siteId, Long conversationId, Long turnId, int version,
             String title, String previewUrl, DistValidationDTO validation,
-            long archiveLen, String sha, String bucket, String objectKey, OffsetDateTime now) {
+            long archiveLen, String sha, String bucket, String objectKey) {
         Map<String, Object> meta = new LinkedHashMap<>(8);
         meta.put("siteId", siteId);
         meta.put("version", version);
@@ -426,14 +425,14 @@ public class PublishServiceImpl implements PublishService {
         artifact.setSizeBytes(archiveLen);
         artifact.setSha256(sha);
         artifact.setMeta(meta);
-        artifact.setCreatedAt(now);
+        artifact.setCreatedAt(OffsetDateTime.now());
         artifactMapper.insert(artifact);
         return artifact;
     }
 
     private Long insertSrcArtifact(
             Long userId, Long siteId, Long conversationId, Long turnId, int version,
-            String title, long archiveLen, String sha, String bucket, String objectKey, OffsetDateTime now) {
+            String title, long archiveLen, String sha, String bucket, String objectKey) {
         Map<String, Object> meta = new LinkedHashMap<>(4);
         meta.put("siteId", siteId);
         meta.put("version", version);
@@ -453,14 +452,14 @@ public class PublishServiceImpl implements PublishService {
         artifact.setSizeBytes(archiveLen);
         artifact.setSha256(sha);
         artifact.setMeta(meta);
-        artifact.setCreatedAt(now);
+        artifact.setCreatedAt(OffsetDateTime.now());
         artifactMapper.insert(artifact);
         return artifact.getId();
     }
 
     private void insertDeployVersion(
             Long siteId, Long userId, Long turnId, int version,
-            DistValidationDTO validation, Long distArtifactId, Long srcArtifactId, OffsetDateTime now) {
+            DistValidationDTO validation, Long distArtifactId, Long srcArtifactId) {
         DeployVersionPO dv = new DeployVersionPO();
         dv.setSiteId(siteId);
         dv.setUserId(userId);
@@ -472,11 +471,12 @@ public class PublishServiceImpl implements PublishService {
         dv.setSizeBytes(validation.getTotalBytes());
         dv.setArtifactId(distArtifactId);
         dv.setSrcArtifactId(srcArtifactId);
-        dv.setCreatedAt(now);
+        dv.setCreatedAt(OffsetDateTime.now());
         deployVersionMapper.insert(dv);
     }
 
-    private void updateSiteAfterBuild(SitePO sitePO, String title, int nextVersion, OffsetDateTime now) {
+    private void updateSiteAfterBuild(SitePO sitePO, String title, int nextVersion) {
+        OffsetDateTime now = OffsetDateTime.now();
         sitePO.setTitle(title);
         sitePO.setPreviewVersion(nextVersion);
         sitePO.setStatus(SiteStatusEnum.READY.getCode());

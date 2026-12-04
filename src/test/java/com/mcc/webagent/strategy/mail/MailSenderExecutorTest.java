@@ -4,6 +4,8 @@ import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.enums.MailPurposeEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.config.WebAgentProperties;
+import com.mcc.webagent.model.dto.MailMessageDTO;
+import com.mcc.webagent.rpc.http.ResendMailHttpClient;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -32,7 +34,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
  */
 class MailSenderExecutorTest {
 
-    private static final MailMessage SAMPLE_MSG = new MailMessage(
+    private static final MailMessageDTO SAMPLE_MSG = new MailMessageDTO(
             "alice@example.com",
             "[Epsilon] 注册账号验证码：123456",
             "您的验证码为 123456",
@@ -46,7 +48,7 @@ class MailSenderExecutorTest {
         props.getMail().setProvider("console");
         ConsoleMailSenderStrategy console = new ConsoleMailSenderStrategy();
         SmtpMailSenderStrategy smtp = new SmtpMailSenderStrategy(props);
-        ResendMailSenderStrategy resend = new ResendMailSenderStrategy(props);
+        ResendMailSenderStrategy resend = new ResendMailSenderStrategy(props, new ResendMailHttpClient(RestClient.create()));
 
         MailSenderExecutor executor = new MailSenderExecutor(props, List.of(console, smtp, resend));
         assertThat(executor.resolveStrategy()).isSameAs(console);
@@ -102,7 +104,7 @@ class MailSenderExecutorTest {
 
         RestClient.Builder builder = RestClient.builder();
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
-        ResendMailSenderStrategy resend = new ResendMailSenderStrategy(props, builder.build());
+        ResendMailSenderStrategy resend = new ResendMailSenderStrategy(props, new ResendMailHttpClient(builder.build()));
 
         server.expect(requestTo("https://api.resend.com/emails"))
                 .andExpect(method(HttpMethod.POST))
@@ -110,7 +112,7 @@ class MailSenderExecutorTest {
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.from").value("Epsilon <no-reply@epsilon.beauty>"))
                 .andExpect(jsonPath("$.to[0]").value("alice@example.com"))
-                .andExpect(jsonPath("$.subject").value(SAMPLE_MSG.subject()))
+                .andExpect(jsonPath("$.subject").value(SAMPLE_MSG.getSubject()))
                 .andRespond(withSuccess("{\"id\":\"mail_1\"}", MediaType.APPLICATION_JSON));
 
         resend.send(SAMPLE_MSG);

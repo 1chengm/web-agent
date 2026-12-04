@@ -4,6 +4,7 @@ import com.mcc.webagent.common.result.Result;
 import com.mcc.webagent.common.util.JwtUtils;
 import com.mcc.webagent.common.util.UserContextUtils;
 import com.mcc.webagent.config.WebAgentProperties;
+import com.mcc.webagent.model.param.OAuthCallbackParam;
 import com.mcc.webagent.model.request.EmailCodeLoginRequest;
 import com.mcc.webagent.model.request.EmailRegisterRequest;
 import com.mcc.webagent.model.request.OAuthCallbackRequest;
@@ -99,17 +100,18 @@ class UserControllerTest {
         AuthVO auth = new AuthVO("oauth-jwt-10", user);
 
         // LOGIN 模式 -> 下发 Set-Cookie
-        when(oauthService.handleCallback(eq("github"), any(OAuthCallbackRequest.class), eq(null)))
+        when(oauthService.handleCallback(any(OAuthCallbackParam.class)))
                 .thenReturn(new OAuthCallbackVO("LOGIN", "/", auth, user));
         MockHttpServletRequest loginReq = new MockHttpServletRequest();
         MockHttpServletResponse loginRes = new MockHttpServletResponse();
         Result<OAuthCallbackVO> loginResult = controller.oauthCallback("github", new OAuthCallbackRequest(), loginReq, loginRes);
         assertThat(loginResult.getData().getAction()).isEqualTo("LOGIN");
         assertThat(loginRes.getHeader(HttpHeaders.SET_COOKIE)).contains("access_token=oauth-jwt-10");
+        verify(oauthService).handleCallback(new OAuthCallbackParam("github", null, null, null));
 
         // BIND 模式 -> 传入从当前请求提取的 currentUserId，且绝对不下发 Set-Cookie
         String existingJwt = jwtUtils.generateToken(10L);
-        when(oauthService.handleCallback(eq("github"), any(OAuthCallbackRequest.class), eq(10L)))
+        when(oauthService.handleCallback(new OAuthCallbackParam("github", null, null, 10L)))
                 .thenReturn(new OAuthCallbackVO("BIND", "/", null, user));
         MockHttpServletRequest bindReq = new MockHttpServletRequest();
         bindReq.setCookies(new Cookie("access_token", existingJwt));

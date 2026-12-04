@@ -278,8 +278,7 @@ public class TurnPersistenceManager {
             Long userId,
             AgentModeEnum mode,
             String modelId,
-            Integer beforeContextSize,
-            OffsetDateTime now) {
+            Integer beforeContextSize) {
 
         ChatTurnPO turnPO = new ChatTurnPO();
         turnPO.setConversationId(conversationId);
@@ -293,7 +292,7 @@ public class TurnPersistenceManager {
         turnPO.setUsageDetail(Collections.emptyMap());
         turnPO.setToolCallCount(0);
         turnPO.setBeforeContextSize(beforeContextSize);
-        turnPO.setCreatedAt(now);
+        turnPO.setCreatedAt(OffsetDateTime.now());
 
         try {
             turnMapper.insert(turnPO);
@@ -308,32 +307,31 @@ public class TurnPersistenceManager {
         return turnPO;
     }
 
-    public void saveUserMessageAndTouchConversation(
+    public void insertUserMessage(
             ConversationDTO conv,
             Long turnId,
-            String content,
-            OffsetDateTime now) {
-        saveUserMessageAndTouchConversation(conv, turnId, content, Collections.emptyList(), now);
+            String content) {
+        insertUserMessage(conv, turnId, content, Collections.emptyList());
     }
 
-    public void saveUserMessageAndTouchConversation(
+    public void insertUserMessage(
             ConversationDTO conv,
             Long turnId,
             String content,
-            Map<String, Object> selectionBlock,
-            OffsetDateTime now) {
+            Map<String, Object> selectionBlock) {
         List<Map<String, Object>> prefix = selectionBlock != null
                 ? List.of(selectionBlock)
                 : Collections.emptyList();
-        saveUserMessageAndTouchConversation(conv, turnId, content, prefix, now);
+        insertUserMessage(conv, turnId, content, prefix);
     }
 
-    public void saveUserMessageAndTouchConversation(
+    public void insertUserMessage(
             ConversationDTO conv,
             Long turnId,
             String content,
-            List<Map<String, Object>> prefixBlocks,
-            OffsetDateTime now) {
+            List<Map<String, Object>> prefixBlocks) {
+
+        OffsetDateTime now = OffsetDateTime.now();
 
         Map<String, Object> userBlock = new LinkedHashMap<>(4);
         userBlock.put("type", MessageBlockTypeEnum.TEXT.getCode());
@@ -374,14 +372,14 @@ public class TurnPersistenceManager {
         conv.setMessageCount(nextCount);
     }
 
-    public Long saveAssistantMessageAndTouchConversation(
+    public Long insertAssistantMessage(
             Long conversationId,
             Long turnId,
             List<Map<String, Object>> blocks,
             String textPreview,
-            FinishReasonEnum finishReason,
-            OffsetDateTime finishedAt) {
+            FinishReasonEnum finishReason) {
 
+        OffsetDateTime now = OffsetDateTime.now();
         ChatMessagePO assistantMsg = new ChatMessagePO();
         assistantMsg.setConversationId(conversationId);
         assistantMsg.setTurnId(turnId);
@@ -390,7 +388,7 @@ public class TurnPersistenceManager {
         assistantMsg.setTextPreview(textPreview);
         assistantMsg.setFinishReason(finishReason.getCode());
         assistantMsg.setInherited(Boolean.FALSE);
-        assistantMsg.setCreatedAt(finishedAt);
+        assistantMsg.setCreatedAt(now);
         messageMapper.insert(assistantMsg);
 
         ChatConversationPO latestConv = conversationMapper.selectOne(
@@ -404,8 +402,8 @@ public class TurnPersistenceManager {
                 null,
                 new LambdaUpdateWrapper<ChatConversationPO>()
                         .eq(ChatConversationPO::getId, conversationId)
-                        .set(ChatConversationPO::getLastMessageAt, finishedAt)
-                        .set(ChatConversationPO::getUpdatedAt, finishedAt)
+                        .set(ChatConversationPO::getLastMessageAt, now)
+                        .set(ChatConversationPO::getUpdatedAt, now)
                         .set(ChatConversationPO::getMessageCount, nextCount));
 
         return assistantMsg.getId();
@@ -420,8 +418,7 @@ public class TurnPersistenceManager {
             int toolCallCount,
             long elapsedMs,
             String errorCode,
-            Integer afterContextSize,
-            OffsetDateTime finishedAt) {
+            Integer afterContextSize) {
 
         turnMapper.update(
                 null,
@@ -435,17 +432,17 @@ public class TurnPersistenceManager {
                         .set(ChatTurnPO::getElapsedMs, elapsedMs)
                         .set(ChatTurnPO::getErrorCode, errorCode)
                         .set(ChatTurnPO::getAfterContextSize, afterContextSize)
-                        .set(ChatTurnPO::getFinishedAt, finishedAt));
+                        .set(ChatTurnPO::getFinishedAt, OffsetDateTime.now()));
     }
 
-    public void markActiveTurnStopped(Long turnId, OffsetDateTime now) {
+    public void updateTurnStopped(Long turnId) {
         turnMapper.update(
                 null,
                 new LambdaUpdateWrapper<ChatTurnPO>()
                         .eq(ChatTurnPO::getId, turnId)
                         .in(ChatTurnPO::getStatus, TurnStatusEnum.activeStatusCodes())
                         .set(ChatTurnPO::getStatus, TurnStatusEnum.STOPPED.getCode())
-                        .set(ChatTurnPO::getFinishedAt, now));
+                        .set(ChatTurnPO::getFinishedAt, OffsetDateTime.now()));
     }
 
     public void updateLastSeq(Long turnId, int lastSeq) {
@@ -456,7 +453,7 @@ public class TurnPersistenceManager {
                         .set(ChatTurnPO::getLastSeq, lastSeq));
     }
 
-    public ChatTurnPO requireOwnedTurn(Long userId, Long turnId) {
+    public ChatTurnPO findOwnedTurnById(Long userId, Long turnId) {
         if (turnId == null || turnId <= 0L) {
             throw BusinessException.badRequest("轮次 ID 非法");
         }

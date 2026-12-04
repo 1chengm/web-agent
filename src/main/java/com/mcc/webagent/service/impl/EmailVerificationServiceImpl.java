@@ -5,9 +5,11 @@ import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.enums.MailPurposeEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.config.WebAgentProperties;
+import com.mcc.webagent.model.dto.MailMessageDTO;
+import com.mcc.webagent.model.param.EmailCodeSendParam;
+import com.mcc.webagent.model.param.EmailCodeVerifyParam;
 import com.mcc.webagent.model.vo.EmailCodeSendVO;
 import com.mcc.webagent.service.EmailVerificationService;
-import com.mcc.webagent.strategy.mail.MailMessage;
 import com.mcc.webagent.strategy.mail.MailSenderExecutor;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
@@ -16,6 +18,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -49,15 +52,6 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
     static final String HASH_FIELD_CODE_HASH = "codeHash";
     static final String HASH_FIELD_ATTEMPTS = "attempts";
 
-    /**
-     * 原子校验验证码 Lua 脚本：
-     * <ul>
-     *   <li>{@code 1}：哈希匹配，立即删除（一次性消费）并返回成功</li>
-     *   <li>{@code -1}：验证码不存在或已过期</li>
-     *   <li>{@code -2}：错误次数达到上限，立即删除并返回超限</li>
-     *   <li>{@code 0}：验证码不匹配，已原子累加错误次数</li>
-     * </ul>
-     */
     static final DefaultRedisScript<Long> VERIFY_AND_CONSUME_SCRIPT = new DefaultRedisScript<>(
             "local stored = redis.call('HGET', KEYS[1], 'codeHash') "
                     + "if not stored then return -1 end "
@@ -78,11 +72,13 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
     private final WebAgentProperties properties;
 
     @Override
-    public EmailCodeSendVO sendCode(MailPurposeEnum purpose, String normalizedEmail, String clientIp) {
-        if (purpose == null || normalizedEmail == null || normalizedEmail.isBlank()) {
+    public EmailCodeSendVO sendCode(EmailCodeSendParam param) {
+        if (param == null || param.getPurpose() == null || !StringUtils.hasText(param.getEmail())) {
             throw BusinessException.of(ErrorCodeEnum.INVALID_PARAM, "邮箱或验证码场景不能为空");
         }
-        StringRedisTemplate redis = requireRedis();
+        MailPurposeEnum purpose = param.getPurpose();
+        String normalizedEmail = param.getEmail();
+        StringRedisTemplate redis = getRequiredRedis();
         WebAgentProperties.Mail mailProps = properties.getMail();
 
         int ttlSeconds = Math.max(60, mailProps.getCodeTtlSeconds());
@@ -91,7 +87,7 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
         int dailyIpLimit = Math.max(1, mailProps.getDailyIpLimit());
 
         String today = LocalDate.now().format(DAILY_FORMATTER);
-        String safeIp = (clientIp == null || clientIp.isBlank()) ? "unknown" : clientIp.trim();
+        String safeIp = StringUtils.hasText(param.getClientIp()) ? param.getClientIp().trim() : "unknown";
         String dailyEmailKey = RedisKeyConstant.buildEmailDailyKey(today, normalizedEmail);
         String dailyIpKey = RedisKeyConstant.buildIpDailyKey(today, safeIp);
         String cooldownKey = RedisKeyConstant.buildEmailCooldownKey(purpose.name(), normalizedEmail);
@@ -118,11 +114,8 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
                     HASH_FIELD_CODE_HASH, codeHash,
                     HASH_FIELD_ATTEMPTS, "0"));
             redis.expire(codeKey, Duration.ofSeconds(ttlSeconds));
-
-            MailMessage mailMessage = buildVerificationMail(purpose, normalizedEmail, code, ttlSeconds);
-            mailSenderExecutor.send(mailMessage);
+            mailSenderExecutor.send(buildVerificationMail(purpose, normalizedEmail, code, ttlSeconds));
         } catch (RuntimeException e) {
-            // 发信失败时清理验证码与冷却键，允许用户立即重试
             safeDelete(redis, codeKey);
             safeDelete(redis, cooldownKey);
             throw e;
@@ -134,22 +127,20 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
     }
 
     @Override
-    public void verifyAndConsume(MailPurposeEnum purpose, String normalizedEmail, String rawCode) {
-        if (purpose == null || normalizedEmail == null || normalizedEmail.isBlank()) {
+    public void verifyAndConsume(EmailCodeVerifyParam param) {
+        if (param == null || param.getPurpose() == null
+                || !StringUtils.hasText(param.getEmail()) || param.getCode() == null) {
             throw BusinessException.of(ErrorCodeEnum.EMAIL_CODE_INVALID);
         }
-        if (rawCode == null) {
-            throw BusinessException.of(ErrorCodeEnum.EMAIL_CODE_INVALID);
-        }
-        String trimmedCode = rawCode.trim();
+        String trimmedCode = param.getCode().trim();
         if (!SIX_DIGIT_PATTERN.matcher(trimmedCode).matches()) {
             throw BusinessException.of(ErrorCodeEnum.EMAIL_CODE_INVALID);
         }
 
-        StringRedisTemplate redis = requireRedis();
+        StringRedisTemplate redis = getRequiredRedis();
         int maxAttempts = Math.max(1, properties.getMail().getMaxVerifyAttempts());
-        String codeKey = RedisKeyConstant.buildEmailCodeKey(purpose.name(), normalizedEmail);
-        String expectedHash = hashCode(purpose, normalizedEmail, trimmedCode);
+        String codeKey = RedisKeyConstant.buildEmailCodeKey(param.getPurpose().name(), param.getEmail());
+        String expectedHash = hashCode(param.getPurpose(), param.getEmail(), trimmedCode);
 
         Long result = redis.execute(
                 VERIFY_AND_CONSUME_SCRIPT,
@@ -179,19 +170,17 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
     }
 
     private static String generateSixDigitCode() {
-        int value = SECURE_RANDOM.nextInt(1_000_000);
-        return String.format("%06d", value);
+        return String.format("%06d", SECURE_RANDOM.nextInt(1_000_000));
     }
 
-    private MailMessage buildVerificationMail(
+    private MailMessageDTO buildVerificationMail(
             MailPurposeEnum purpose,
             String to,
             String code,
             int ttlSeconds) {
-        String brand = properties.getMail().getFromName();
-        if (brand == null || brand.isBlank()) {
-            brand = "Epsilon";
-        }
+        String brand = StringUtils.hasText(properties.getMail().getFromName())
+                ? properties.getMail().getFromName().trim()
+                : "Epsilon";
         int minutes = Math.max(1, ttlSeconds / 60);
         String scene = purpose.getDisplayName();
         String subject = "[" + brand + "] " + scene + "验证码：" + code;
@@ -207,13 +196,18 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
                 + "<p style=\"margin:16px 0 0;font-size:13px;color:#6b7280;\">验证码 " + minutes
                 + " 分钟内有效，请勿向他人泄露。如非本人操作请忽略本邮件。</p>"
                 + "</div>";
-        return new MailMessage(to, subject, text, html, purpose, code);
+        return MailMessageDTO.builder()
+                .to(to)
+                .subject(subject)
+                .textBody(text)
+                .htmlBody(html)
+                .purpose(purpose)
+                .code(code)
+                .build();
     }
 
-    private StringRedisTemplate requireRedis() {
-        StringRedisTemplate template = redisTemplateProvider != null
-                ? redisTemplateProvider.getIfAvailable()
-                : null;
+    private StringRedisTemplate getRequiredRedis() {
+        StringRedisTemplate template = redisTemplateProvider != null ? redisTemplateProvider.getIfAvailable() : null;
         if (template == null) {
             throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "Redis 服务暂不可用");
         }
@@ -222,7 +216,7 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
 
     private static long readLongCounter(StringRedisTemplate redis, String key) {
         String val = redis.opsForValue().get(key);
-        if (val == null || val.isBlank()) {
+        if (!StringUtils.hasText(val)) {
             return 0L;
         }
         try {

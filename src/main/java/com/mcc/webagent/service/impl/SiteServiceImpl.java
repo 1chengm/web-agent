@@ -115,13 +115,13 @@ public class SiteServiceImpl implements SiteService {
 
     @Override
     public SiteVO getSite(Long userId, Long siteId) {
-        SitePO sitePO = requireSiteOwned(userId, siteId);
+        SitePO sitePO = findOwnedSite(userId, siteId);
         return toSiteVOFromPO(sitePO);
     }
 
     @Override
     public List<DeployVersionVO> listVersions(Long userId, Long siteId) {
-        SitePO sitePO = requireSiteOwned(userId, siteId);
+        SitePO sitePO = findOwnedSite(userId, siteId);
         List<DeployVersionPO> versions = deployVersionMapper.selectList(
                 new LambdaQueryWrapper<DeployVersionPO>()
                         .eq(DeployVersionPO::getSiteId, sitePO.getId())
@@ -171,7 +171,7 @@ public class SiteServiceImpl implements SiteService {
                 && Objects.equals(sitePO.getCurrentVersion(), target.version());
     }
 
-    private SitePO requireSiteOwned(Long userId, Long siteId) {
+    private SitePO findOwnedSite(Long userId, Long siteId) {
         SitePO sitePO = siteMapper.selectById(siteId);
         if (sitePO == null) {
             throw BusinessException.notFound("站点不存在：" + siteId);

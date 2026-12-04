@@ -138,7 +138,7 @@ public class ConversationServiceImpl implements ConversationService {
 
     @Override
     public ConversationDetailVO getConversationDetail(Long userId, Long conversationId) {
-        ChatConversationPO convPO = requireOwnedConversationPO(userId, conversationId);
+        ChatConversationPO convPO = findOwnedConversationPO(userId, conversationId);
         SiteDTO siteDTO = siteService.findByConversationId(conversationId);
         SiteVO siteVO = siteService.toSiteVO(siteDTO);
         LatestArtifactVO latestArtifact = loadLatestArtifact(convPO, siteDTO);
@@ -149,7 +149,7 @@ public class ConversationServiceImpl implements ConversationService {
 
     @Override
     public MessageListVO getMessages(MessageQueryParam param) {
-        requireOwnedConversationPO(param.getUserId(), param.getConversationId());
+        findOwnedConversationPO(param.getUserId(), param.getConversationId());
         Integer limitParam = param.getLimit();
         int limit = (limitParam == null || limitParam <= 0)
                 ? ChatConstant.DEFAULT_MESSAGE_LIMIT
@@ -183,7 +183,7 @@ public class ConversationServiceImpl implements ConversationService {
 
     @Override
     public ConversationVO forkConversation(Long userId, Long sourceConversationId, ForkConversationRequest request) {
-        ChatConversationPO source = requireOwnedConversationPO(userId, sourceConversationId);
+        ChatConversationPO source = findOwnedConversationPO(userId, sourceConversationId);
         ensureNoActiveTurn(source.getId(), "当前会话有正在运行的任务，请等待完成后再创建分支");
         AgentModeEnum sourceMode = resolveModeOrDefault(source.getMode());
         Long anchorId = request != null ? request.getForkFromMessageId() : null;
@@ -192,7 +192,7 @@ public class ConversationServiceImpl implements ConversationService {
 
     @Override
     public ConversationVO promoteConversation(Long userId, Long sourceConversationId, PromoteConversationRequest request) {
-        ChatConversationPO source = requireOwnedConversationPO(userId, sourceConversationId);
+        ChatConversationPO source = findOwnedConversationPO(userId, sourceConversationId);
         ensureNoActiveTurn(source.getId(), "当前会话有正在运行的任务，请等待完成后再升级派生");
         AgentModeEnum sourceMode = resolveModeOrDefault(source.getMode());
         String rawTargetMode = request != null ? request.getTargetMode() : null;
@@ -278,7 +278,7 @@ public class ConversationServiceImpl implements ConversationService {
 
     @Override
     public void deleteConversation(Long userId, Long conversationId) {
-        requireOwnedConversationPO(userId, conversationId);
+        findOwnedConversationPO(userId, conversationId);
         ensureNoActiveTurn(conversationId, "当前会话有正在运行的任务，请先停止后再删除");
 
         OffsetDateTime now = OffsetDateTime.now();
@@ -297,11 +297,11 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     @Override
-    public ConversationDTO requireOwnedConversation(Long userId, Long conversationId) {
-        return BeanCopyUtils.copy(requireOwnedConversationPO(userId, conversationId), ConversationDTO::new);
+    public ConversationDTO findOwnedConversation(Long userId, Long conversationId) {
+        return BeanCopyUtils.copy(findOwnedConversationPO(userId, conversationId), ConversationDTO::new);
     }
 
-    private ChatConversationPO requireOwnedConversationPO(Long userId, Long conversationId) {
+    private ChatConversationPO findOwnedConversationPO(Long userId, Long conversationId) {
         if (conversationId == null || conversationId <= 0L) {
             throw BusinessException.badRequest("会话 ID 非法");
         }

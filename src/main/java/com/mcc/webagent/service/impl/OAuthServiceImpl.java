@@ -6,28 +6,36 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.common.constant.ChatConstant;
 import com.mcc.webagent.common.constant.RedisKeyConstant;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
+import com.mcc.webagent.common.enums.FileSceneEnum;
 import com.mcc.webagent.common.enums.OAuthActionEnum;
 import com.mcc.webagent.common.enums.OAuthProviderEnum;
 import com.mcc.webagent.common.enums.UserStatusEnum;
 import com.mcc.webagent.common.exception.BusinessException;
+import com.mcc.webagent.common.util.BeanCopyUtils;
 import com.mcc.webagent.common.util.JwtUtils;
+import com.mcc.webagent.common.util.UserValidationUtils;
 import com.mcc.webagent.config.WebAgentProperties;
-import com.mcc.webagent.manager.OAuthAvatarTransferHelper;
 import com.mcc.webagent.manager.UserAccountManager;
-import com.mcc.webagent.mapper.UserMapper;
 import com.mcc.webagent.mapper.UserOAuthIdentityMapper;
+import com.mcc.webagent.model.dto.OAuthStateDTO;
+import com.mcc.webagent.model.dto.OAuthUserProfileDTO;
+import com.mcc.webagent.model.dto.UserCreateDTO;
+import com.mcc.webagent.model.dto.UserUpdateDTO;
+import com.mcc.webagent.model.param.OAuthCallbackParam;
+import com.mcc.webagent.model.param.UploadBytesParam;
 import com.mcc.webagent.model.po.UserOAuthIdentityPO;
 import com.mcc.webagent.model.po.UserPO;
-import com.mcc.webagent.model.request.OAuthCallbackRequest;
 import com.mcc.webagent.model.vo.AuthVO;
+import com.mcc.webagent.model.vo.FileUploadVO;
 import com.mcc.webagent.model.vo.OAuthAuthorizeVO;
 import com.mcc.webagent.model.vo.OAuthCallbackVO;
 import com.mcc.webagent.model.vo.UserVO;
+import com.mcc.webagent.rpc.http.ExternalAvatarHttpClient;
+import com.mcc.webagent.service.FileStorageService;
 import com.mcc.webagent.service.OAuthService;
 import com.mcc.webagent.strategy.oauth.OAuthProviderExecutor;
 import com.mcc.webagent.strategy.oauth.OAuthProviderStrategy;
-import com.mcc.webagent.strategy.oauth.OAuthStatePayload;
-import com.mcc.webagent.strategy.oauth.OAuthUserProfile;
+import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -37,6 +45,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 import java.security.SecureRandom;
 import java.time.Duration;
@@ -45,15 +54,19 @@ import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
- * 第三方 OAuth 2.0 完整业务闭环服务实现。
+ * 第三方 OAuth 2.0 业务编排服务实现：
+ * 专注登录、双验证合并、静默注册、绑定会话校验与解绑防锁死编排；
+ * 统一使用 DTO/Param 传递、标准 CRUD 方法命名与 {@link BeanCopyUtils} 属性拷贝。
  *
  * @author web-agent
  * @since 2026-12-04
  */
 @Service
+@RequiredArgsConstructor
 public class OAuthServiceImpl implements OAuthService {
 
     private static final Logger logger = LoggerFactory.getLogger(OAuthServiceImpl.class);
@@ -65,9 +78,6 @@ public class OAuthServiceImpl implements OAuthService {
     private static final int STATE_BYTES = 32;
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
-    /**
-     * 原子读取并删除 Redis OAuth state 的 Lua 脚本（兼容 Redis 5/6/7）。
-     */
     static final DefaultRedisScript<String> GET_AND_DELETE_STATE_SCRIPT = new DefaultRedisScript<>(
             "local val = redis.call('GET', KEYS[1]) "
                     + "if val then redis.call('DEL', KEYS[1]) end "
@@ -76,34 +86,15 @@ public class OAuthServiceImpl implements OAuthService {
 
     private final OAuthProviderExecutor providerExecutor;
     private final UserAccountManager userAccountManager;
-    private final UserMapper userMapper;
     private final UserOAuthIdentityMapper identityMapper;
-    private final OAuthAvatarTransferHelper avatarTransferHelper;
+    private final ExternalAvatarHttpClient externalAvatarHttpClient;
+    private final FileStorageService fileStorageService;
     private final JwtUtils jwtUtils;
     private final WebAgentProperties properties;
     private final ObjectProvider<StringRedisTemplate> redisTemplateProvider;
-    private final ObjectMapper objectMapper;
 
-    public OAuthServiceImpl(
-            OAuthProviderExecutor providerExecutor,
-            UserAccountManager userAccountManager,
-            UserMapper userMapper,
-            UserOAuthIdentityMapper identityMapper,
-            OAuthAvatarTransferHelper avatarTransferHelper,
-            JwtUtils jwtUtils,
-            WebAgentProperties properties,
-            ObjectProvider<StringRedisTemplate> redisTemplateProvider,
-            @Qualifier("jackson2ObjectMapper") ObjectMapper objectMapper) {
-        this.providerExecutor = providerExecutor;
-        this.userAccountManager = userAccountManager;
-        this.userMapper = userMapper;
-        this.identityMapper = identityMapper;
-        this.avatarTransferHelper = avatarTransferHelper;
-        this.jwtUtils = jwtUtils;
-        this.properties = properties;
-        this.redisTemplateProvider = redisTemplateProvider;
-        this.objectMapper = objectMapper;
-    }
+    @Qualifier("jackson2ObjectMapper")
+    private final ObjectMapper objectMapper;
 
     @Override
     public OAuthAuthorizeVO createLoginAuthorizeUrl(String provider, String rawRedirect) {
@@ -111,20 +102,17 @@ public class OAuthServiceImpl implements OAuthService {
         String safeRedirect = sanitizeRedirect(rawRedirect);
         String state = generateStateToken();
 
-        OAuthStatePayload payload = new OAuthStatePayload(
-                OAuthActionEnum.LOGIN, strategy.provider().getCode(), null, safeRedirect);
-        saveStatePayload(state, payload);
-
-        String authorizeUrl = strategy.buildAuthorizeUrl(state, strategy.redirectUri());
-        return new OAuthAuthorizeVO(authorizeUrl, state);
+        saveStateDTO(state, new OAuthStateDTO(
+                OAuthActionEnum.LOGIN, strategy.provider().getCode(), null, safeRedirect));
+        return new OAuthAuthorizeVO(strategy.buildAuthorizeUrl(state, strategy.redirectUri()), state);
     }
 
     @Override
     public OAuthAuthorizeVO createBindAuthorizeUrl(Long userId, String provider) {
-        userAccountManager.requireActiveUser(userId);
+        userAccountManager.findActiveUserById(userId);
         OAuthProviderStrategy strategy = providerExecutor.resolveEnabled(provider);
 
-        UserOAuthIdentityPO existingForUser = findActiveByUserAndProvider(
+        UserOAuthIdentityPO existingForUser = findIdentityByUserAndProvider(
                 userId, strategy.provider().getCode(), strategy.appId());
         if (existingForUser != null) {
             throw BusinessException.of(
@@ -132,43 +120,37 @@ public class OAuthServiceImpl implements OAuthService {
         }
 
         String state = generateStateToken();
-        OAuthStatePayload payload = new OAuthStatePayload(
-                OAuthActionEnum.BIND, strategy.provider().getCode(), userId, "/");
-        saveStatePayload(state, payload);
-
-        String authorizeUrl = strategy.buildAuthorizeUrl(state, strategy.redirectUri());
-        return new OAuthAuthorizeVO(authorizeUrl, state);
+        saveStateDTO(state, new OAuthStateDTO(
+                OAuthActionEnum.BIND, strategy.provider().getCode(), userId, "/"));
+        return new OAuthAuthorizeVO(strategy.buildAuthorizeUrl(state, strategy.redirectUri()), state);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public OAuthCallbackVO handleCallback(
-            String provider,
-            OAuthCallbackRequest request,
-            Long currentUserId) {
-        if (request == null || isBlank(request.getCode()) || isBlank(request.getState())) {
+    public OAuthCallbackVO handleCallback(OAuthCallbackParam param) {
+        if (param == null || !StringUtils.hasText(param.getCode()) || !StringUtils.hasText(param.getState())) {
             throw BusinessException.of(ErrorCodeEnum.OAUTH_STATE_INVALID, "授权码或状态参数缺失");
         }
-        OAuthProviderStrategy strategy = providerExecutor.resolveEnabled(provider);
-        OAuthStatePayload statePayload = consumeStatePayload(request.getState().trim());
+        OAuthProviderStrategy strategy = providerExecutor.resolveEnabled(param.getProvider());
+        OAuthStateDTO stateDTO = consumeStateDTO(param.getState().trim());
 
-        if (statePayload == null
-                || statePayload.getAction() == null
-                || !strategy.provider().getCode().equalsIgnoreCase(statePayload.getProvider())) {
+        if (stateDTO == null
+                || stateDTO.getAction() == null
+                || !strategy.provider().getCode().equalsIgnoreCase(stateDTO.getProvider())) {
             throw BusinessException.of(ErrorCodeEnum.OAUTH_STATE_INVALID);
         }
 
-        String safeRedirect = sanitizeRedirect(statePayload.getRedirect());
-        if (statePayload.getAction() == OAuthActionEnum.BIND) {
-            return handleBindCallback(strategy, request.getCode().trim(), statePayload, currentUserId, safeRedirect);
+        String safeRedirect = sanitizeRedirect(stateDTO.getRedirect());
+        if (stateDTO.getAction() == OAuthActionEnum.BIND) {
+            return handleBindCallback(strategy, param.getCode().trim(), stateDTO, param.getCurrentUserId(), safeRedirect);
         }
-        return handleLoginCallback(strategy, request.getCode().trim(), safeRedirect);
+        return handleLoginCallback(strategy, param.getCode().trim(), safeRedirect);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public UserVO unbind(Long userId, String provider) {
-        UserPO user = userAccountManager.requireActiveUser(userId);
+        UserPO user = userAccountManager.findActiveUserById(userId);
         OAuthProviderEnum providerEnum = providerExecutor.parseProvider(provider);
 
         List<UserOAuthIdentityPO> userIdentities = identityMapper.selectList(
@@ -182,9 +164,8 @@ public class OAuthServiceImpl implements OAuthService {
                 .findFirst()
                 .orElseThrow(() -> BusinessException.notFound("未绑定该第三方账号"));
 
-        // 防锁死校验：解绑后必须至少保留已验证邮箱、已验证手机或其余至少 1 个有效 OAuth 绑定
-        boolean hasVerifiedEmail = !isBlank(user.getEmail()) && Boolean.TRUE.equals(user.getEmailVerified());
-        boolean hasVerifiedPhone = !isBlank(user.getPhone()) && Boolean.TRUE.equals(user.getPhoneVerified());
+        boolean hasVerifiedEmail = StringUtils.hasText(user.getEmail()) && Boolean.TRUE.equals(user.getEmailVerified());
+        boolean hasVerifiedPhone = StringUtils.hasText(user.getPhone()) && Boolean.TRUE.equals(user.getPhoneVerified());
         long remainingOAuthCount = userIdentities.stream()
                 .filter(id -> !target.getId().equals(id.getId()))
                 .count();
@@ -192,82 +173,72 @@ public class OAuthServiceImpl implements OAuthService {
             throw BusinessException.of(ErrorCodeEnum.OAUTH_UNBIND_LOCKOUT);
         }
 
-        OffsetDateTime now = OffsetDateTime.now();
-        identityMapper.update(null, new LambdaUpdateWrapper<UserOAuthIdentityPO>()
-                .eq(UserOAuthIdentityPO::getId, target.getId())
-                .eq(UserOAuthIdentityPO::getUserId, userId)
-                .set(UserOAuthIdentityPO::getDeleteFlag, ChatConstant.DELETE_FLAG_DELETED)
-                .set(UserOAuthIdentityPO::getUpdatedAt, now));
-
-        return userAccountManager.buildUserVO(user);
+        deleteIdentity(target.getId(), userId);
+        return userAccountManager.getUserVO(user);
     }
 
     private OAuthCallbackVO handleBindCallback(
             OAuthProviderStrategy strategy,
             String code,
-            OAuthStatePayload statePayload,
+            OAuthStateDTO stateDTO,
             Long currentUserId,
             String safeRedirect) {
-        // 严格会话一致性校验：必须是发起绑定时的同一登录用户
         if (currentUserId == null) {
             throw BusinessException.of(ErrorCodeEnum.UNAUTHORIZED, "请先登录后再完成第三方账号绑定");
         }
-        if (!currentUserId.equals(statePayload.getUserId())) {
+        if (!currentUserId.equals(stateDTO.getUserId())) {
             throw BusinessException.of(ErrorCodeEnum.FORBIDDEN, "当前登录账号与发起绑定的账号不一致");
         }
-        UserPO currentUser = userAccountManager.requireActiveUser(currentUserId);
-        OAuthUserProfile profile = strategy.fetchUserProfile(code, strategy.redirectUri());
-        OffsetDateTime now = OffsetDateTime.now();
+        UserPO currentUser = userAccountManager.findActiveUserById(currentUserId);
+        OAuthUserProfileDTO profile = strategy.fetchUserProfile(code, strategy.redirectUri());
 
-        UserOAuthIdentityPO existingByUid = findActiveByProviderUid(
-                profile.getProvider().getCode(), profile.getProviderAppId(), profile.getProviderUserId());
+        UserOAuthIdentityPO existingByUid = findIdentityByProviderUid(
+                profile.getProvider(), profile.getProviderAppId(), profile.getProviderUserId());
         if (existingByUid != null) {
             if (!currentUserId.equals(existingByUid.getUserId())) {
                 throw BusinessException.of(ErrorCodeEnum.OAUTH_IDENTITY_CONFLICT, "该第三方账号已绑定其他用户");
             }
-            // 同一用户幂等重绑：刷新资料快照即可
-            updateIdentitySnapshot(existingByUid.getId(), profile, now, false);
+            updateIdentity(existingByUid.getId(), profile, false);
             return new OAuthCallbackVO(
                     OAuthActionEnum.BIND.name(),
                     safeRedirect,
                     null,
-                    userAccountManager.buildUserVO(currentUser));
+                    userAccountManager.getUserVO(currentUser));
         }
 
-        UserOAuthIdentityPO existingForUser = findActiveByUserAndProvider(
-                currentUserId, profile.getProvider().getCode(), profile.getProviderAppId());
+        UserOAuthIdentityPO existingForUser = findIdentityByUserAndProvider(
+                currentUserId, profile.getProvider(), profile.getProviderAppId());
         if (existingForUser != null) {
             throw BusinessException.of(
                     ErrorCodeEnum.OAUTH_IDENTITY_CONFLICT, "当前账号已绑定其他同平台第三方账号，请先解绑");
         }
 
-        insertIdentity(currentUserId, profile, now, false);
-        UserVO userVO = userAccountManager.buildUserVO(currentUser);
-        return new OAuthCallbackVO(OAuthActionEnum.BIND.name(), safeRedirect, null, userVO);
+        insertIdentity(currentUserId, profile, false);
+        return new OAuthCallbackVO(
+                OAuthActionEnum.BIND.name(), safeRedirect, null, userAccountManager.getUserVO(currentUser));
     }
 
     private OAuthCallbackVO handleLoginCallback(
             OAuthProviderStrategy strategy,
             String code,
             String safeRedirect) {
-        OAuthUserProfile profile = strategy.fetchUserProfile(code, strategy.redirectUri());
-        OffsetDateTime now = OffsetDateTime.now();
+        OAuthUserProfileDTO profile = strategy.fetchUserProfile(code, strategy.redirectUri());
 
-        // L1：优先按 (provider, app_id, provider_user_id) 命中已有绑定
-        UserOAuthIdentityPO existingIdentity = findActiveByProviderUid(
-                profile.getProvider().getCode(), profile.getProviderAppId(), profile.getProviderUserId());
+        UserOAuthIdentityPO existingIdentity = findIdentityByProviderUid(
+                profile.getProvider(), profile.getProviderAppId(), profile.getProviderUserId());
         if (existingIdentity != null) {
-            UserPO user = userAccountManager.requireActiveUser(existingIdentity.getUserId());
-            updateIdentitySnapshot(existingIdentity.getId(), profile, now, true);
-            userAccountManager.touchLastLoginAt(user.getId(), now);
-            user.setLastLoginAt(now);
-            return buildLoginResult(user, safeRedirect);
+            UserPO user = userAccountManager.findActiveUserById(existingIdentity.getUserId());
+            updateIdentity(existingIdentity.getId(), profile, true);
+            userAccountManager.updateUser(UserUpdateDTO.builder()
+                    .id(user.getId())
+                    .lastLoginAt(OffsetDateTime.now())
+                    .build());
+            return getLoginCallbackVO(user, safeRedirect);
         }
 
-        // L3：未命中绑定时，检查是否带有第三方 primary + verified 邮箱
-        if (profile.isEmailVerified() && !isBlank(profile.getEmail())) {
-            String normalizedEmail = userAccountManager.normalizeAndValidateEmail(profile.getEmail());
-            UserPO existingUser = userAccountManager.findByEmail(normalizedEmail);
+        if (profile.isEmailVerified() && StringUtils.hasText(profile.getProviderEmail())) {
+            String normalizedEmail = UserValidationUtils.normalizeAndValidateEmail(profile.getProviderEmail());
+            UserPO existingUser = userAccountManager.findUserByEmail(normalizedEmail);
             if (existingUser != null) {
                 if (!Boolean.TRUE.equals(existingUser.getEmailVerified())) {
                     throw BusinessException.of(
@@ -277,85 +248,94 @@ public class OAuthServiceImpl implements OAuthService {
                 if (!UserStatusEnum.NORMAL.matches(existingUser.getStatus())) {
                     throw BusinessException.of(ErrorCodeEnum.USER_DISABLED);
                 }
-                UserOAuthIdentityPO alreadyBound = findActiveByUserAndProvider(
-                        existingUser.getId(), profile.getProvider().getCode(), profile.getProviderAppId());
+                UserOAuthIdentityPO alreadyBound = findIdentityByUserAndProvider(
+                        existingUser.getId(), profile.getProvider(), profile.getProviderAppId());
                 if (alreadyBound != null) {
                     throw BusinessException.of(
                             ErrorCodeEnum.OAUTH_IDENTITY_CONFLICT,
-                            "该邮箱账号已绑定其他 " + profile.getProvider().getCode() + " 账号");
+                            "该邮箱账号已绑定其他 " + profile.getProvider() + " 账号");
                 }
-                // 双验证自动合并绑定
-                insertIdentity(existingUser.getId(), profile, now, true);
-                userAccountManager.touchLastLoginAt(existingUser.getId(), now);
-                existingUser.setLastLoginAt(now);
-                return buildLoginResult(existingUser, safeRedirect);
+                insertIdentity(existingUser.getId(), profile, true);
+                userAccountManager.updateUser(UserUpdateDTO.builder()
+                        .id(existingUser.getId())
+                        .lastLoginAt(OffsetDateTime.now())
+                        .build());
+                return getLoginCallbackVO(existingUser, safeRedirect);
             }
-            // L6：带已验证邮箱静默注册
-            UserPO created = silentRegisterUser(profile, normalizedEmail, true, now);
-            return buildLoginResult(created, safeRedirect);
+            return getLoginCallbackVO(registerOAuthUser(profile, normalizedEmail, true), safeRedirect);
         }
 
-        // L7：无已验证邮箱静默注册
-        UserPO created = silentRegisterUser(profile, null, false, now);
-        return buildLoginResult(created, safeRedirect);
+        return getLoginCallbackVO(registerOAuthUser(profile, null, false), safeRedirect);
     }
 
-    private UserPO silentRegisterUser(
-            OAuthUserProfile profile,
+    private UserPO registerOAuthUser(
+            OAuthUserProfileDTO profile,
             String verifiedEmail,
-            boolean emailVerified,
-            OffsetDateTime now) {
-        String avatarUrl = avatarTransferHelper != null
-                ? avatarTransferHelper.transferOrFallback(profile.getAvatarUrl())
-                : profile.getAvatarUrl();
-        if (avatarUrl != null && avatarUrl.length() > ChatConstant.MAX_AVATAR_URL_LENGTH) {
-            avatarUrl = avatarUrl.substring(0, ChatConstant.MAX_AVATAR_URL_LENGTH);
-        }
+            boolean emailVerified) {
+        String avatarUrl = UserValidationUtils.truncate(
+                transferAvatarOrFallback(profile.getProviderAvatar()), ChatConstant.MAX_AVATAR_URL_LENGTH);
 
-        UserPO user = new UserPO();
-        user.setEmail(verifiedEmail);
-        user.setEmailVerified(emailVerified);
-        user.setPhone(null);
-        user.setPhoneVerified(Boolean.FALSE);
-        user.setPasswordHash(null);
-        user.setNickname(userAccountManager.resolveOAuthNickname(profile));
-        user.setAvatarUrl(avatarUrl);
-        user.setStatus(UserStatusEnum.NORMAL.getCode());
-        user.setDeleteFlag(ChatConstant.DELETE_FLAG_ACTIVE);
-        user.setLastLoginAt(now);
-        user.setCreatedAt(now);
-        user.setUpdatedAt(now);
-
+        UserCreateDTO createDTO = UserCreateDTO.builder()
+                .email(verifiedEmail)
+                .emailVerified(emailVerified)
+                .phoneVerified(Boolean.FALSE)
+                .nickname(UserValidationUtils.resolveOAuthNickname(profile))
+                .avatarUrl(avatarUrl)
+                .build();
+        UserPO user;
         try {
-            userMapper.insert(user);
+            user = userAccountManager.insertUser(createDTO);
         } catch (DuplicateKeyException e) {
             throw BusinessException.of(ErrorCodeEnum.OAUTH_IDENTITY_CONFLICT, "账号创建冲突，请重试");
         }
-        userAccountManager.assignDefaultUserRole(user.getId());
-        insertIdentity(user.getId(), profile, now, true);
+        insertIdentity(user.getId(), profile, true);
         return user;
     }
 
-    private OAuthCallbackVO buildLoginResult(UserPO user, String safeRedirect) {
-        String token = jwtUtils.generateToken(user.getId());
-        UserVO userVO = userAccountManager.buildUserVO(user);
-        AuthVO authVO = new AuthVO(token, userVO);
-        return new OAuthCallbackVO(OAuthActionEnum.LOGIN.name(), safeRedirect, authVO, userVO);
+    private String transferAvatarOrFallback(String externalAvatarUrl) {
+        if (!StringUtils.hasText(externalAvatarUrl)) {
+            return null;
+        }
+        String fallback = externalAvatarUrl.trim();
+        if (externalAvatarHttpClient == null || fileStorageService == null || !fileStorageService.isAvailable()) {
+            return fallback;
+        }
+        Optional<ExternalAvatarHttpClient.RemoteImage> fetched = externalAvatarHttpClient.fetchImage(fallback);
+        if (fetched.isEmpty()) {
+            return fallback;
+        }
+        try {
+            ExternalAvatarHttpClient.RemoteImage img = fetched.get();
+            FileUploadVO uploaded = fileStorageService.uploadBytes(UploadBytesParam.builder()
+                    .dirOrScene(FileSceneEnum.AVATAR.name())
+                    .data(img.bytes())
+                    .contentType(img.contentType())
+                    .extension(img.extension())
+                    .originalFilename("oauth-avatar." + img.extension())
+                    .build());
+            return uploaded != null && StringUtils.hasText(uploaded.getUrl()) ? uploaded.getUrl() : fallback;
+        } catch (Exception e) {
+            logger.warn("OAuth 头像写入 MinIO 失败，回退外链：url={}, reason={}", fallback, e.getMessage());
+            return fallback;
+        }
     }
 
-    private void insertIdentity(Long userId, OAuthUserProfile profile, OffsetDateTime now, boolean setLastLogin) {
-        UserOAuthIdentityPO po = new UserOAuthIdentityPO();
+    private OAuthCallbackVO getLoginCallbackVO(UserPO user, String safeRedirect) {
+        String token = jwtUtils.generateToken(user.getId());
+        UserVO userVO = userAccountManager.getUserVO(user);
+        return new OAuthCallbackVO(OAuthActionEnum.LOGIN.name(), safeRedirect, new AuthVO(token, userVO), userVO);
+    }
+
+    private void insertIdentity(Long userId, OAuthUserProfileDTO profile, boolean setLastLogin) {
+        OffsetDateTime now = OffsetDateTime.now();
+        UserOAuthIdentityPO po = BeanCopyUtils.copy(profile, UserOAuthIdentityPO::new);
         po.setUserId(userId);
-        po.setProviderFamily(profile.getProviderFamily().getCode());
-        po.setProvider(profile.getProvider().getCode());
-        po.setProviderAppId(profile.getProviderAppId() != null ? profile.getProviderAppId() : "");
-        po.setProviderUserId(profile.getProviderUserId());
-        po.setUnionId(profile.getUnionId());
-        po.setProviderUsername(truncate(profile.getUsername(), 128));
-        po.setProviderNickname(truncate(profile.getNickname(), 128));
-        po.setProviderAvatar(truncate(profile.getAvatarUrl(), 512));
-        po.setProviderEmail(truncate(profile.getEmail(), 255));
-        po.setRawProfile(profile.getRawProfile() != null ? profile.getRawProfile() : Collections.emptyMap());
+        if (po.getProviderAppId() == null) {
+            po.setProviderAppId("");
+        }
+        if (po.getRawProfile() == null) {
+            po.setRawProfile(Collections.emptyMap());
+        }
         po.setDeleteFlag(ChatConstant.DELETE_FLAG_ACTIVE);
         po.setLastLoginAt(setLastLogin ? now : null);
         po.setCreatedAt(now);
@@ -367,18 +347,15 @@ public class OAuthServiceImpl implements OAuthService {
         }
     }
 
-    private void updateIdentitySnapshot(
-            Long identityId,
-            OAuthUserProfile profile,
-            OffsetDateTime now,
-            boolean updateLastLogin) {
+    private void updateIdentity(Long identityId, OAuthUserProfileDTO profile, boolean updateLastLogin) {
+        OffsetDateTime now = OffsetDateTime.now();
         Map<String, Object> raw = profile.getRawProfile() != null ? profile.getRawProfile() : Collections.emptyMap();
         LambdaUpdateWrapper<UserOAuthIdentityPO> wrapper = new LambdaUpdateWrapper<UserOAuthIdentityPO>()
                 .eq(UserOAuthIdentityPO::getId, identityId)
-                .set(UserOAuthIdentityPO::getProviderUsername, truncate(profile.getUsername(), 128))
-                .set(UserOAuthIdentityPO::getProviderNickname, truncate(profile.getNickname(), 128))
-                .set(UserOAuthIdentityPO::getProviderAvatar, truncate(profile.getAvatarUrl(), 512))
-                .set(UserOAuthIdentityPO::getProviderEmail, truncate(profile.getEmail(), 255))
+                .set(UserOAuthIdentityPO::getProviderUsername, profile.getProviderUsername())
+                .set(UserOAuthIdentityPO::getProviderNickname, profile.getProviderNickname())
+                .set(UserOAuthIdentityPO::getProviderAvatar, profile.getProviderAvatar())
+                .set(UserOAuthIdentityPO::getProviderEmail, profile.getProviderEmail())
                 .set(UserOAuthIdentityPO::getRawProfile, raw, JSONB_TYPE_HANDLER_MAPPING)
                 .set(UserOAuthIdentityPO::getUpdatedAt, now);
         if (updateLastLogin) {
@@ -387,52 +364,56 @@ public class OAuthServiceImpl implements OAuthService {
         identityMapper.update(null, wrapper);
     }
 
-    private UserOAuthIdentityPO findActiveByProviderUid(String provider, String appId, String providerUserId) {
+    private void deleteIdentity(Long identityId, Long userId) {
+        identityMapper.update(null, new LambdaUpdateWrapper<UserOAuthIdentityPO>()
+                .eq(UserOAuthIdentityPO::getId, identityId)
+                .eq(UserOAuthIdentityPO::getUserId, userId)
+                .set(UserOAuthIdentityPO::getDeleteFlag, ChatConstant.DELETE_FLAG_DELETED)
+                .set(UserOAuthIdentityPO::getUpdatedAt, OffsetDateTime.now()));
+    }
+
+    private UserOAuthIdentityPO findIdentityByProviderUid(String provider, String appId, String providerUserId) {
         return identityMapper.selectOne(new LambdaQueryWrapper<UserOAuthIdentityPO>()
                 .eq(UserOAuthIdentityPO::getProvider, provider)
                 .eq(UserOAuthIdentityPO::getProviderAppId, appId != null ? appId : "")
                 .eq(UserOAuthIdentityPO::getProviderUserId, providerUserId));
     }
 
-    private UserOAuthIdentityPO findActiveByUserAndProvider(Long userId, String provider, String appId) {
+    private UserOAuthIdentityPO findIdentityByUserAndProvider(Long userId, String provider, String appId) {
         return identityMapper.selectOne(new LambdaQueryWrapper<UserOAuthIdentityPO>()
                 .eq(UserOAuthIdentityPO::getUserId, userId)
                 .eq(UserOAuthIdentityPO::getProvider, provider)
                 .eq(UserOAuthIdentityPO::getProviderAppId, appId != null ? appId : ""));
     }
 
-    private void saveStatePayload(String state, OAuthStatePayload payload) {
-        StringRedisTemplate redis = requireRedis();
+    private void saveStateDTO(String state, OAuthStateDTO payload) {
+        StringRedisTemplate redis = getRequiredRedis();
         int ttlSeconds = Math.max(60, properties.getOauth().getStateTtlSeconds());
         String key = RedisKeyConstant.buildOAuthStateKey(state);
         try {
-            String json = objectMapper.writeValueAsString(payload);
-            redis.opsForValue().set(key, json, Duration.ofSeconds(ttlSeconds));
+            redis.opsForValue().set(key, objectMapper.writeValueAsString(payload), Duration.ofSeconds(ttlSeconds));
         } catch (Exception e) {
             logger.error("序列化或保存 OAuth state 失败：{}", e.getMessage());
             throw BusinessException.of(ErrorCodeEnum.SYSTEM_ERROR, "生成授权状态失败");
         }
     }
 
-    private OAuthStatePayload consumeStatePayload(String state) {
-        StringRedisTemplate redis = requireRedis();
-        String key = RedisKeyConstant.buildOAuthStateKey(state);
-        String json = redis.execute(GET_AND_DELETE_STATE_SCRIPT, List.of(key));
-        if (json == null || json.isBlank()) {
+    private OAuthStateDTO consumeStateDTO(String state) {
+        StringRedisTemplate redis = getRequiredRedis();
+        String json = redis.execute(GET_AND_DELETE_STATE_SCRIPT, List.of(RedisKeyConstant.buildOAuthStateKey(state)));
+        if (!StringUtils.hasText(json)) {
             return null;
         }
         try {
-            return objectMapper.readValue(json, OAuthStatePayload.class);
+            return objectMapper.readValue(json, OAuthStateDTO.class);
         } catch (Exception e) {
             logger.warn("反序列化 OAuth state 失败：{}", e.getMessage());
             return null;
         }
     }
 
-    private StringRedisTemplate requireRedis() {
-        StringRedisTemplate redis = redisTemplateProvider != null
-                ? redisTemplateProvider.getIfAvailable()
-                : null;
+    private StringRedisTemplate getRequiredRedis() {
+        StringRedisTemplate redis = redisTemplateProvider != null ? redisTemplateProvider.getIfAvailable() : null;
         if (redis == null) {
             throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "Redis 服务暂不可用");
         }
@@ -440,7 +421,7 @@ public class OAuthServiceImpl implements OAuthService {
     }
 
     static String sanitizeRedirect(String rawRedirect) {
-        if (rawRedirect == null || rawRedirect.isBlank()) {
+        if (!StringUtils.hasText(rawRedirect)) {
             return "/";
         }
         String trimmed = rawRedirect.trim();
@@ -455,16 +436,5 @@ public class OAuthServiceImpl implements OAuthService {
         byte[] bytes = new byte[STATE_BYTES];
         SECURE_RANDOM.nextBytes(bytes);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-    }
-
-    private static boolean isBlank(String value) {
-        return value == null || value.isBlank();
-    }
-
-    private static String truncate(String value, int maxLen) {
-        if (value == null) {
-            return null;
-        }
-        return value.length() <= maxLen ? value : value.substring(0, maxLen);
     }
 }

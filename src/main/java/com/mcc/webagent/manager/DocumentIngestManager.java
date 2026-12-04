@@ -67,7 +67,7 @@ public class DocumentIngestManager {
             if (artifactId == null || artifactId <= 0L) {
                 continue;
             }
-            ArtifactPO artifact = requireOwnedUploadArtifact(userId, conversationId, artifactId);
+            ArtifactPO artifact = findOwnedUploadArtifact(userId, conversationId, artifactId);
             sourceIndex++;
 
             String bucket = (artifact.getBucket() != null && !artifact.getBucket().isBlank())
@@ -103,7 +103,7 @@ public class DocumentIngestManager {
         };
     }
 
-    private ArtifactPO requireOwnedUploadArtifact(Long userId, Long conversationId, Long artifactId) {
+    private ArtifactPO findOwnedUploadArtifact(Long userId, Long conversationId, Long artifactId) {
         ArtifactPO artifact = artifactMapper.selectById(artifactId);
         if (artifact == null) {
             throw BusinessException.notFound("参考文档附件不存在：" + artifactId);

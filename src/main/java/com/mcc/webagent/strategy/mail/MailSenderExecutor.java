@@ -3,6 +3,7 @@ package com.mcc.webagent.strategy.mail;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.config.WebAgentProperties;
+import com.mcc.webagent.model.dto.MailMessageDTO;
 import org.springframework.stereotype.Component;
 
 import java.util.LinkedHashMap;
@@ -37,18 +38,13 @@ public class MailSenderExecutor {
 
     /**
      * 按当前配置路由发送邮件。
-     *
-     * @param message 待发送邮件消息
      */
-    public void send(MailMessage message) {
-        MailSenderStrategy strategy = resolveStrategy();
-        strategy.send(message);
+    public void send(MailMessageDTO message) {
+        resolveStrategy().send(message);
     }
 
     /**
      * 解析当前生效的发信策略实现。
-     *
-     * @return 命中的策略实现
      */
     public MailSenderStrategy resolveStrategy() {
         String configured = properties != null && properties.getMail() != null

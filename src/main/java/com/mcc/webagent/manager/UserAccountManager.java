@@ -7,34 +7,35 @@ import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.enums.RoleCodeEnum;
 import com.mcc.webagent.common.enums.UserStatusEnum;
 import com.mcc.webagent.common.exception.BusinessException;
+import com.mcc.webagent.common.util.BeanCopyUtils;
 import com.mcc.webagent.mapper.RoleMapper;
 import com.mcc.webagent.mapper.UserMapper;
 import com.mcc.webagent.mapper.UserOAuthIdentityMapper;
 import com.mcc.webagent.mapper.UserRoleMapper;
+import com.mcc.webagent.model.dto.UserCreateDTO;
+import com.mcc.webagent.model.dto.UserUpdateDTO;
 import com.mcc.webagent.model.po.RolePO;
 import com.mcc.webagent.model.po.UserOAuthIdentityPO;
 import com.mcc.webagent.model.po.UserPO;
 import com.mcc.webagent.model.po.UserRolePO;
 import com.mcc.webagent.model.vo.OAuthBindingVO;
 import com.mcc.webagent.model.vo.UserVO;
-import com.mcc.webagent.strategy.oauth.OAuthUserProfile;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
 
 import java.time.OffsetDateTime;
 import java.util.Collections;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
-import java.util.regex.Pattern;
 
 /**
- * 用户账号通用聚合与校验 Manager：
- * 集中承载活跃用户校验、默认 {@code USER} 角色分配、{@link UserVO} 装配（含角色与 OAuth 绑定）、
- * 邮箱/密码/昵称规范化与最近登录时间更新，解耦 {@code UserServiceImpl} 与 {@code OAuthServiceImpl}。
+ * 用户账号多表聚合 Manager：
+ * 提供标准原子 CRUD（{@code find*} / {@code list*} / {@code insert*} / {@code update*} / {@code getUserVO}），
+ * 统一通过 {@link BeanCopyUtils} 完成 DTO/PO/VO 转换，时间戳在底层原子方法及 {@code AuditMetaObjectHandler} 自动填充。
  *
  * @author web-agent
  * @since 2026-12-04
@@ -45,18 +46,15 @@ public class UserAccountManager {
 
     private static final Logger logger = LoggerFactory.getLogger(UserAccountManager.class);
 
-    private static final Pattern EMAIL_PATTERN =
-            Pattern.compile("^[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}$");
-
     private final UserMapper userMapper;
     private final RoleMapper roleMapper;
     private final UserRoleMapper userRoleMapper;
     private final UserOAuthIdentityMapper oauthIdentityMapper;
 
     /**
-     * 校验用户存在且状态为正常（{@code status == NORMAL}），否则抛出对应认证/禁用异常。
+     * 按主键查询活跃用户（不存在或已禁用时抛出业务异常）。
      */
-    public UserPO requireActiveUser(Long userId) {
+    public UserPO findActiveUserById(Long userId) {
         if (userId == null) {
             throw BusinessException.of(ErrorCodeEnum.UNAUTHORIZED);
         }
@@ -73,8 +71,8 @@ public class UserAccountManager {
     /**
      * 按标准化邮箱查询活跃用户（不存在返回 {@code null}）。
      */
-    public UserPO findByEmail(String normalizedEmail) {
-        if (normalizedEmail == null || normalizedEmail.isBlank()) {
+    public UserPO findUserByEmail(String normalizedEmail) {
+        if (!StringUtils.hasText(normalizedEmail)) {
             return null;
         }
         return userMapper.selectOne(new LambdaQueryWrapper<UserPO>()
@@ -82,9 +80,28 @@ public class UserAccountManager {
     }
 
     /**
-     * 为新注册用户分配默认 {@code USER} 角色（幂等防重）。
+     * 插入新用户记录（{@link UserCreateDTO} -> {@link UserPO}）并自动插入默认 {@code USER} 角色关联。
      */
-    public void assignDefaultUserRole(Long userId) {
+    public UserPO insertUser(UserCreateDTO dto) {
+        OffsetDateTime now = OffsetDateTime.now();
+        UserPO user = BeanCopyUtils.copy(dto, UserPO::new);
+        user.setEmailVerified(Boolean.TRUE.equals(user.getEmailVerified()));
+        user.setPhoneVerified(Boolean.TRUE.equals(user.getPhoneVerified()));
+        user.setStatus(UserStatusEnum.NORMAL.getCode());
+        user.setDeleteFlag(ChatConstant.DELETE_FLAG_ACTIVE);
+        user.setLastLoginAt(now);
+        user.setCreatedAt(now);
+        user.setUpdatedAt(now);
+
+        userMapper.insert(user);
+        insertDefaultUserRole(user.getId());
+        return user;
+    }
+
+    /**
+     * 为新用户插入默认 {@code USER} 角色关联（幂等防重）。
+     */
+    public void insertDefaultUserRole(Long userId) {
         if (userId == null) {
             return;
         }
@@ -110,48 +127,49 @@ public class UserAccountManager {
     }
 
     /**
-     * 更新用户 {@code last_login_at} 与 {@code updated_at}。
+     * 通用用户局部更新方法：基于 {@link UserUpdateDTO} 拷贝非空字段并自动刷新 {@code updatedAt}。
      */
-    public void touchLastLoginAt(Long userId, OffsetDateTime now) {
-        if (userId == null) {
+    public void updateUser(UserUpdateDTO dto) {
+        if (dto == null || dto.getId() == null) {
             return;
         }
-        OffsetDateTime ts = now != null ? now : OffsetDateTime.now();
-        userMapper.update(null, new LambdaUpdateWrapper<UserPO>()
-                .eq(UserPO::getId, userId)
-                .set(UserPO::getLastLoginAt, ts)
-                .set(UserPO::getUpdatedAt, ts));
+        OffsetDateTime now = OffsetDateTime.now();
+        if (dto.isClearAvatar()) {
+            LambdaUpdateWrapper<UserPO> wrapper = new LambdaUpdateWrapper<UserPO>()
+                    .eq(UserPO::getId, dto.getId())
+                    .set(UserPO::getAvatarUrl, null)
+                    .set(UserPO::getUpdatedAt, now);
+            if (dto.getNickname() != null) {
+                wrapper.set(UserPO::getNickname, dto.getNickname());
+            }
+            userMapper.update(null, wrapper);
+            return;
+        }
+        UserPO entity = BeanCopyUtils.copy(dto, UserPO::new);
+        entity.setUpdatedAt(now);
+        userMapper.updateById(entity);
     }
 
     /**
-     * 聚合组装完整的 {@link UserVO}（含 {@code hasPassword}、{@code roles}、{@code oauthBindings}）。
+     * 通过 {@link BeanCopyUtils} 组装完整 {@link UserVO}（含角色与第三方绑定列表）。
      */
-    public UserVO buildUserVO(UserPO user) {
+    public UserVO getUserVO(UserPO user) {
         if (user == null) {
             return null;
         }
-        List<String> roles = loadRoleCodes(user.getId());
-        List<OAuthBindingVO> bindings = loadOAuthBindings(user.getId());
-        boolean hasPassword = user.getPasswordHash() != null && !user.getPasswordHash().isBlank();
-
-        return UserVO.builder()
-                .id(user.getId())
-                .email(user.getEmail())
-                .emailVerified(Boolean.TRUE.equals(user.getEmailVerified()))
-                .phone(user.getPhone())
-                .phoneVerified(Boolean.TRUE.equals(user.getPhoneVerified()))
-                .nickname(user.getNickname())
-                .avatarUrl(user.getAvatarUrl())
-                .hasPassword(hasPassword)
-                .roles(roles)
-                .oauthBindings(bindings)
-                .build();
+        UserVO vo = BeanCopyUtils.copy(user, UserVO::new);
+        vo.setEmailVerified(Boolean.TRUE.equals(user.getEmailVerified()));
+        vo.setPhoneVerified(Boolean.TRUE.equals(user.getPhoneVerified()));
+        vo.setHasPassword(StringUtils.hasText(user.getPasswordHash()));
+        vo.setRoles(listRoleCodesByUserId(user.getId()));
+        vo.setOauthBindings(listOAuthBindingsByUserId(user.getId()));
+        return vo;
     }
 
     /**
      * 查询用户当前所有启用的角色编码列表。
      */
-    public List<String> loadRoleCodes(Long userId) {
+    public List<String> listRoleCodesByUserId(Long userId) {
         if (userId == null) {
             return Collections.emptyList();
         }
@@ -183,7 +201,7 @@ public class UserAccountManager {
     /**
      * 查询用户当前有效的第三方 OAuth 绑定列表。
      */
-    public List<OAuthBindingVO> loadOAuthBindings(Long userId) {
+    public List<OAuthBindingVO> listOAuthBindingsByUserId(Long userId) {
         if (userId == null) {
             return Collections.emptyList();
         }
@@ -195,86 +213,11 @@ public class UserAccountManager {
             return Collections.emptyList();
         }
         return identities.stream()
-                .map(identity -> OAuthBindingVO.builder()
-                        .provider(identity.getProvider())
-                        .providerUsername(identity.getProviderUsername())
-                        .providerNickname(identity.getProviderNickname())
-                        .providerAvatar(identity.getProviderAvatar())
-                        .boundAt(identity.getCreatedAt())
-                        .build())
+                .map(identity -> {
+                    OAuthBindingVO vo = BeanCopyUtils.copy(identity, OAuthBindingVO::new);
+                    vo.setBoundAt(identity.getCreatedAt());
+                    return vo;
+                })
                 .toList();
-    }
-
-    /**
-     * 标准化（trim + lowercase）并校验邮箱格式与长度。
-     */
-    public String normalizeAndValidateEmail(String rawEmail) {
-        if (rawEmail == null || rawEmail.isBlank()) {
-            throw BusinessException.of(ErrorCodeEnum.INVALID_EMAIL);
-        }
-        String normalized = rawEmail.trim().toLowerCase(Locale.ROOT);
-        if (normalized.length() > ChatConstant.MAX_EMAIL_LENGTH
-                || !EMAIL_PATTERN.matcher(normalized).matches()) {
-            throw BusinessException.of(ErrorCodeEnum.INVALID_EMAIL);
-        }
-        return normalized;
-    }
-
-    /**
-     * 校验密码长度（6-128 字符，不可全为空白）。
-     */
-    public void validatePassword(String rawPassword) {
-        if (rawPassword == null
-                || rawPassword.isBlank()
-                || rawPassword.length() < ChatConstant.MIN_PASSWORD_LENGTH
-                || rawPassword.length() > ChatConstant.MAX_PASSWORD_LENGTH) {
-            throw BusinessException.of(ErrorCodeEnum.INVALID_PASSWORD);
-        }
-    }
-
-    /**
-     * 邮箱注册时解析展示昵称：填了则校验 1-64 字符；未填则默认取邮箱 {@code @} 前缀（截断至 64 字符）。
-     */
-    public String resolveEmailRegisterNickname(String rawNickname, String normalizedEmail) {
-        if (rawNickname != null && !rawNickname.isBlank()) {
-            String trimmed = rawNickname.trim();
-            if (trimmed.length() > ChatConstant.MAX_NICKNAME_LENGTH) {
-                throw BusinessException.of(ErrorCodeEnum.INVALID_NICKNAME);
-            }
-            return trimmed;
-        }
-        int atIndex = normalizedEmail != null ? normalizedEmail.indexOf('@') : -1;
-        String prefix = atIndex > 0 ? normalizedEmail.substring(0, atIndex) : "User";
-        return truncateNickname(prefix);
-    }
-
-    /**
-     * GitHub 静默注册昵称优先级：{@code name} -> {@code login} -> {@code "GitHub_" + id}（截断至 64 字符）。
-     */
-    public String resolveOAuthNickname(OAuthUserProfile profile) {
-        if (profile == null) {
-            return "User";
-        }
-        if (profile.getNickname() != null && !profile.getNickname().isBlank()) {
-            return truncateNickname(profile.getNickname().trim());
-        }
-        if (profile.getUsername() != null && !profile.getUsername().isBlank()) {
-            return truncateNickname(profile.getUsername().trim());
-        }
-        String prefix = profile.getProvider() != null ? profile.getProvider().getCode() : "OAuth";
-        if ("GITHUB".equalsIgnoreCase(prefix)) {
-            prefix = "GitHub";
-        }
-        return truncateNickname(prefix + "_" + (profile.getProviderUserId() != null ? profile.getProviderUserId() : "user"));
-    }
-
-    public static String truncateNickname(String value) {
-        if (value == null || value.isBlank()) {
-            return "User";
-        }
-        String trimmed = value.trim();
-        return trimmed.length() > ChatConstant.MAX_NICKNAME_LENGTH
-                ? trimmed.substring(0, ChatConstant.MAX_NICKNAME_LENGTH)
-                : trimmed;
     }
 }

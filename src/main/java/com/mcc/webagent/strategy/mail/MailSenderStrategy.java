@@ -1,5 +1,7 @@
 package com.mcc.webagent.strategy.mail;
 
+import com.mcc.webagent.model.dto.MailMessageDTO;
+
 /**
  * 邮件发信渠道策略接口（支持 {@code console}、{@code smtp}、{@code resend}）。
  *
@@ -16,7 +18,7 @@ public interface MailSenderStrategy {
     /**
      * 发送邮件消息；失败时抛出 {@link com.mcc.webagent.common.exception.BusinessException}。
      *
-     * @param message 待发送邮件内容
+     * @param message 待发送邮件内容 DTO
      */
-    void send(MailMessage message);
+    void send(MailMessageDTO message);
 }

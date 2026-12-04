@@ -1,5 +1,6 @@
 package com.mcc.webagent.service;
 
+import com.mcc.webagent.model.param.UploadBytesParam;
 import com.mcc.webagent.model.vo.FileUploadVO;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -35,19 +36,10 @@ public interface FileStorageService {
     /**
      * 基于内存字节数组上传文件至对象存储（供 OAuth 头像镜像转存等服务端直传场景使用）。
      *
-     * @param dirOrScene       上传场景名或安全目录前缀（如 {@code AVATAR}）
-     * @param data             文件字节内容
-     * @param contentType      MIME 类型（可选，为空时按扩展名推导）
-     * @param extension        文件扩展名（不含点号，可选，为空时按 MIME 类型推导）
-     * @param originalFilename 原始文件名（可选）
+     * @param param 内存字节上传参数对象
      * @return 上传结果视图对象
      */
-    FileUploadVO uploadBytes(
-            String dirOrScene,
-            byte[] data,
-            String contentType,
-            String extension,
-            String originalFilename);
+    FileUploadVO uploadBytes(UploadBytesParam param);
 
     /**
      * 删除对象存储中的文件，对象不存在或非本服务 URL 时静默忽略。

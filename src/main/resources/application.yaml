@@ -91,7 +91,6 @@ webagent:
       api-key: ${WEBAGENT_MAIL_RESEND_API_KEY:}
       endpoint: ${WEBAGENT_MAIL_RESEND_ENDPOINT:https://api.resend.com/emails}
   oauth:
-    http-proxy: ${WEBAGENT_OAUTH_HTTP_PROXY:}
     state-ttl-seconds: ${WEBAGENT_OAUTH_STATE_TTL_SECONDS:600}
     timeout-seconds: ${WEBAGENT_OAUTH_TIMEOUT_SECONDS:15}
     github:

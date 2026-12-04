@@ -73,7 +73,7 @@ public class PptServiceImpl implements PptService {
 
     @Override
     public PptDeckVO getDeckByArtifactId(Long userId, Long artifactId) {
-        PptDeckPO deck = pptDeckManager.requireOwnedDeckByArtifactId(userId, artifactId);
+        PptDeckPO deck = pptDeckManager.findOwnedDeckByArtifactId(userId, artifactId);
         return pptDeckManager.toDeckVO(deck);
     }
 
@@ -153,7 +153,7 @@ public class PptServiceImpl implements PptService {
             AgentEventMapper eventMapper,
             AtomicBoolean stopRequested) {
 
-        PptDeckPO deck = pptDeckManager.requireOwnedDeckByConversation(userId, conversationId);
+        PptDeckPO deck = pptDeckManager.findOwnedDeckByConversation(userId, conversationId);
         if (deck.getOutlineJson() == null
                 || deck.getOutlineJson().getSlides() == null
                 || deck.getOutlineJson().getSlides().isEmpty()) {
@@ -177,9 +177,9 @@ public class PptServiceImpl implements PptService {
             String instruction,
             AgentEventMapper eventMapper) {
 
-        PptDeckPO initialDeck = pptDeckManager.requireOwnedDeckByConversation(userId, conversationId);
+        PptDeckPO initialDeck = pptDeckManager.findOwnedDeckByConversation(userId, conversationId);
         return executeWithAgentLock(initialDeck.getId(), () -> {
-            PptDeckPO deck = pptDeckManager.requireOwnedDeckByConversation(userId, conversationId);
+            PptDeckPO deck = pptDeckManager.findOwnedDeckByConversation(userId, conversationId);
             List<PptSlideDTO> slides = deck.getSlidesJson();
             if (slides == null || slides.isEmpty()) {
                 throw BusinessException.badRequest("当前演示文稿尚未生成幻灯片页面，请先生成完整 PPT");
@@ -212,9 +212,9 @@ public class PptServiceImpl implements PptService {
             throw BusinessException.badRequest("不支持的主题 ID：" + themeId);
         }
 
-        PptDeckPO initialDeck = pptDeckManager.requireOwnedDeckByConversation(userId, conversationId);
+        PptDeckPO initialDeck = pptDeckManager.findOwnedDeckByConversation(userId, conversationId);
         return executeWithAgentLock(initialDeck.getId(), () -> {
-            PptDeckPO deck = pptDeckManager.requireOwnedDeckByConversation(userId, conversationId);
+            PptDeckPO deck = pptDeckManager.findOwnedDeckByConversation(userId, conversationId);
             String normalizedThemeId = themeId.trim();
             PptThemeDTO currentTheme = catalogManager.getThemeOrDefault(deck.getThemeId());
             PptThemeDTO targetTheme = catalogManager.getThemeOrDefault(normalizedThemeId);
@@ -236,7 +236,7 @@ public class PptServiceImpl implements PptService {
             throw BusinessException.badRequest("大纲内容不能为空");
         }
         return executeWithCanvasLock(deckId, () -> {
-            PptDeckPO deck = pptDeckManager.requireOwnedDeckById(userId, deckId);
+            PptDeckPO deck = pptDeckManager.findOwnedDeckById(userId, deckId);
             assertMutableForCanvas(deck, request.getRevision());
 
             PptOutlineDTO outline = request.getOutline();
@@ -277,7 +277,7 @@ public class PptServiceImpl implements PptService {
             throw BusinessException.badRequest("页面内容不能为空");
         }
         return executeWithCanvasLock(deckId, () -> {
-            PptDeckPO deck = pptDeckManager.requireOwnedDeckById(userId, deckId);
+            PptDeckPO deck = pptDeckManager.findOwnedDeckById(userId, deckId);
             assertMutableForCanvas(deck, request.getRevision());
 
             List<PptSlideDTO> slides = deck.getSlidesJson();
@@ -312,7 +312,7 @@ public class PptServiceImpl implements PptService {
             throw BusinessException.badRequest("不支持的主题 ID：" + request.getThemeId());
         }
         return executeWithCanvasLock(deckId, () -> {
-            PptDeckPO deck = pptDeckManager.requireOwnedDeckById(userId, deckId);
+            PptDeckPO deck = pptDeckManager.findOwnedDeckById(userId, deckId);
             assertMutableForCanvas(deck, request.getRevision());
 
             String normalizedThemeId = request.getThemeId().trim();

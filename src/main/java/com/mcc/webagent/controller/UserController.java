@@ -5,6 +5,8 @@ import com.mcc.webagent.common.result.Result;
 import com.mcc.webagent.common.util.ClientIpUtils;
 import com.mcc.webagent.common.util.JwtUtils;
 import com.mcc.webagent.common.util.UserContextUtils;
+import com.mcc.webagent.model.param.OAuthCallbackParam;
+import com.mcc.webagent.model.param.SendBindEmailCodeParam;
 import com.mcc.webagent.model.request.BindEmailRequest;
 import com.mcc.webagent.model.request.DeleteDailyMemoryRequest;
 import com.mcc.webagent.model.request.EmailCodeLoginRequest;
@@ -145,7 +147,12 @@ public class UserController {
             HttpServletRequest httpRequest,
             HttpServletResponse response) {
         Long currentUserId = jwtUtils.parseUserId(jwtUtils.extractToken(httpRequest)).orElse(null);
-        OAuthCallbackVO vo = oauthService.handleCallback(provider, request, currentUserId);
+        OAuthCallbackParam callbackParam = new OAuthCallbackParam(
+                provider,
+                request != null ? request.getCode() : null,
+                request != null ? request.getState() : null,
+                currentUserId);
+        OAuthCallbackVO vo = oauthService.handleCallback(callbackParam);
         if (OAuthActionEnum.LOGIN.name().equals(vo.getAction()) && vo.getAuth() != null) {
             response.addHeader(HttpHeaders.SET_COOKIE, jwtUtils.buildAuthCookie(vo.getAuth().getToken()).toString());
         }
@@ -186,7 +193,11 @@ public class UserController {
             @RequestBody(required = false) SendBindEmailCodeRequest request,
             HttpServletRequest httpRequest) {
         String clientIp = ClientIpUtils.extractClientIp(httpRequest);
-        return Result.ok(userService.sendBindEmailCode(UserContextUtils.requireUserId(), request, clientIp));
+        SendBindEmailCodeParam param = new SendBindEmailCodeParam(
+                UserContextUtils.requireUserId(),
+                request != null ? request.getEmail() : null,
+                clientIp);
+        return Result.ok(userService.sendBindEmailCode(param));
     }
 
     /**

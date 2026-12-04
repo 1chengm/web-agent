@@ -39,5 +39,5 @@ public interface ConversationService {
 
     void deleteConversation(Long userId, Long conversationId);
 
-    ConversationDTO requireOwnedConversation(Long userId, Long conversationId);
+    ConversationDTO findOwnedConversation(Long userId, Long conversationId);
 }

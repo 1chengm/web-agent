@@ -118,7 +118,7 @@ class VisualSelectionInjectionTest {
         conv.setMode("web_app");
         conv.setSessionId("chat-20");
         conv.setTitle("咖啡馆网站");
-        when(conversationService.requireOwnedConversation(1L, 20L)).thenReturn(conv);
+        when(conversationService.findOwnedConversation(1L, 20L)).thenReturn(conv);
 
         SiteDTO site = new SiteDTO();
         site.setId(15L);
@@ -128,7 +128,7 @@ class VisualSelectionInjectionTest {
         turn1.setId(101L);
         turn1.setConversationId(20L);
         turn1.setUserId(1L);
-        when(persistenceManager.insertRunningTurn(eq(20L), eq(1L), eq(AgentModeEnum.WEB_APP), any(), any(), any()))
+        when(persistenceManager.insertRunningTurn(eq(20L), eq(1L), eq(AgentModeEnum.WEB_APP), any(), any()))
                 .thenReturn(turn1);
         when(turnEventService.publish(eq(101L), eq(SseEventTypeEnum.TURN_START), any())).thenReturn(1);
         when(turnEventService.publish(eq(101L), eq(SseEventTypeEnum.TURN_END), any())).thenReturn(2);
@@ -155,8 +155,8 @@ class VisualSelectionInjectionTest {
         turnService.submitTurn(1L, submitReq);
 
         ArgumentCaptor<Map<String, Object>> blockCaptor = ArgumentCaptor.forClass(Map.class);
-        verify(persistenceManager).saveUserMessageAndTouchConversation(
-                eq(conv), eq(101L), eq("把这个按钮改成渐变翡翠绿"), blockCaptor.capture(), any());
+        verify(persistenceManager).insertUserMessage(
+                eq(conv), eq(101L), eq("把这个按钮改成渐变翡翠绿"), blockCaptor.capture());
         Map<String, Object> savedSelectionBlock = blockCaptor.getValue();
         assertThat(savedSelectionBlock).containsEntry("type", MessageBlockTypeEnum.SELECTION.getCode());
 
@@ -183,8 +183,8 @@ class VisualSelectionInjectionTest {
         turnService.editLastTurn(1L, editReq);
 
         ArgumentCaptor<Map<String, Object>> editedBlockCaptor = ArgumentCaptor.forClass(Map.class);
-        verify(persistenceManager).saveUserMessageAndTouchConversation(
-                eq(conv), eq(101L), eq("把这个按钮改成琥珀金并加大圆角"), editedBlockCaptor.capture(), any());
+        verify(persistenceManager).insertUserMessage(
+                eq(conv), eq(101L), eq("把这个按钮改成琥珀金并加大圆角"), editedBlockCaptor.capture());
         assertThat(editedBlockCaptor.getValue()).containsEntry("type", MessageBlockTypeEnum.SELECTION.getCode());
 
         ArgumentCaptor<TurnExecutionContext> editedExecCaptor = ArgumentCaptor.forClass(TurnExecutionContext.class);
