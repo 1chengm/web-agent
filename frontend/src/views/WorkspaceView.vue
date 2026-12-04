@@ -96,7 +96,9 @@ function handleVisibilityResume(): void {
 function consumeOAuthBoundNotice(): void {
   const bound = route.query.oauthBound;
   if (typeof bound === 'string' && bound.trim().length > 0) {
-    const providerLabel = bound.trim().toLowerCase() === 'github' ? 'GitHub' : bound.trim().toUpperCase();
+    const normalized = bound.trim().toLowerCase();
+    const providerLabel =
+      normalized === 'github' ? 'GitHub' : normalized === 'qq' ? 'QQ' : bound.trim().toUpperCase();
     profileInitialTab.value = 'security';
     profileNotice.value = `${providerLabel} 账号已成功绑定`;
     profileOpen.value = true;

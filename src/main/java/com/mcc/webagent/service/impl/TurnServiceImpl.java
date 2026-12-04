@@ -66,14 +66,23 @@ public class TurnServiceImpl implements TurnService {
     private static final String PARAM_AFTER = "after";
 
     private final WebAgentProperties properties;
+
     private final ConversationService conversationService;
+
     private final SiteService siteService;
+
     private final AgentModeRegistry modeRegistry;
+
     private final ModelFactory modelFactory;
+
     private final TurnEventService turnEventService;
+
     private final TurnPersistenceManager persistenceManager;
+
     private final AgentStateManager agentStateManager;
+
     private final VisualSelectionService visualSelectionService;
+
     @Qualifier("turnExecutor")
     private final ExecutorService turnExecutor;
 

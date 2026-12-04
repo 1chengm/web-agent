@@ -90,6 +90,18 @@ class EmailVerificationServiceTest {
         assertThat(sent.getTo()).isEqualTo("alice@example.com");
         assertThat(sent.getPurpose()).isEqualTo(MailPurposeEnum.REGISTER);
         assertThat(sent.getCode()).matches("\\d{6}");
+        assertThat(sent.getHtmlBody())
+                .contains("https://www.epsilon.beauty/epsilon-logo.png")
+                .contains("https://www.epsilon.beauty")
+                .contains("www.epsilon.beauty")
+                .contains("#183153")
+                .contains("#0D6E76")
+                .contains("#EAB028")
+                .contains("#B53E24")
+                .contains(sent.getCode());
+        assertThat(sent.getTextBody())
+                .contains("https://www.epsilon.beauty")
+                .contains(sent.getCode());
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Map<Object, Object>> hashCaptor = ArgumentCaptor.forClass(Map.class);

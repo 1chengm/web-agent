@@ -13,7 +13,12 @@ public enum OAuthProviderEnum {
     /**
      * GitHub OAuth Apps。
      */
-    GITHUB(OAuthProviderFamilyEnum.GITHUB, "github", "GITHUB");
+    GITHUB(OAuthProviderFamilyEnum.GITHUB, "github", "GITHUB"),
+
+    /**
+     * QQ 互联网站应用 OAuth 2.0。
+     */
+    QQ(OAuthProviderFamilyEnum.QQ, "qq", "QQ");
 
     private final OAuthProviderFamilyEnum family;
     private final String pathSegment;

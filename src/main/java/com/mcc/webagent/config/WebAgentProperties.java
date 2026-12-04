@@ -139,6 +139,8 @@ public class WebAgentProperties {
         private String provider = "console";
         private String fromAddress = "no-reply@epsilon.beauty";
         private String fromName = "Epsilon";
+        private String siteUrl = "https://www.epsilon.beauty";
+        private String logoUrl = "";
         private int codeTtlSeconds = 300;
         private int cooldownSeconds = 60;
         private int dailyEmailLimit = 20;
@@ -174,6 +176,7 @@ public class WebAgentProperties {
         private int stateTtlSeconds = 600;
         private int timeoutSeconds = 15;
         private Github github = new Github();
+        private Qq qq = new Qq();
 
         @Data
         public static class Github {
@@ -181,6 +184,15 @@ public class WebAgentProperties {
             private String clientId = "";
             private String clientSecret = "";
             private String redirectUri = "http://localhost:5173/oauth/github/callback";
+        }
+
+        @Data
+        public static class Qq {
+            private boolean enabled = false;
+            private String clientId = "";
+            private String clientSecret = "";
+            private String redirectUri = "http://localhost:5173/oauth/qq/callback";
+            private boolean unionIdEnabled = false;
         }
     }
 

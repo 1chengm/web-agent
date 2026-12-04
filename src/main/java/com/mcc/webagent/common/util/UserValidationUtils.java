@@ -81,8 +81,14 @@ public final class UserValidationUtils {
         String prefix = StringUtils.hasText(profile.getProvider()) ? profile.getProvider() : "OAuth";
         if ("GITHUB".equalsIgnoreCase(prefix)) {
             prefix = "GitHub";
+        } else if ("QQ".equalsIgnoreCase(prefix)) {
+            prefix = "QQ";
         }
-        return truncateNickname(prefix + "_" + (profile.getProviderUserId() != null ? profile.getProviderUserId() : "user"));
+        String suffix = profile.getProviderUserId() != null ? profile.getProviderUserId() : "user";
+        if ("QQ".equals(prefix) && suffix.length() > 8) {
+            suffix = suffix.substring(0, 8);
+        }
+        return truncateNickname(prefix + "_" + suffix);
     }
 
     public static String truncateNickname(String value) {

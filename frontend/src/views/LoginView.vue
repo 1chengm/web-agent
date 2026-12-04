@@ -18,6 +18,7 @@ import { ApiError } from '@/api/client';
 import BrandLogo from '@/components/BrandLogo.vue';
 import GitHubIcon from '@/components/GitHubIcon.vue';
 import IcpFooter from '@/components/IcpFooter.vue';
+import QqIcon from '@/components/QqIcon.vue';
 import ThemeToggle from '@/components/ThemeToggle.vue';
 import { useEmailCountdown } from '@/composables/useEmailCountdown';
 import { useAuthStore } from '@/stores/auth';
@@ -49,7 +50,9 @@ const codeSentNotice = ref<string | null>(null);
 const countdown = useEmailCountdown();
 
 // OAuth & error state
-const oauthLoading = ref(false);
+type OAuthProviderKey = 'github' | 'qq';
+const oauthLoadingProvider = ref<OAuthProviderKey | null>(null);
+const oauthLoading = computed(() => oauthLoadingProvider.value !== null);
 const localError = ref<string | null>(null);
 
 const justRegistered = computed(() => route.query.registered === '1');
@@ -181,20 +184,21 @@ async function handleSubmit(): Promise<void> {
   }
 }
 
-async function handleGitHubLogin(): Promise<void> {
+async function handleOAuthLogin(provider: OAuthProviderKey): Promise<void> {
   if (oauthLoading.value) return;
   localError.value = null;
   authStore.error = null;
-  oauthLoading.value = true;
+  oauthLoadingProvider.value = provider;
+  const label = provider === 'github' ? 'GitHub' : 'QQ';
   try {
     const res = await authApi.fetchOAuthAuthorizeUrl(
-      'github',
+      provider,
       safeRedirect(route.query.redirect),
     );
     redirectToExternalUrl(res.authorizeUrl);
   } catch (err) {
-    localError.value = describeError(err, '无法发起 GitHub 登录，请稍后重试');
-    oauthLoading.value = false;
+    localError.value = describeError(err, `无法发起 ${label} 登录，请稍后重试`);
+    oauthLoadingProvider.value = null;
   }
 }
 </script>
@@ -583,25 +587,48 @@ async function handleGitHubLogin(): Promise<void> {
               </button>
             </form>
 
-            <!-- OAuth Divider & GitHub Login -->
+            <!-- OAuth Divider & Third-Party Login (GitHub / QQ) -->
             <div class="my-5 flex items-center gap-3">
               <span class="h-px flex-1" style="background-color: var(--wa-border)" aria-hidden="true" />
               <span class="text-xs" style="color: var(--wa-text-muted)">或使用第三方账号</span>
               <span class="h-px flex-1" style="background-color: var(--wa-border)" aria-hidden="true" />
             </div>
 
-            <button
-              type="button"
-              data-testid="github-login-btn"
-              :disabled="oauthLoading || authStore.loading"
-              class="flex min-h-10.5 w-full items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-medium transition hover:border-slate-400/60 hover:shadow-2xs disabled:cursor-not-allowed disabled:opacity-60 wa-surface"
-              style="color: var(--wa-text-primary)"
-              @click="handleGitHubLogin"
-            >
-              <Loader2 v-if="oauthLoading" class="h-4 w-4 animate-spin" aria-hidden="true" />
-              <GitHubIcon v-else class="h-4.5 w-4.5" />
-              <span>{{ oauthLoading ? '正在跳转 GitHub...' : '使用 GitHub 登录' }}</span>
-            </button>
+            <div class="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                data-testid="github-login-btn"
+                :disabled="oauthLoading || authStore.loading"
+                class="flex min-h-10.5 w-full items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-medium transition hover:border-slate-400/60 hover:shadow-2xs disabled:cursor-not-allowed disabled:opacity-60 wa-surface"
+                style="color: var(--wa-text-primary)"
+                @click="handleOAuthLogin('github')"
+              >
+                <Loader2
+                  v-if="oauthLoadingProvider === 'github'"
+                  class="h-4 w-4 animate-spin"
+                  aria-hidden="true"
+                />
+                <GitHubIcon v-else class="h-4.5 w-4.5" />
+                <span>{{ oauthLoadingProvider === 'github' ? '跳转中...' : 'GitHub 登录' }}</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="qq-login-btn"
+                :disabled="oauthLoading || authStore.loading"
+                class="flex min-h-10.5 w-full items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-medium transition hover:border-[#12B7F5]/60 hover:shadow-2xs disabled:cursor-not-allowed disabled:opacity-60 wa-surface"
+                style="color: var(--wa-text-primary)"
+                @click="handleOAuthLogin('qq')"
+              >
+                <Loader2
+                  v-if="oauthLoadingProvider === 'qq'"
+                  class="h-4 w-4 animate-spin text-[#12B7F5]"
+                  aria-hidden="true"
+                />
+                <QqIcon v-else class="h-4.5 w-4.5 text-[#12B7F5]" />
+                <span>{{ oauthLoadingProvider === 'qq' ? '跳转中...' : 'QQ 登录' }}</span>
+              </button>
+            </div>
 
             <p class="mt-6 text-center text-sm" style="color: var(--wa-text-secondary)">
               还没有账号？

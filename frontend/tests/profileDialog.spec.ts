@@ -153,6 +153,17 @@ describe('ProfileDialog (Nickname & Account Security Tab) & Sidebar User Display
           }),
         );
       }
+      if (url.endsWith('/api/users/oauth/qq/bind-url')) {
+        return Promise.resolve(
+          jsonRes(200, {
+            code: 0,
+            data: {
+              authorizeUrl: 'https://graph.qq.com/oauth2.0/authorize?state=bind_qq',
+              state: 'bind_qq',
+            },
+          }),
+        );
+      }
       return Promise.resolve(jsonRes(200, {}));
     });
 
@@ -219,7 +230,19 @@ describe('ProfileDialog (Nickname & Account Security Tab) & Sidebar User Display
     expect(authStore.user?.oauthBindings).toEqual([]);
     expect(wrapper.find('[data-testid="security-oauth-success"]').text()).toContain('已解绑 GitHub 账号');
 
-    // 2e. Clicking Bind GitHub requests bind-url and redirects
+    // 2e. Clicking Bind QQ requests qq bind-url and redirects
+    await wrapper.find('[data-testid="security-qq-bind-btn"]').trigger('click');
+    await flushPromises();
+    expect(redirectSpy).toHaveBeenCalledWith(
+      'https://graph.qq.com/oauth2.0/authorize?state=bind_qq',
+    );
+
+    // Re-open security state for GitHub bind test
+    await wrapper.setProps({ open: false });
+    await wrapper.setProps({ open: true, initialTab: 'security' });
+    await flushPromises();
+
+    // 2f. Clicking Bind GitHub requests bind-url and redirects
     await wrapper.find('[data-testid="security-github-bind-btn"]').trigger('click');
     await flushPromises();
     expect(redirectSpy).toHaveBeenCalledWith(

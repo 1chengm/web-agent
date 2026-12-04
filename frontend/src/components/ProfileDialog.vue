@@ -22,6 +22,7 @@ import * as userApi from '@/api/user';
 import type { DailyMemoryItem } from '@/api/user';
 import { ApiError } from '@/api/client';
 import GitHubIcon from '@/components/GitHubIcon.vue';
+import QqIcon from '@/components/QqIcon.vue';
 import { useEmailCountdown } from '@/composables/useEmailCountdown';
 import { useAuthStore } from '@/stores/auth';
 import {
@@ -80,8 +81,31 @@ const savingPassword = ref(false);
 const passwordError = ref<string | null>(null);
 const passwordSuccess = ref<string | null>(null);
 
-const oauthBusy = ref(false);
-const unbindConfirmOpen = ref(false);
+type OAuthProviderKey = 'github' | 'qq';
+
+const OAUTH_PROVIDERS: ReadonlyArray<{
+  key: OAuthProviderKey;
+  code: string;
+  label: string;
+  description: string;
+}> = [
+  {
+    key: 'github',
+    code: 'GITHUB',
+    label: 'GitHub',
+    description: '绑定 GitHub 账号后，可使用 GitHub 一键快捷登录。',
+  },
+  {
+    key: 'qq',
+    code: 'QQ',
+    label: 'QQ',
+    description: '绑定 QQ 账号后，可使用 QQ 一键快捷登录。',
+  },
+];
+
+const oauthBusyProvider = ref<OAuthProviderKey | null>(null);
+const oauthBusy = computed(() => oauthBusyProvider.value !== null);
+const unbindConfirmProvider = ref<OAuthProviderKey | null>(null);
 const oauthError = ref<string | null>(null);
 const oauthSuccess = ref<string | null>(null);
 
@@ -108,10 +132,9 @@ const nicknameChanged = computed(() => {
   return trimmed.length > 0 && trimmed !== (authStore.user?.nickname ?? '');
 });
 const hasPassword = computed(() => Boolean(authStore.user?.hasPassword));
-const githubBinding = computed(
-  () =>
-    authStore.user?.oauthBindings?.find((b) => b.provider.toUpperCase() === 'GITHUB') ?? null,
-);
+function findOAuthBinding(code: string) {
+  return authStore.user?.oauthBindings?.find((b) => b.provider.toUpperCase() === code) ?? null;
+}
 const memoryChanged = computed(() => memoryDraft.value !== memoryOriginal.value);
 const memoryOverLimit = computed(() => memoryDraft.value.length > memoryMaxChars.value);
 
@@ -129,7 +152,8 @@ function resetSecurityState(): void {
   passwordError.value = null;
   passwordSuccess.value = null;
 
-  unbindConfirmOpen.value = false;
+  unbindConfirmProvider.value = null;
+  oauthBusyProvider.value = null;
   oauthError.value = null;
   oauthSuccess.value = props.notice ?? null;
 }
@@ -310,35 +334,35 @@ async function handleSavePassword(): Promise<void> {
   }
 }
 
-async function handleBindGitHub(): Promise<void> {
+async function handleBindOAuth(provider: OAuthProviderKey, label: string): Promise<void> {
   if (oauthBusy.value) return;
   oauthError.value = null;
   oauthSuccess.value = null;
-  oauthBusy.value = true;
+  oauthBusyProvider.value = provider;
   try {
-    const res = await userApi.createOAuthBindUrl('github');
+    const res = await userApi.createOAuthBindUrl(provider);
     redirectToExternalUrl(res.authorizeUrl);
   } catch (err) {
-    oauthError.value = describeError(err, '无法发起 GitHub 绑定');
-    oauthBusy.value = false;
+    oauthError.value = describeError(err, `无法发起 ${label} 绑定`);
+    oauthBusyProvider.value = null;
   }
 }
 
-async function handleConfirmUnbindGitHub(): Promise<void> {
+async function handleConfirmUnbindOAuth(provider: OAuthProviderKey, label: string): Promise<void> {
   if (oauthBusy.value) return;
   oauthError.value = null;
   oauthSuccess.value = null;
-  oauthBusy.value = true;
+  oauthBusyProvider.value = provider;
   try {
-    const updated = await userApi.unbindOAuthProvider('github');
+    const updated = await userApi.unbindOAuthProvider(provider);
     authStore.setUser(updated);
-    unbindConfirmOpen.value = false;
-    oauthSuccess.value = '已解绑 GitHub 账号';
+    unbindConfirmProvider.value = null;
+    oauthSuccess.value = `已解绑 ${label} 账号`;
   } catch (err) {
-    oauthError.value = describeError(err, '解绑 GitHub 账号失败');
-    unbindConfirmOpen.value = false;
+    oauthError.value = describeError(err, `解绑 ${label} 账号失败`);
+    unbindConfirmProvider.value = null;
   } finally {
-    oauthBusy.value = false;
+    oauthBusyProvider.value = null;
   }
 }
 
@@ -842,113 +866,146 @@ function formatUpdatedAt(iso?: string | null): string {
             </p>
           </section>
 
-          <!-- Section 3: Third-Party OAuth Accounts (GitHub) -->
+          <!-- Section 3: Third-Party OAuth Accounts (GitHub / QQ) -->
           <section
             data-testid="security-oauth-section"
             class="space-y-3 rounded-xl border p-4 wa-subtle"
             style="border-color: var(--wa-border)"
           >
-            <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-2">
-                <GitHubIcon class="h-4 w-4" />
-                <h3 class="text-xs font-semibold" style="color: var(--wa-text-primary)">
-                  第三方账号（GitHub）
-                </h3>
-              </div>
-              <span
-                v-if="githubBinding"
-                class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
-                style="background-color: var(--wa-emerald-soft); color: var(--wa-emerald-text)"
-              >
-                <CheckCircle2 class="h-3 w-3" aria-hidden="true" />
-                <span>已绑定</span>
-              </span>
-              <span
-                v-else
-                class="rounded-full border px-2 py-0.5 text-[11px]"
-                style="border-color: var(--wa-border); color: var(--wa-text-muted)"
-              >
-                未绑定
-              </span>
+            <div class="flex items-center gap-2">
+              <Link2 class="h-4 w-4 text-[#0D6E76]" aria-hidden="true" />
+              <h3 class="text-xs font-semibold" style="color: var(--wa-text-primary)">
+                第三方账号绑定
+              </h3>
             </div>
 
-            <div class="flex flex-wrap items-center justify-between gap-3">
-              <div v-if="githubBinding" class="flex min-w-0 items-center gap-2.5">
-                <img
-                  v-if="githubBinding.providerAvatar"
-                  :src="githubBinding.providerAvatar"
-                  alt="GitHub 头像"
-                  class="h-8 w-8 shrink-0 rounded-full border object-cover"
-                  style="border-color: var(--wa-border)"
-                />
-                <div class="min-w-0">
-                  <p class="truncate text-xs font-semibold" style="color: var(--wa-text-primary)">
-                    {{ githubBinding.providerNickname || githubBinding.providerUsername || 'GitHub 用户' }}
-                  </p>
-                  <p
-                    v-if="githubBinding.providerUsername"
-                    class="truncate text-[11px]"
-                    style="color: var(--wa-text-muted)"
+            <div class="space-y-2.5">
+              <div
+                v-for="item in OAUTH_PROVIDERS"
+                :key="item.key"
+                :data-testid="`security-oauth-row-${item.key}`"
+                class="space-y-2.5 rounded-xl border p-3 wa-surface"
+                style="border-color: var(--wa-border)"
+              >
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2">
+                    <GitHubIcon v-if="item.key === 'github'" class="h-4 w-4" />
+                    <QqIcon v-else class="h-4 w-4 text-[#12B7F5]" />
+                    <span class="text-xs font-semibold" style="color: var(--wa-text-primary)">
+                      {{ item.label }}
+                    </span>
+                  </div>
+                  <span
+                    v-if="findOAuthBinding(item.code)"
+                    class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
+                    style="background-color: var(--wa-emerald-soft); color: var(--wa-emerald-text)"
                   >
-                    @{{ githubBinding.providerUsername }}
-                  </p>
+                    <CheckCircle2 class="h-3 w-3" aria-hidden="true" />
+                    <span>已绑定</span>
+                  </span>
+                  <span
+                    v-else
+                    class="rounded-full border px-2 py-0.5 text-[11px]"
+                    style="border-color: var(--wa-border); color: var(--wa-text-muted)"
+                  >
+                    未绑定
+                  </span>
                 </div>
-              </div>
-              <p v-else class="text-xs" style="color: var(--wa-text-secondary)">
-                绑定 GitHub 账号后，可使用 GitHub 一键快捷登录。
-              </p>
 
-              <div class="flex shrink-0 items-center gap-2">
-                <template v-if="githubBinding">
-                  <template v-if="!unbindConfirmOpen">
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                  <div
+                    v-if="findOAuthBinding(item.code)"
+                    class="flex min-w-0 items-center gap-2.5"
+                  >
+                    <img
+                      v-if="findOAuthBinding(item.code)?.providerAvatar"
+                      :src="findOAuthBinding(item.code)?.providerAvatar ?? undefined"
+                      :alt="`${item.label} 头像`"
+                      class="h-8 w-8 shrink-0 rounded-full border object-cover"
+                      style="border-color: var(--wa-border)"
+                    />
+                    <div class="min-w-0">
+                      <p class="truncate text-xs font-semibold" style="color: var(--wa-text-primary)">
+                        {{
+                          findOAuthBinding(item.code)?.providerNickname ||
+                          findOAuthBinding(item.code)?.providerUsername ||
+                          `${item.label} 用户`
+                        }}
+                      </p>
+                      <p
+                        v-if="findOAuthBinding(item.code)?.providerUsername"
+                        class="truncate text-[11px]"
+                        style="color: var(--wa-text-muted)"
+                      >
+                        @{{ findOAuthBinding(item.code)?.providerUsername }}
+                      </p>
+                    </div>
+                  </div>
+                  <p v-else class="text-xs" style="color: var(--wa-text-secondary)">
+                    {{ item.description }}
+                  </p>
+
+                  <div class="flex shrink-0 items-center gap-2">
+                    <template v-if="findOAuthBinding(item.code)">
+                      <template v-if="unbindConfirmProvider !== item.key">
+                        <button
+                          type="button"
+                          :data-testid="`security-${item.key}-unbind-btn`"
+                          :disabled="oauthBusy"
+                          class="inline-flex min-h-8 items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition hover:border-red-500/40 hover:text-red-500 disabled:opacity-55 wa-surface"
+                          style="border-color: var(--wa-border); color: var(--wa-text-secondary)"
+                          @click="unbindConfirmProvider = item.key; oauthError = null; oauthSuccess = null"
+                        >
+                          <Unlink class="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>解绑</span>
+                        </button>
+                      </template>
+                      <template v-else>
+                        <button
+                          type="button"
+                          :data-testid="`security-${item.key}-unbind-confirm-btn`"
+                          :disabled="oauthBusy"
+                          class="inline-flex min-h-8 items-center gap-1 rounded-lg bg-red-600 px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-red-700 disabled:opacity-55"
+                          @click="handleConfirmUnbindOAuth(item.key, item.label)"
+                        >
+                          <Loader2
+                            v-if="oauthBusyProvider === item.key"
+                            class="h-3.5 w-3.5 animate-spin"
+                            aria-hidden="true"
+                          />
+                          <span>确认解绑</span>
+                        </button>
+                        <button
+                          type="button"
+                          :data-testid="`security-${item.key}-unbind-cancel-btn`"
+                          :disabled="oauthBusy"
+                          class="inline-flex min-h-8 items-center rounded-lg border px-2.5 py-1 text-xs transition wa-surface"
+                          style="border-color: var(--wa-border); color: var(--wa-text-secondary)"
+                          @click="unbindConfirmProvider = null"
+                        >
+                          <span>取消</span>
+                        </button>
+                      </template>
+                    </template>
                     <button
+                      v-else
                       type="button"
-                      data-testid="security-github-unbind-btn"
+                      :data-testid="`security-${item.key}-bind-btn`"
                       :disabled="oauthBusy"
-                      class="inline-flex min-h-8 items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition hover:border-red-500/40 hover:text-red-500 disabled:opacity-55 wa-surface"
-                      style="border-color: var(--wa-border); color: var(--wa-text-secondary)"
-                      @click="unbindConfirmOpen = true; oauthError = null; oauthSuccess = null"
+                      class="inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-3 py-1 text-xs font-medium transition hover:border-[#0D6E76] disabled:opacity-55 wa-surface"
+                      style="border-color: var(--wa-border); color: var(--wa-text-primary)"
+                      @click="handleBindOAuth(item.key, item.label)"
                     >
-                      <Unlink class="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>解绑</span>
+                      <Loader2
+                        v-if="oauthBusyProvider === item.key"
+                        class="h-3.5 w-3.5 animate-spin"
+                        aria-hidden="true"
+                      />
+                      <Link2 v-else class="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>绑定 {{ item.label }}</span>
                     </button>
-                  </template>
-                  <template v-else>
-                    <button
-                      type="button"
-                      data-testid="security-github-unbind-confirm-btn"
-                      :disabled="oauthBusy"
-                      class="inline-flex min-h-8 items-center gap-1 rounded-lg bg-red-600 px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-red-700 disabled:opacity-55"
-                      @click="handleConfirmUnbindGitHub"
-                    >
-                      <Loader2 v-if="oauthBusy" class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                      <span>确认解绑</span>
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="security-github-unbind-cancel-btn"
-                      :disabled="oauthBusy"
-                      class="inline-flex min-h-8 items-center rounded-lg border px-2.5 py-1 text-xs transition wa-surface"
-                      style="border-color: var(--wa-border); color: var(--wa-text-secondary)"
-                      @click="unbindConfirmOpen = false"
-                    >
-                      <span>取消</span>
-                    </button>
-                  </template>
-                </template>
-                <button
-                  v-else
-                  type="button"
-                  data-testid="security-github-bind-btn"
-                  :disabled="oauthBusy"
-                  class="inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-3 py-1 text-xs font-medium transition hover:border-[#0D6E76] disabled:opacity-55 wa-surface"
-                  style="border-color: var(--wa-border); color: var(--wa-text-primary)"
-                  @click="handleBindGitHub"
-                >
-                  <Loader2 v-if="oauthBusy" class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                  <Link2 v-else class="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>绑定 GitHub</span>
-                </button>
+                  </div>
+                </div>
               </div>
             </div>
 

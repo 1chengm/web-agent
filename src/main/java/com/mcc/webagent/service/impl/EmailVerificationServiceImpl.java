@@ -4,10 +4,12 @@ import com.mcc.webagent.common.constant.RedisKeyConstant;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.enums.MailPurposeEnum;
 import com.mcc.webagent.common.exception.BusinessException;
+import com.mcc.webagent.common.util.MailTemplateUtils;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.model.dto.MailMessageDTO;
 import com.mcc.webagent.model.param.EmailCodeSendParam;
 import com.mcc.webagent.model.param.EmailCodeVerifyParam;
+import com.mcc.webagent.model.param.VerificationMailParam;
 import com.mcc.webagent.model.vo.EmailCodeSendVO;
 import com.mcc.webagent.service.EmailVerificationService;
 import com.mcc.webagent.strategy.mail.MailSenderExecutor;
@@ -178,32 +180,16 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
             String to,
             String code,
             int ttlSeconds) {
-        String brand = StringUtils.hasText(properties.getMail().getFromName())
-                ? properties.getMail().getFromName().trim()
-                : "Epsilon";
-        int minutes = Math.max(1, ttlSeconds / 60);
-        String scene = purpose.getDisplayName();
-        String subject = "[" + brand + "] " + scene + "验证码：" + code;
-        String text = String.format(
-                "您正在进行%s操作，本次验证码为：%s，有效期 %d 分钟。如非本人操作请忽略此邮件。",
-                scene, code, minutes);
-        String html = "<div style=\"font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;"
-                + "max-width:520px;margin:0 auto;padding:24px;color:#1f2937;\">"
-                + "<h2 style=\"margin:0 0 12px;font-size:20px;\">" + brand + " · " + scene + "</h2>"
-                + "<p style=\"margin:0 0 16px;font-size:14px;line-height:1.6;\">您的邮箱验证码为：</p>"
-                + "<div style=\"font-size:32px;font-weight:700;letter-spacing:8px;padding:16px 24px;"
-                + "background:#f3f4f6;border-radius:10px;text-align:center;color:#111827;\">" + code + "</div>"
-                + "<p style=\"margin:16px 0 0;font-size:13px;color:#6b7280;\">验证码 " + minutes
-                + " 分钟内有效，请勿向他人泄露。如非本人操作请忽略本邮件。</p>"
-                + "</div>";
-        return MailMessageDTO.builder()
-                .to(to)
-                .subject(subject)
-                .textBody(text)
-                .htmlBody(html)
+        WebAgentProperties.Mail mailProps = properties.getMail();
+        return MailTemplateUtils.buildVerificationMail(VerificationMailParam.builder()
                 .purpose(purpose)
+                .to(to)
                 .code(code)
-                .build();
+                .ttlSeconds(ttlSeconds)
+                .brandName(mailProps.getFromName())
+                .siteUrl(mailProps.getSiteUrl())
+                .logoUrl(mailProps.getLogoUrl())
+                .build());
     }
 
     private StringRedisTemplate getRequiredRedis() {

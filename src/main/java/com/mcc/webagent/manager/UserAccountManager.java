@@ -47,8 +47,11 @@ public class UserAccountManager {
     private static final Logger logger = LoggerFactory.getLogger(UserAccountManager.class);
 
     private final UserMapper userMapper;
+
     private final RoleMapper roleMapper;
+
     private final UserRoleMapper userRoleMapper;
+
     private final UserOAuthIdentityMapper oauthIdentityMapper;
 
     /**

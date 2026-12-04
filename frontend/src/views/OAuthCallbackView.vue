@@ -20,6 +20,7 @@ const errorMessage = ref<string | null>(null);
 const provider = computed(() => String(route.params.provider ?? '').trim().toLowerCase());
 const providerLabel = computed(() => {
   if (provider.value === 'github') return 'GitHub';
+  if (provider.value === 'qq') return 'QQ';
   return provider.value ? provider.value.toUpperCase() : '第三方账号';
 });
 

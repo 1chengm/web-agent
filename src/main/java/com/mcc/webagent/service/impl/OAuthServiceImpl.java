@@ -358,6 +358,9 @@ public class OAuthServiceImpl implements OAuthService {
                 .set(UserOAuthIdentityPO::getProviderEmail, profile.getProviderEmail())
                 .set(UserOAuthIdentityPO::getRawProfile, raw, JSONB_TYPE_HANDLER_MAPPING)
                 .set(UserOAuthIdentityPO::getUpdatedAt, now);
+        if (StringUtils.hasText(profile.getUnionId())) {
+            wrapper.set(UserOAuthIdentityPO::getUnionId, profile.getUnionId());
+        }
         if (updateLastLogin) {
             wrapper.set(UserOAuthIdentityPO::getLastLoginAt, now);
         }

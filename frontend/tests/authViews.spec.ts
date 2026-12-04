@@ -72,6 +72,23 @@ describe('Auth Views: LoginView, RegisterView, ForgotPasswordView, OAuthCallback
     await flushPromises();
     expect(oauthUrlSpy).toHaveBeenCalledWith('github', '/c/12');
     expect(redirectSpy).toHaveBeenCalledWith('https://github.com/login/oauth/authorize?state=s1');
+    wrapper.unmount();
+
+    // QQ OAuth login button
+    oauthUrlSpy.mockResolvedValueOnce({
+      authorizeUrl: 'https://graph.qq.com/oauth2.0/authorize?state=s_qq',
+      state: 's_qq',
+    });
+    await router.push('/login?redirect=/c/12');
+    await router.isReady();
+    const qqWrapper = mount(LoginView, {
+      global: { plugins: [router] },
+    });
+    await qqWrapper.find('[data-testid="qq-login-btn"]').trigger('click');
+    await flushPromises();
+    expect(oauthUrlSpy).toHaveBeenCalledWith('qq', '/c/12');
+    expect(redirectSpy).toHaveBeenCalledWith('https://graph.qq.com/oauth2.0/authorize?state=s_qq');
+    qqWrapper.unmount();
   });
 
   it('LoginView supports email-code login tab with countdown and displays 404 unregistered error', async () => {
@@ -293,5 +310,15 @@ describe('Auth Views: LoginView, RegisterView, ForgotPasswordView, OAuthCallback
     expect(errWrapper.find('[data-testid="oauth-callback-error"]').text()).toContain('取消 GitHub 授权');
     expect(errWrapper.find('[data-testid="oauth-callback-back-link"]').attributes('href')).toBe('/login');
     errWrapper.unmount();
+
+    // 4. QQ OAuth callback error label check
+    await router.push('/oauth/qq/callback?error=access_denied');
+    await router.isReady();
+    const qqErrWrapper = mount(OAuthCallbackView, {
+      global: { plugins: [router] },
+    });
+    await flushPromises();
+    expect(qqErrWrapper.find('[data-testid="oauth-callback-error"]').text()).toContain('取消 QQ 授权');
+    qqErrWrapper.unmount();
   });
 });

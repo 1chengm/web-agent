@@ -73,6 +73,8 @@ webagent:
     provider: ${WEBAGENT_MAIL_PROVIDER:console}     # console / smtp / resend
     from-address: ${WEBAGENT_MAIL_FROM_ADDRESS:no-reply@epsilon.beauty}
     from-name: ${WEBAGENT_MAIL_FROM_NAME:Epsilon}
+    site-url: ${WEBAGENT_MAIL_SITE_URL:https://www.epsilon.beauty}
+    logo-url: ${WEBAGENT_MAIL_LOGO_URL:}
     code-ttl-seconds: ${WEBAGENT_MAIL_CODE_TTL_SECONDS:300}
     cooldown-seconds: ${WEBAGENT_MAIL_COOLDOWN_SECONDS:60}
     daily-email-limit: ${WEBAGENT_MAIL_DAILY_EMAIL_LIMIT:20}
@@ -98,6 +100,12 @@ webagent:
       client-id: ${WEBAGENT_OAUTH_GITHUB_CLIENT_ID:}
       client-secret: ${WEBAGENT_OAUTH_GITHUB_CLIENT_SECRET:}
       redirect-uri: ${WEBAGENT_OAUTH_GITHUB_REDIRECT_URI:http://localhost:5173/oauth/github/callback}
+    qq:
+      enabled: ${WEBAGENT_OAUTH_QQ_ENABLED:false}
+      client-id: ${WEBAGENT_OAUTH_QQ_CLIENT_ID:}
+      client-secret: ${WEBAGENT_OAUTH_QQ_CLIENT_SECRET:}
+      redirect-uri: ${WEBAGENT_OAUTH_QQ_REDIRECT_URI:http://localhost:5173/oauth/qq/callback}
+      union-id-enabled: ${WEBAGENT_OAUTH_QQ_UNION_ID_ENABLED:false}
   site:
     root-dir: ${WEBAGENT_SITE_ROOT_DIR:/data}
     preview-base-url: ${WEBAGENT_SITE_PREVIEW_BASE_URL:}
