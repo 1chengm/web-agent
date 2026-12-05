@@ -1,10 +1,9 @@
 package com.mcc.webagent.common.util;
 
+import lombok.extern.slf4j.Slf4j;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.common.enums.MessageBlockTypeEnum;
 import com.mcc.webagent.model.dto.VisualSelectionDTO;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -20,9 +19,9 @@ import java.util.Map;
  * @author web-agent
  * @since 2026-11-28
  */
+@Slf4j
 public final class VisualSelectionUtils {
 
-    private static final Logger logger = LoggerFactory.getLogger(VisualSelectionUtils.class);
 
     public static final int MAX_SELECTIONS = 5;
     private static final int MAX_TEXT_SNIPPET_CHARS = 200;
@@ -158,7 +157,7 @@ public final class VisualSelectionUtils {
                             restored.add(dto);
                         }
                     } catch (Exception e) {
-                        logger.debug("反序列化历史 selection 条目跳过：{}", e.getMessage());
+                        log.debug("反序列化历史 selection 条目跳过：{}", e.getMessage());
                     }
                 }
             }

@@ -10,9 +10,11 @@ import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.model.param.QqSendMessageParam;
 import com.mcc.webagent.model.param.QqUploadMediaParam;
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.core.retry.RetryException;
+import org.springframework.core.retry.RetryTemplate;
+import org.springframework.core.retry.Retryable;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
@@ -28,6 +30,7 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * QQ 开放平台机器人 OpenAPI v2 纯出站防腐层客户端（ACL，严禁依赖任何 {@code service.*}）：
@@ -42,11 +45,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  * @author web-agent
  * @since 2026-12-05
  */
+@Slf4j
 @Component
 @RequiredArgsConstructor
 public class QqBotHttpClient {
-
-    private static final Logger logger = LoggerFactory.getLogger(QqBotHttpClient.class);
 
     private static final String DEFAULT_TOKEN_URL = "https://bots.qq.com/app/getAppAccessToken";
     private static final String DEFAULT_API_BASE_URL = "https://api.sgroup.qq.com";
@@ -69,8 +71,11 @@ public class QqBotHttpClient {
     @Qualifier("jackson2ObjectMapper")
     private final ObjectMapper objectMapper;
 
+    @Qualifier("externalHttpRetryTemplate")
+    private final RetryTemplate retryTemplate;
+
     private final ExpiringCache<AtomicInteger> msgSeqCache = new ExpiringCache<>(LOCAL_SEQ_MAP_CAP);
-    private final Object tokenRefreshLock = new Object();
+    private final ReentrantLock tokenRefreshLock = new ReentrantLock();
     private volatile CachedToken cachedToken;
 
     private record CachedToken(String value, long expiresAtEpochSec) {
@@ -93,7 +98,8 @@ public class QqBotHttpClient {
             return current.value();
         }
 
-        synchronized (tokenRefreshLock) {
+        tokenRefreshLock.lock();
+        try {
             CachedToken rechecked = this.cachedToken;
             if (rechecked != null
                     && StringUtils.hasText(rechecked.value())
@@ -116,16 +122,16 @@ public class QqBotHttpClient {
                                 objectMapper.writeValueAsString(payload), StandardCharsets.UTF_8))
                         .build();
 
-                HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                HttpResponse<String> response = sendWithRetry("qq-bot-access-token", request);
                 if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                    logger.warn("获取 QQ access_token 返回非 2xx：status={}, body={}", response.statusCode(), response.body());
+                    log.warn("获取 QQ access_token 返回非 2xx：status={}, body={}", response.statusCode(), response.body());
                     throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "获取 QQ Bot 访问令牌失败");
                 }
 
                 JsonNode root = objectMapper.readTree(response.body());
                 String token = root.path("access_token").asText("").trim();
                 if (!StringUtils.hasText(token)) {
-                    logger.warn("QQ getAppAccessToken 未返回有效 access_token：body={}", response.body());
+                    log.warn("QQ getAppAccessToken 未返回有效 access_token：body={}", response.body());
                     throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "QQ Bot 未返回有效访问令牌");
                 }
                 int expiresIn = parseExpiresIn(root.path("expires_in"));
@@ -139,9 +145,11 @@ public class QqBotHttpClient {
                 Thread.currentThread().interrupt();
                 throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "获取 QQ Bot 访问令牌被中断", ie);
             } catch (Exception e) {
-                logger.warn("调用 QQ getAppAccessToken 接口异常：{}", e.getMessage());
+                log.warn("调用 QQ getAppAccessToken 接口异常：{}", e.getMessage());
                 throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "连接 QQ 鉴权服务失败", e);
             }
+        } finally {
+            tokenRefreshLock.unlock();
         }
     }
 
@@ -159,7 +167,7 @@ public class QqBotHttpClient {
                 response = sendAuthorizedGet(url, token);
             }
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                logger.warn("调用 QQ GET /gateway 返回非 2xx：status={}, body={}", response.statusCode(), response.body());
+                log.warn("调用 QQ GET /gateway 返回非 2xx：status={}, body={}", response.statusCode(), response.body());
                 throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "获取 QQ Gateway 地址失败");
             }
             JsonNode root = objectMapper.readTree(response.body());
@@ -174,7 +182,7 @@ public class QqBotHttpClient {
             Thread.currentThread().interrupt();
             throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "获取 QQ Gateway 地址被中断", ie);
         } catch (Exception e) {
-            logger.warn("调用 QQ GET /gateway 异常：{}", e.getMessage());
+            log.warn("调用 QQ GET /gateway 异常：{}", e.getMessage());
             throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "获取 QQ Gateway 地址失败", e);
         }
     }
@@ -260,7 +268,7 @@ public class QqBotHttpClient {
         JsonNode uploadResp = postAuthorizedJson(uploadUrl, uploadBody, "上传 QQ 富媒体文件失败");
         String fileInfo = uploadResp.path("file_info").asText("").trim();
         if (!StringUtils.hasText(fileInfo)) {
-            logger.warn("QQ 上传富媒体响应缺少 file_info：{}", uploadResp);
+            log.warn("QQ 上传富媒体响应缺少 file_info：{}", uploadResp);
             throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "QQ 富媒体上传未返回 file_info");
         }
 
@@ -334,7 +342,7 @@ public class QqBotHttpClient {
                 response = sendAuthorizedPost(url, token, json);
             }
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                logger.warn("QQ OpenAPI POST 非 2xx：url={}, status={}, body={}",
+                log.warn("QQ OpenAPI POST 非 2xx：url={}, status={}, body={}",
                         url, response.statusCode(), response.body());
                 throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, errPrefix + "（HTTP " + response.statusCode() + "）");
             }
@@ -348,7 +356,7 @@ public class QqBotHttpClient {
             Thread.currentThread().interrupt();
             throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, errPrefix + "（请求被中断）", ie);
         } catch (Exception e) {
-            logger.warn("调用 QQ OpenAPI POST 异常：url={}, error={}", url, e.getMessage());
+            log.warn("调用 QQ OpenAPI POST 异常：url={}, error={}", url, e.getMessage());
             throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, errPrefix, e);
         }
     }
@@ -361,7 +369,38 @@ public class QqBotHttpClient {
                 .header("Accept", "application/json")
                 .GET()
                 .build();
-        return httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        return sendWithRetry("qq-bot-gateway", request);
+    }
+
+    private HttpResponse<String> sendWithRetry(String opName, HttpRequest request) throws Exception {
+        try {
+            return retryTemplate.execute(new Retryable<HttpResponse<String>>() {
+                @Override
+                public HttpResponse<String> execute() throws Throwable {
+                    HttpResponse<String> resp = httpClient.send(
+                            request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                    if (RetryableExternalHttpException.isRetryableStatus(resp.statusCode())) {
+                        throw new RetryableExternalHttpException(
+                                resp.statusCode(), opName + " 返回可重试状态码 " + resp.statusCode());
+                    }
+                    return resp;
+                }
+
+                @Override
+                public String getName() {
+                    return opName;
+                }
+            });
+        } catch (RetryException re) {
+            Throwable last = re.getLastException();
+            if (last instanceof InterruptedException ie) {
+                throw ie;
+            }
+            if (last instanceof Exception ex) {
+                throw ex;
+            }
+            throw re;
+        }
     }
 
     private HttpResponse<String> sendAuthorizedPost(String url, String token, String jsonBody) throws Exception {

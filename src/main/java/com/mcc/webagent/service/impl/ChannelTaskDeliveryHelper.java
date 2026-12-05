@@ -33,8 +33,7 @@ import com.mcc.webagent.service.PublishService;
 import com.mcc.webagent.service.SiteService;
 import com.mcc.webagent.strategy.channel.ChannelAdapterStrategy;
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
@@ -53,11 +52,10 @@ import java.util.List;
  * @author web-agent
  * @since 2026-12-05
  */
+@Slf4j
 @Component
 @RequiredArgsConstructor
 class ChannelTaskDeliveryHelper {
-
-    private static final Logger logger = LoggerFactory.getLogger(ChannelTaskDeliveryHelper.class);
 
     private final WebAgentProperties properties;
     private final JwtUtils jwtUtils;
@@ -169,7 +167,7 @@ class ChannelTaskDeliveryHelper {
             return conversationService.findOwnedConversation(ownerUserId, task.getConversationId());
         } catch (BusinessException be) {
             if (be.getErrorCode() == ErrorCodeEnum.NOT_FOUND || be.getErrorCode() == ErrorCodeEnum.FORBIDDEN) {
-                logger.info("分支任务会话已在 Web 端被删除，自动归档任务卡：taskId={}, seq={}, convId={}",
+                log.info("分支任务会话已在 Web 端被删除，自动归档任务卡：taskId={}, seq={}, convId={}",
                         task.getId(), task.getTaskSeq(), task.getConversationId());
                 channelTaskManager.updateTaskProgress(ChannelTaskUpdateParam.builder()
                         .taskId(task.getId())
@@ -245,7 +243,7 @@ class ChannelTaskDeliveryHelper {
         try {
             adapter.sendTextReply(ChannelOutboundReplyDTO.fromInbound(inbound, text));
         } catch (Exception e) {
-            logger.warn("发送 IM 回复失败（已捕获不中断主流程）：channel={}, scope={}, msgId={}, error={}",
+            log.warn("发送 IM 回复失败（已捕获不中断主流程）：channel={}, scope={}, msgId={}, error={}",
                     inbound.getChannelType().getCode(),
                     inbound.getChatScope() != null ? inbound.getChatScope().getCode() : "unknown",
                     inbound.getMessageId(),
@@ -543,7 +541,7 @@ class ChannelTaskDeliveryHelper {
                     }
                 }
             } catch (Exception e) {
-                logger.warn("读取 PPT 产物字节流失败（将仅下发 HMAC 签名直链），artifactId={}, error={}",
+                log.warn("读取 PPT 产物字节流失败（将仅下发 HMAC 签名直链），artifactId={}, error={}",
                         artifactId, e.getMessage());
             }
         }
@@ -558,7 +556,7 @@ class ChannelTaskDeliveryHelper {
                         .contentType(contentType)
                         .build());
             } catch (Exception e) {
-                logger.warn("通过 IM 渠道直传 .pptx 失败（将降级附带签名下载直链），channel={}, artifactId={}, error={}",
+                log.warn("通过 IM 渠道直传 .pptx 失败（将降级附带签名下载直链），channel={}, artifactId={}, error={}",
                         inbound.getChannelType().getCode(), artifactId, e.getMessage());
             }
         }
@@ -599,7 +597,7 @@ class ChannelTaskDeliveryHelper {
                         .build());
             }
         } catch (Exception e) {
-            logger.warn("更新分支任务进度失败（已捕获不中断 IM 交付）：branchConvId={}, error={}",
+            log.warn("更新分支任务进度失败（已捕获不中断 IM 交付）：branchConvId={}, error={}",
                     branchConvId, e.getMessage());
         }
     }

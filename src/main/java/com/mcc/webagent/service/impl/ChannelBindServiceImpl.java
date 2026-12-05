@@ -23,8 +23,7 @@ import com.mcc.webagent.model.vo.ChannelBindCodeVO;
 import com.mcc.webagent.model.vo.ChannelBindingVO;
 import com.mcc.webagent.service.ChannelBindService;
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -53,9 +52,9 @@ import java.util.Objects;
  */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class ChannelBindServiceImpl implements ChannelBindService {
 
-    private static final Logger logger = LoggerFactory.getLogger(ChannelBindServiceImpl.class);
 
     static final String BIND_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     static final int BIND_CODE_LENGTH = 8;
@@ -91,7 +90,7 @@ public class ChannelBindServiceImpl implements ChannelBindService {
                 return new ChannelBindCodeVO(code, ttlSeconds, BIND_COMMAND_PREFIX + code);
             }
         }
-        logger.error("连续 {} 次生成 IM 渠道绑定码均发生碰撞，userId={}", MAX_CODE_GENERATE_RETRIES, currentUserId);
+        log.error("连续 {} 次生成 IM 渠道绑定码均发生碰撞，userId={}", MAX_CODE_GENERATE_RETRIES, currentUserId);
         throw BusinessException.of(ErrorCodeEnum.SYSTEM_ERROR, "生成绑定码失败，请稍后重试");
     }
 

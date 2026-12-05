@@ -1,6 +1,9 @@
 spring:
   application:
     name: web-agent
+  threads:
+    virtual:
+      enabled: true
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/webagent}
     username: ${SPRING_DATASOURCE_USERNAME:webagent}
@@ -150,8 +153,10 @@ webagent:
       model: ${WEBAGENT_PPT_IMAGE_MODEL:qwen-image-3.0-pro}
       endpoint: ${WEBAGENT_PPT_IMAGE_ENDPOINT:}
       api-key: ${WEBAGENT_PPT_IMAGE_API_KEY:}
-      concurrency: ${WEBAGENT_PPT_IMAGE_CONCURRENCY:4}
-      timeout-seconds: ${WEBAGENT_PPT_IMAGE_TIMEOUT_SECONDS:60}
+      concurrency: ${WEBAGENT_PPT_IMAGE_CONCURRENCY:2}
+      timeout-seconds: ${WEBAGENT_PPT_IMAGE_TIMEOUT_SECONDS:90}
+      stagger-delay-ms: ${WEBAGENT_PPT_IMAGE_STAGGER_DELAY_MS:1000}
+      serial-compensation-enabled: ${WEBAGENT_PPT_IMAGE_SERIAL_COMPENSATION_ENABLED:true}
   channel:
     public-base-url: ${WEBAGENT_CHANNEL_PUBLIC_BASE_URL:https://www.epsilon.beauty}
     bind-code-ttl-seconds: ${WEBAGENT_CHANNEL_BIND_CODE_TTL_SECONDS:300}

@@ -1,12 +1,11 @@
 package com.mcc.webagent.agent.builder;
 
+import lombok.extern.slf4j.Slf4j;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.harness.agent.filesystem.model.ExecuteResponse;
 import io.agentscope.harness.agent.filesystem.model.FileData;
 import io.agentscope.harness.agent.filesystem.model.ReadResult;
 import io.agentscope.harness.agent.filesystem.sandbox.AbstractSandboxFilesystem;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
@@ -25,9 +24,9 @@ import java.util.regex.Pattern;
  * @since 2026-11-24
  */
 @Component
+@Slf4j
 public class VueTemplateInitializer {
 
-    private static final Logger logger = LoggerFactory.getLogger(VueTemplateInitializer.class);
     private static final int INIT_TIMEOUT_SECONDS = 180;
     static final String TAGGER_PRESENT_MARKER = "__WA_SOURCE_TAGGER_PRESENT__";
     static final String TAGGER_PLUGIN_FILE = "vite-plugin-wa-source-tagger.ts";
@@ -122,9 +121,9 @@ public class VueTemplateInitializer {
             }
             fs.uploadFiles(ctx, List.of(Map.entry(
                     VITE_CONFIG_FILE, patched.get().getBytes(StandardCharsets.UTF_8))));
-            logger.info("已为老站点工作区幂等接入 waSourceTaggerPlugin() 至 {}", VITE_CONFIG_FILE);
+            log.info("已为老站点工作区幂等接入 waSourceTaggerPlugin() 至 {}", VITE_CONFIG_FILE);
         } catch (Exception e) {
-            logger.warn("老站点 {} 自动补装跳过（不影响正常构建）：{}", VITE_CONFIG_FILE, e.getMessage());
+            log.warn("老站点 {} 自动补装跳过（不影响正常构建）：{}", VITE_CONFIG_FILE, e.getMessage());
         }
     }
 }

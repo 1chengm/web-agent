@@ -5,16 +5,19 @@ import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.enums.OAuthProviderEnum;
 import com.mcc.webagent.common.enums.OAuthProviderFamilyEnum;
 import com.mcc.webagent.common.exception.BusinessException;
+import com.mcc.webagent.config.ExternalHttpClientConfig;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.model.dto.OAuthUserProfileDTO;
 import com.mcc.webagent.rpc.http.QqOAuthHttpClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.core.retry.RetryTemplate;
 
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -48,7 +51,9 @@ class QqOAuthProviderStrategyTest {
 
         ObjectMapper objectMapper = new ObjectMapper();
         httpClient = mock(HttpClient.class);
-        QqOAuthHttpClient qqHttpClient = new QqOAuthHttpClient(properties, objectMapper, httpClient);
+        RetryTemplate retryTemplate = ExternalHttpClientConfig.buildRetryTemplate(
+                "test-qq-oauth", 2L, Duration.ofMillis(1), 1.0, Duration.ZERO, Duration.ofMillis(5));
+        QqOAuthHttpClient qqHttpClient = new QqOAuthHttpClient(properties, objectMapper, httpClient, retryTemplate);
         strategy = new QqOAuthProviderStrategy(properties, qqHttpClient);
     }
 

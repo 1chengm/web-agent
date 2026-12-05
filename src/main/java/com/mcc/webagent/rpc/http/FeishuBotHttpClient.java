@@ -20,8 +20,7 @@ import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.model.param.FeishuSendMessageParam;
 import com.mcc.webagent.model.param.FeishuUploadFileParam;
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -41,9 +40,9 @@ import java.util.concurrent.TimeUnit;
  */
 @Component
 @RequiredArgsConstructor
+@Slf4j
 public class FeishuBotHttpClient {
 
-    private static final Logger logger = LoggerFactory.getLogger(FeishuBotHttpClient.class);
 
     private static final String DEFAULT_FEISHU_DOMAIN = "https://open.feishu.cn";
     private static final String OPEN_APIS_SUFFIX = "/open-apis";
@@ -88,7 +87,7 @@ public class FeishuBotHttpClient {
                         .build();
                 ReplyMessageResp resp = client.im().v1().message().reply(req);
                 if (!resp.success()) {
-                    logger.warn("飞书 replyMessage 失败：code={}, msg={}, reqId={}",
+                    log.warn("飞书 replyMessage 失败：code={}, msg={}, reqId={}",
                             resp.getCode(), resp.getMsg(), resp.getRequestId());
                     throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "飞书回复消息失败：" + resp.getMsg());
                 }
@@ -109,7 +108,7 @@ public class FeishuBotHttpClient {
                     .build();
             CreateMessageResp resp = client.im().v1().message().create(req);
             if (!resp.success()) {
-                logger.warn("飞书 createMessage 失败：code={}, msg={}, reqId={}",
+                log.warn("飞书 createMessage 失败：code={}, msg={}, reqId={}",
                         resp.getCode(), resp.getMsg(), resp.getRequestId());
                 throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "飞书发送消息失败：" + resp.getMsg());
             }
@@ -117,7 +116,7 @@ public class FeishuBotHttpClient {
         } catch (BusinessException e) {
             throw e;
         } catch (Exception e) {
-            logger.warn("调用飞书消息接口异常：{}", e.getMessage());
+            log.warn("调用飞书消息接口异常：{}", e.getMessage());
             throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "调用飞书消息接口异常", e);
         }
     }
@@ -150,7 +149,7 @@ public class FeishuBotHttpClient {
                     .build();
             CreateFileResp resp = client.im().v1().file().create(req);
             if (!resp.success() || resp.getData() == null || !StringUtils.hasText(resp.getData().getFileKey())) {
-                logger.warn("飞书上传文件失败：code={}, msg={}, reqId={}",
+                log.warn("飞书上传文件失败：code={}, msg={}, reqId={}",
                         resp.getCode(), resp.getMsg(), resp.getRequestId());
                 throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "飞书上传文件失败：" + resp.getMsg());
             }
@@ -166,7 +165,7 @@ public class FeishuBotHttpClient {
         } catch (BusinessException e) {
             throw e;
         } catch (Exception e) {
-            logger.warn("飞书文件上传或发送异常：{}", e.getMessage());
+            log.warn("飞书文件上传或发送异常：{}", e.getMessage());
             throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "飞书文件发送失败", e);
         } finally {
             if (tempFile != null) {
@@ -188,7 +187,7 @@ public class FeishuBotHttpClient {
             Client client = getOrCreateClient();
             RawResponse raw = client.get(BOT_INFO_PATH, null, AccessTokenType.Tenant);
             if (raw == null || raw.getStatusCode() < 200 || raw.getStatusCode() >= 300 || raw.getBody() == null) {
-                logger.warn("查询飞书 bot/v3/info 返回非 2xx：status={}", raw != null ? raw.getStatusCode() : -1);
+                log.warn("查询飞书 bot/v3/info 返回非 2xx：status={}", raw != null ? raw.getStatusCode() : -1);
                 return null;
             }
             String body = new String(raw.getBody(), StandardCharsets.UTF_8);
@@ -196,7 +195,7 @@ public class FeishuBotHttpClient {
             String openId = root.path("bot").path("open_id").asText("").trim();
             return StringUtils.hasText(openId) ? openId : null;
         } catch (Exception e) {
-            logger.warn("拉取飞书机器人 open_id 失败（将降级依赖事件 mention 类型识别）：{}", e.getMessage());
+            log.warn("拉取飞书机器人 open_id 失败（将降级依赖事件 mention 类型识别）：{}", e.getMessage());
             return null;
         }
     }

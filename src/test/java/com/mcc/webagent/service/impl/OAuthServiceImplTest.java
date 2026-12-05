@@ -169,7 +169,7 @@ class OAuthServiceImplTest {
         assertThat(vo.getRedirect()).isEqualTo("/chat");
         assertThat(vo.getAuth()).isNotNull();
         assertThat(jwtUtils.parseUserId(vo.getAuth().getToken())).contains(10L);
-        verify(identityMapper).update(eq(null), any());
+        verify(identityMapper).updateById(any(UserOAuthIdentityPO.class));
         verify(userMapper).updateById(any(UserPO.class));
     }
 

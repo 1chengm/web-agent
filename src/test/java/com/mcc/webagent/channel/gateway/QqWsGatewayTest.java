@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.common.enums.ChannelChatScopeEnum;
 import com.mcc.webagent.common.enums.ChannelTypeEnum;
+import com.mcc.webagent.config.ExternalHttpClientConfig;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.model.dto.ChannelInboundMessageDTO;
 import com.mcc.webagent.model.param.QqUploadMediaParam;
@@ -201,7 +202,12 @@ class QqWsGatewayTest {
         when(mockHttp.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
                 .thenReturn(tokenResp, gatewayResp, uploadResp, sendResp);
 
-        QqBotHttpClient client = new QqBotHttpClient(props, mockHttp, objectMapper);
+        QqBotHttpClient client = new QqBotHttpClient(
+                props,
+                mockHttp,
+                objectMapper,
+                ExternalHttpClientConfig.buildRetryTemplate(
+                        "test-qq-ws", 2L, java.time.Duration.ofMillis(1), 1.0, java.time.Duration.ZERO, java.time.Duration.ofMillis(5)));
         assertEquals("wss://api.sgroup.qq.com/websocket", client.getGatewayUrl());
 
         String outId = client.uploadAndSendFile(QqUploadMediaParam.builder()

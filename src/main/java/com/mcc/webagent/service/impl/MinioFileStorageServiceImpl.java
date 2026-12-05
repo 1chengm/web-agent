@@ -10,8 +10,7 @@ import com.mcc.webagent.model.param.UploadBytesParam;
 import com.mcc.webagent.model.vo.FileUploadVO;
 import com.mcc.webagent.service.FileStorageService;
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
@@ -35,9 +34,9 @@ import java.util.UUID;
  */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class MinioFileStorageServiceImpl implements FileStorageService {
 
-    private static final Logger logger = LoggerFactory.getLogger(MinioFileStorageServiceImpl.class);
 
     private final ObjectProvider<ObjectStorageManager> storageManagerProvider;
     private final WebAgentProperties properties;
@@ -126,10 +125,10 @@ public class MinioFileStorageServiceImpl implements FileStorageService {
         try (InputStream in = new ByteArrayInputStream(data)) {
             storageManager.putObject(bucket, objectKey, in, data.length, resolvedContentType);
         } catch (BusinessException e) {
-            logger.error("上传字节文件到对象存储失败，objectKey={}", objectKey, e);
+            log.error("上传字节文件到对象存储失败，objectKey={}", objectKey, e);
             throw e;
         } catch (Exception e) {
-            logger.error("上传字节文件失败，objectKey={}", objectKey, e);
+            log.error("上传字节文件失败，objectKey={}", objectKey, e);
             throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "文件上传失败，请稍后重试", e);
         }
 
@@ -158,7 +157,7 @@ public class MinioFileStorageServiceImpl implements FileStorageService {
         try {
             storageManager.deleteObject(properties.getMinio().getBucket(), objectKey);
         } catch (BusinessException e) {
-            logger.warn("删除对象存储文件失败，objectKey={}, error={}", objectKey, e.getMessage());
+            log.warn("删除对象存储文件失败，objectKey={}, error={}", objectKey, e.getMessage());
         }
     }
 
@@ -200,10 +199,10 @@ public class MinioFileStorageServiceImpl implements FileStorageService {
         try (InputStream in = validated.file().getInputStream()) {
             storageManager.putObject(bucket, objectKey, in, validated.file().getSize(), validated.contentType());
         } catch (BusinessException e) {
-            logger.error("上传文件到对象存储失败，objectKey={}", objectKey, e);
+            log.error("上传文件到对象存储失败，objectKey={}", objectKey, e);
             throw e;
         } catch (Exception e) {
-            logger.error("读取上传文件失败，objectKey={}", objectKey, e);
+            log.error("读取上传文件失败，objectKey={}", objectKey, e);
             throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "文件上传失败，请稍后重试", e);
         }
 

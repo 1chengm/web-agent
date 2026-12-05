@@ -3,12 +3,17 @@ package com.mcc.webagent.strategy.ppt.image;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.common.enums.ModelSlotEnum;
+import com.mcc.webagent.config.ExternalHttpClientConfig;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.model.dto.PptThemeDTO;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import com.mcc.webagent.rpc.http.RetryableExternalHttpException;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.env.Environment;
+import org.springframework.core.retry.RetryException;
+import org.springframework.core.retry.RetryTemplate;
+import org.springframework.core.retry.Retryable;
 import org.springframework.stereotype.Component;
 
 import java.net.URI;
@@ -27,17 +32,18 @@ import java.util.Optional;
  * <p>
  * 遵循 {@code POST /api/v1/services/aigc/multimodal-generation/generation} 协议：
  * 未显式指定 endpoint / apiKey 时自动从 {@code ppt}/{@code chat} 槽位推导同域端点并复用密钥；
- * 调用异常时优雅降级返回 {@link Optional#empty()}。
+ * 通过 Spring 7 原生 {@link RetryTemplate} 对 429/408/5xx 与临时网络超时执行默认 3 次指数退避重试；
+ * 重试耗尽或遇不可重试错误时优雅降级返回 {@link Optional#empty()}。
  *
  * @author web-agent
  * @since 2026-12-02
  */
+@Slf4j
 @Component
 public class QwenImageStrategy implements PptImageStrategy {
 
     public static final String CODE = "qwen";
 
-    private static final Logger logger = LoggerFactory.getLogger(QwenImageStrategy.class);
     static final String MULTIMODAL_GENERATION_PATH =
             "/api/v1/services/aigc/multimodal-generation/generation";
     private static final String DEFAULT_DASHSCOPE_HOST = "https://dashscope.aliyuncs.com";
@@ -50,15 +56,40 @@ public class QwenImageStrategy implements PptImageStrategy {
     private final Environment environment;
     private final ObjectMapper jackson2;
     private final HttpClient httpClient;
+    private final RetryTemplate retryTemplate;
 
+    @Autowired
     public QwenImageStrategy(
             WebAgentProperties properties,
             Environment environment,
-            @Qualifier("jackson2ObjectMapper") ObjectMapper jackson2) {
+            @Qualifier("jackson2ObjectMapper") ObjectMapper jackson2,
+            @Qualifier("imageGenRetryTemplate") RetryTemplate retryTemplate) {
+        this(properties, environment, jackson2, buildDefaultHttpClient(), retryTemplate);
+    }
+
+    QwenImageStrategy(
+            WebAgentProperties properties,
+            Environment environment,
+            ObjectMapper jackson2,
+            HttpClient httpClient,
+            RetryTemplate retryTemplate) {
         this.properties = properties;
         this.environment = environment;
         this.jackson2 = jackson2;
-        this.httpClient = HttpClient.newBuilder()
+        this.httpClient = httpClient != null ? httpClient : buildDefaultHttpClient();
+        this.retryTemplate = retryTemplate != null
+                ? retryTemplate
+                : ExternalHttpClientConfig.buildRetryTemplate(
+                        "ppt-image-gen",
+                        ExternalHttpClientConfig.DEFAULT_MAX_RETRIES,
+                        Duration.ofSeconds(3),
+                        2.0,
+                        Duration.ofMillis(750),
+                        Duration.ofSeconds(15));
+    }
+
+    private static HttpClient buildDefaultHttpClient() {
+        return HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(15))
                 .followRedirects(HttpClient.Redirect.NORMAL)
                 .build();
@@ -89,7 +120,7 @@ public class QwenImageStrategy implements PptImageStrategy {
 
         String apiKey = resolveApiKey(cfg);
         if (apiKey.isBlank()) {
-            logger.debug("跳过 qwen-image 配图生成：未解析到可用 API Key");
+            log.debug("跳过 qwen-image 配图生成：未解析到可用 API Key");
             return Optional.empty();
         }
 
@@ -111,16 +142,25 @@ public class QwenImageStrategy implements PptImageStrategy {
                     .POST(HttpRequest.BodyPublishers.ofString(requestBody))
                     .build();
 
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response = executeWithRetry("qwen-image-generate", () -> {
+                HttpResponse<String> resp = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+                if (RetryableExternalHttpException.isRetryableStatus(resp.statusCode())) {
+                    throw new RetryableExternalHttpException(
+                            resp.statusCode(),
+                            "qwen-image 返回可重试状态码 " + resp.statusCode() + ": " + truncate(resp.body(), 200));
+                }
+                return resp;
+            });
+
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                logger.warn("qwen-image 生图接口返回非 2xx：status={}, endpoint={}, body={}",
+                log.warn("qwen-image 生图接口返回不可重试非 2xx：status={}, endpoint={}, body={}",
                         response.statusCode(), endpoint, truncate(response.body(), 300));
                 return Optional.empty();
             }
 
             Optional<String> imageUrlOpt = extractImageUrl(response.body());
             if (imageUrlOpt.isEmpty()) {
-                logger.warn("qwen-image 响应未包含生成图片 URL：body={}", truncate(response.body(), 300));
+                log.warn("qwen-image 响应未包含生成图片 URL：body={}", truncate(response.body(), 300));
                 return Optional.empty();
             }
 
@@ -130,10 +170,20 @@ public class QwenImageStrategy implements PptImageStrategy {
             return downloadImageBytes(imageUrlOpt.get(), caption, timeoutSec);
         } catch (InterruptedException ie) {
             Thread.currentThread().interrupt();
-            logger.warn("qwen-image 生图请求被中断");
+            log.warn("qwen-image 生图请求被中断");
+            return Optional.empty();
+        } catch (RetryException re) {
+            Throwable cause = re.getLastException() != null ? re.getLastException() : re;
+            if (cause instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+                log.warn("qwen-image 生图重试被中断");
+                return Optional.empty();
+            }
+            log.warn("qwen-image 生图重试 {} 次后仍失败（已降级矢量占位）：endpoint={}, error={}",
+                    re.getRetryCount(), endpoint, cause.getMessage());
             return Optional.empty();
         } catch (Exception e) {
-            logger.warn("qwen-image 生图调用失败（已降级矢量占位）：endpoint={}, error={}",
+            log.warn("qwen-image 生图调用失败（已降级矢量占位）：endpoint={}, error={}",
                     endpoint, e.getMessage());
             return Optional.empty();
         }
@@ -187,7 +237,7 @@ public class QwenImageStrategy implements PptImageStrategy {
                 }
             }
         } catch (Exception e) {
-            logger.warn("解析 qwen-image 响应 JSON 失败：{}", e.getMessage());
+            log.warn("解析 qwen-image 响应 JSON 失败：{}", e.getMessage());
         }
         return Optional.empty();
     }
@@ -294,25 +344,56 @@ public class QwenImageStrategy implements PptImageStrategy {
                     .timeout(Duration.ofSeconds(timeoutSec))
                     .GET()
                     .build();
-            HttpResponse<byte[]> resp = httpClient.send(getReq, HttpResponse.BodyHandlers.ofByteArray());
+            HttpResponse<byte[]> resp = executeWithRetry("qwen-image-download", () -> {
+                HttpResponse<byte[]> r = httpClient.send(getReq, HttpResponse.BodyHandlers.ofByteArray());
+                if (RetryableExternalHttpException.isRetryableStatus(r.statusCode())) {
+                    throw new RetryableExternalHttpException(
+                            r.statusCode(), "下载 qwen-image 图片返回可重试状态码 " + r.statusCode());
+                }
+                return r;
+            });
             if (resp.statusCode() < 200 || resp.statusCode() >= 300 || resp.body() == null || resp.body().length == 0) {
-                logger.warn("下载 qwen-image 生成图片失败：status={}, url={}", resp.statusCode(), truncate(url, 120));
+                log.warn("下载 qwen-image 生成图片失败：status={}, url={}", resp.statusCode(), truncate(url, 120));
                 return Optional.empty();
             }
             byte[] bytes = resp.body();
             if (bytes.length > MAX_IMAGE_BYTES) {
-                logger.warn("qwen-image 生成图片体积超限（{} bytes），已忽略", bytes.length);
+                log.warn("qwen-image 生成图片体积超限（{} bytes），已忽略", bytes.length);
                 return Optional.empty();
             }
             String contentType = detectContentType(bytes, resp.headers().firstValue("Content-Type").orElse(""));
             return Optional.of(new ImageAsset(bytes, contentType, caption));
-        } catch (InterruptedException ie) {
-            Thread.currentThread().interrupt();
+        } catch (RetryException re) {
+            Throwable cause = re.getLastException() != null ? re.getLastException() : re;
+            if (cause instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+                return Optional.empty();
+            }
+            log.warn("下载 qwen-image 图片字节重试 {} 次后失败：{}", re.getRetryCount(), cause.getMessage());
             return Optional.empty();
         } catch (Exception e) {
-            logger.warn("下载 qwen-image 图片字节异常：{}", e.getMessage());
+            log.warn("下载 qwen-image 图片字节异常：{}", e.getMessage());
             return Optional.empty();
         }
+    }
+
+    private <T> T executeWithRetry(String opName, CheckedSupplier<T> action) throws RetryException {
+        return retryTemplate.execute(new Retryable<T>() {
+            @Override
+            public T execute() throws Throwable {
+                return action.get();
+            }
+
+            @Override
+            public String getName() {
+                return opName;
+            }
+        });
+    }
+
+    @FunctionalInterface
+    private interface CheckedSupplier<T> {
+        T get() throws Exception;
     }
 
     private String resolveApiKey(WebAgentProperties.Ppt.Image cfg) {

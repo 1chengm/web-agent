@@ -11,8 +11,7 @@ import jakarta.annotation.PostConstruct;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseCookie;
 import org.springframework.stereotype.Component;
@@ -35,9 +34,9 @@ import java.util.UUID;
  */
 @Component
 @RequiredArgsConstructor
+@Slf4j
 public class JwtUtils {
 
-    private static final Logger logger = LoggerFactory.getLogger(JwtUtils.class);
 
     /**
      * HS256 签名密钥最小字节长度（256 bit）。
@@ -238,7 +237,7 @@ public class JwtUtils {
     private static SecretKey deriveKey(String configuredSecret) {
         String raw = configuredSecret;
         if (raw == null || raw.isBlank()) {
-            logger.warn("未配置 webagent.jwt.secret，当前使用开发环境默认兜底密钥");
+            log.warn("未配置 webagent.jwt.secret，当前使用开发环境默认兜底密钥");
             raw = FALLBACK_DEV_SECRET;
         }
         byte[] keyBytes = raw.getBytes(StandardCharsets.UTF_8);

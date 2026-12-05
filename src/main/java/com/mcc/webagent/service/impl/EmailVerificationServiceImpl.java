@@ -14,8 +14,7 @@ import com.mcc.webagent.model.vo.EmailCodeSendVO;
 import com.mcc.webagent.service.EmailVerificationService;
 import com.mcc.webagent.strategy.mail.MailSenderExecutor;
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -42,9 +41,9 @@ import java.util.regex.Pattern;
  */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class EmailVerificationServiceImpl implements EmailVerificationService {
 
-    private static final Logger logger = LoggerFactory.getLogger(EmailVerificationServiceImpl.class);
 
     private static final DateTimeFormatter DAILY_FORMATTER = DateTimeFormatter.BASIC_ISO_DATE;
     private static final Pattern SIX_DIGIT_PATTERN = Pattern.compile("^\\d{6}$");
@@ -223,7 +222,7 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
         try {
             redis.delete(key);
         } catch (Exception e) {
-            logger.warn("清理 Redis 验证码键失败，key={}, error={}", key, e.getMessage());
+            log.warn("清理 Redis 验证码键失败，key={}, error={}", key, e.getMessage());
         }
     }
 }

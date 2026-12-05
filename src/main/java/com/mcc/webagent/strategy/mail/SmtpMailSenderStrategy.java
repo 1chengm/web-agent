@@ -7,8 +7,7 @@ import com.mcc.webagent.model.dto.MailMessageDTO;
 import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.mail.javamail.JavaMailSenderImpl;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Component;
@@ -27,11 +26,11 @@ import java.util.Properties;
  */
 @Component
 @RequiredArgsConstructor
+@Slf4j
 public class SmtpMailSenderStrategy implements MailSenderStrategy {
 
     public static final String PROVIDER = "smtp";
 
-    private static final Logger logger = LoggerFactory.getLogger(SmtpMailSenderStrategy.class);
 
     private final WebAgentProperties properties;
 
@@ -65,7 +64,7 @@ public class SmtpMailSenderStrategy implements MailSenderStrategy {
         } catch (BusinessException e) {
             throw e;
         } catch (Exception e) {
-            logger.error("SMTP 发送邮件失败，to={}, host={}, port={}, error={}",
+            log.error("SMTP 发送邮件失败，to={}, host={}, port={}, error={}",
                     message.getTo(), smtp.getHost(), smtp.getPort(), e.getMessage());
             throw BusinessException.of(ErrorCodeEnum.MAIL_SEND_FAILED, "SMTP 邮件发送失败，请稍后重试", e);
         }

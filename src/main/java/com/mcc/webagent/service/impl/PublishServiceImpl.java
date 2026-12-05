@@ -28,11 +28,10 @@ import com.mcc.webagent.model.vo.PublishResultVO;
 import com.mcc.webagent.service.PublishService;
 import com.mcc.webagent.strategy.site.SiteLinkStrategy;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
@@ -72,9 +71,9 @@ import java.util.stream.Stream;
  */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class PublishServiceImpl implements PublishService {
 
-    private static final Logger logger = LoggerFactory.getLogger(PublishServiceImpl.class);
     private static final int SHORT_HASH_LENGTH = 12;
     private static final Pattern VERSION_DIR_PATTERN = Pattern.compile("^v([0-9]+)(-src)?$");
 
@@ -364,7 +363,7 @@ public class PublishServiceImpl implements PublishService {
     private boolean uploadIfConfigured(String bucket, String objectKey, byte[] data) {
         ObjectStorageManager storageManager = resolveStorageManager();
         if (storageManager == null) {
-            logger.warn("未配置 ObjectStorageManager，跳过 MinIO 归档上传：{}", objectKey);
+            log.warn("未配置 ObjectStorageManager，跳过 MinIO 归档上传：{}", objectKey);
             return false;
         }
         storageManager.ensureBucket(bucket);
@@ -507,7 +506,7 @@ public class PublishServiceImpl implements PublishService {
             try {
                 evictOldLocalVersions(userId, siteId, currentVersion, maxKeep);
             } catch (Exception e) {
-                logger.warn("本地热缓存回收失败，siteId={}, error={}", siteId, e.getMessage());
+                log.warn("本地热缓存回收失败，siteId={}, error={}", siteId, e.getMessage());
             }
         });
     }

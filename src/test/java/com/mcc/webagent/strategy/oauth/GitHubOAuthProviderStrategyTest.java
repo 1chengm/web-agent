@@ -4,16 +4,19 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.enums.OAuthProviderEnum;
 import com.mcc.webagent.common.exception.BusinessException;
+import com.mcc.webagent.config.ExternalHttpClientConfig;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.model.dto.OAuthUserProfileDTO;
 import com.mcc.webagent.rpc.http.ExternalAvatarHttpClient;
 import com.mcc.webagent.rpc.http.GitHubOAuthHttpClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.retry.RetryTemplate;
 
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -35,6 +38,7 @@ class GitHubOAuthProviderStrategyTest {
 
     private WebAgentProperties properties;
     private HttpClient httpClient;
+    private RetryTemplate retryTemplate;
     private GitHubOAuthProviderStrategy strategy;
 
     @BeforeEach
@@ -46,8 +50,10 @@ class GitHubOAuthProviderStrategyTest {
         properties.getOauth().getGithub().setRedirectUri("https://www.epsilon.beauty/oauth/github/callback");
         ObjectMapper objectMapper = new ObjectMapper();
         httpClient = mock(HttpClient.class);
+        retryTemplate = ExternalHttpClientConfig.buildRetryTemplate(
+                "test-github", 2L, Duration.ofMillis(1), 1.0, Duration.ZERO, Duration.ofMillis(5));
 
-        GitHubOAuthHttpClient gitHubHttpClient = new GitHubOAuthHttpClient(properties, objectMapper, httpClient);
+        GitHubOAuthHttpClient gitHubHttpClient = new GitHubOAuthHttpClient(properties, objectMapper, httpClient, retryTemplate);
         strategy = new GitHubOAuthProviderStrategy(properties, gitHubHttpClient);
     }
 
@@ -141,7 +147,7 @@ class GitHubOAuthProviderStrategyTest {
 
     @Test
     void externalAvatarHttpClientBlocksSsrfAndReturnsEmptyGracefully() throws Exception {
-        ExternalAvatarHttpClient avatarClient = new ExternalAvatarHttpClient(httpClient);
+        ExternalAvatarHttpClient avatarClient = new ExternalAvatarHttpClient(httpClient, retryTemplate);
 
         assertThat(avatarClient.fetchImage("http://avatars.githubusercontent.com/u/1")).isEmpty();
         assertThat(avatarClient.fetchImage("https://localhost/avatar.png")).isEmpty();

@@ -10,9 +10,11 @@ import com.mcc.webagent.model.param.OAuthAuthorizeUrlParam;
 import com.mcc.webagent.model.param.QqTokenExchangeParam;
 import com.mcc.webagent.model.param.QqUserInfoParam;
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.core.retry.RetryException;
+import org.springframework.core.retry.RetryTemplate;
+import org.springframework.core.retry.Retryable;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import org.springframework.web.util.UriComponentsBuilder;
@@ -36,11 +38,10 @@ import java.util.Map;
  * @author web-agent
  * @since 2026-12-05
  */
+@Slf4j
 @Component
 @RequiredArgsConstructor
 public class QqOAuthHttpClient {
-
-    private static final Logger logger = LoggerFactory.getLogger(QqOAuthHttpClient.class);
 
     private static final String AUTHORIZE_ENDPOINT = "https://graph.qq.com/oauth2.0/authorize";
     private static final String TOKEN_ENDPOINT = "https://graph.qq.com/oauth2.0/token";
@@ -56,6 +57,9 @@ public class QqOAuthHttpClient {
 
     @Qualifier("externalHttpClient")
     private final HttpClient httpClient;
+
+    @Qualifier("externalHttpRetryTemplate")
+    private final RetryTemplate retryTemplate;
 
     /**
      * QQ 互联 {@code /oauth2.0/me} 返回的身份标识载体。
@@ -92,9 +96,9 @@ public class QqOAuthHttpClient {
                 .toUriString();
 
         try {
-            HttpResponse<String> response = sendGet(url);
+            HttpResponse<String> response = sendGet("qq-oauth-token", url);
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                logger.warn("QQ 互联换取 access_token 返回非 2xx：status={}", response.statusCode());
+                log.warn("QQ 互联换取 access_token 返回非 2xx：status={}", response.statusCode());
                 throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "QQ 授权换取令牌失败");
             }
             String body = response.body() != null ? response.body().trim() : "";
@@ -115,7 +119,7 @@ public class QqOAuthHttpClient {
             Map<String, String> formParams = parseFormUrlEncoded(body);
             String accessToken = formParams.get("access_token");
             if (!StringUtils.hasText(accessToken)) {
-                logger.warn("QQ 互联 token 响应缺少 access_token");
+                log.warn("QQ 互联 token 响应缺少 access_token");
                 throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "QQ 互联未返回有效访问令牌");
             }
             return accessToken.trim();
@@ -125,7 +129,7 @@ public class QqOAuthHttpClient {
             Thread.currentThread().interrupt();
             throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "QQ 授权请求被中断", ie);
         } catch (Exception e) {
-            logger.error("调用 QQ 互联 access_token 接口异常：{}", e.getMessage());
+            log.error("调用 QQ 互联 access_token 接口异常：{}", e.getMessage());
             throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "连接 QQ 互联授权服务失败，请稍后重试", e);
         }
     }
@@ -143,9 +147,9 @@ public class QqOAuthHttpClient {
         String url = builder.build(true).toUriString();
 
         try {
-            HttpResponse<String> response = sendGet(url);
+            HttpResponse<String> response = sendGet("qq-oauth-me", url);
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                logger.warn("QQ 互联 /oauth2.0/me 返回非 2xx：status={}", response.statusCode());
+                log.warn("QQ 互联 /oauth2.0/me 返回非 2xx：status={}", response.statusCode());
                 throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "获取 QQ 用户身份标识失败");
             }
             JsonNode root = parseQqJsonNode(response.body());
@@ -163,7 +167,7 @@ public class QqOAuthHttpClient {
             Thread.currentThread().interrupt();
             throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "获取 QQ 用户身份标识被中断", ie);
         } catch (Exception e) {
-            logger.error("调用 QQ 互联 /oauth2.0/me 接口异常：{}", e.getMessage());
+            log.error("调用 QQ 互联 /oauth2.0/me 接口异常：{}", e.getMessage());
             throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "获取 QQ 用户身份标识失败", e);
         }
     }
@@ -180,16 +184,16 @@ public class QqOAuthHttpClient {
                 .toUriString();
 
         try {
-            HttpResponse<String> response = sendGet(url);
+            HttpResponse<String> response = sendGet("qq-oauth-userinfo", url);
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                logger.warn("QQ 互联 get_user_info 返回非 2xx：status={}", response.statusCode());
+                log.warn("QQ 互联 get_user_info 返回非 2xx：status={}", response.statusCode());
                 throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "获取 QQ 用户资料失败");
             }
             JsonNode root = parseQqJsonNode(response.body());
             int ret = root.path("ret").asInt(-1);
             if (ret != 0) {
                 String msg = root.path("msg").asText("未知错误");
-                logger.warn("QQ 互联 get_user_info 返回失败：ret={}, msg={}", ret, msg);
+                log.warn("QQ 互联 get_user_info 返回失败：ret={}, msg={}", ret, msg);
                 throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "获取 QQ 用户资料失败：" + msg);
             }
             Map<String, Object> parsed = objectMapper.convertValue(
@@ -202,12 +206,12 @@ public class QqOAuthHttpClient {
             Thread.currentThread().interrupt();
             throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "获取 QQ 用户资料被中断", ie);
         } catch (Exception e) {
-            logger.error("调用 QQ 互联 get_user_info 接口异常：{}", e.getMessage());
+            log.error("调用 QQ 互联 get_user_info 接口异常：{}", e.getMessage());
             throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "获取 QQ 用户资料失败", e);
         }
     }
 
-    private HttpResponse<String> sendGet(String url) throws Exception {
+    private HttpResponse<String> sendGet(String opName, String url) throws Exception {
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(url))
                 .timeout(resolveTimeout())
@@ -215,7 +219,34 @@ public class QqOAuthHttpClient {
                 .header("User-Agent", USER_AGENT)
                 .GET()
                 .build();
-        return httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        try {
+            return retryTemplate.execute(new Retryable<HttpResponse<String>>() {
+                @Override
+                public HttpResponse<String> execute() throws Throwable {
+                    HttpResponse<String> resp = httpClient.send(
+                            request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                    if (RetryableExternalHttpException.isRetryableStatus(resp.statusCode())) {
+                        throw new RetryableExternalHttpException(
+                                resp.statusCode(), opName + " 返回可重试状态码 " + resp.statusCode());
+                    }
+                    return resp;
+                }
+
+                @Override
+                public String getName() {
+                    return opName;
+                }
+            });
+        } catch (RetryException re) {
+            Throwable last = re.getLastException();
+            if (last instanceof InterruptedException ie) {
+                throw ie;
+            }
+            if (last instanceof Exception ex) {
+                throw ex;
+            }
+            throw re;
+        }
     }
 
     private JsonNode parseQqJsonNode(String rawBody) throws Exception {
@@ -247,7 +278,7 @@ public class QqOAuthHttpClient {
             String error = root.path("error").asText("");
             if (StringUtils.hasText(error)) {
                 String desc = root.path("error_description").asText(error);
-                logger.warn("QQ 互联接口返回错误：error={}, desc={}", error, desc);
+                log.warn("QQ 互联接口返回错误：error={}, desc={}", error, desc);
                 throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, fallbackPrefix + "：" + desc);
             }
         }

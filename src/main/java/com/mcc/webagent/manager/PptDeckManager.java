@@ -42,8 +42,6 @@ public class PptDeckManager {
 
     public static final String PPTX_CONTENT_TYPE =
             "application/vnd.openxmlformats-officedocument.presentationml.presentation";
-    private static final String JSONB_TYPE_HANDLER_MAPPING =
-            "typeHandler=com.mcc.webagent.config.PgJsonbTypeHandler";
     private static final int MAX_ERROR_MSG_LENGTH = 500;
 
     private final PptDeckMapper pptDeckMapper;
@@ -169,19 +167,21 @@ public class PptDeckManager {
             existing.setRevision(nextRev);
             existing.setUpdatedAt(now);
 
-            pptDeckMapper.update(null, new LambdaUpdateWrapper<PptDeckPO>()
+            PptDeckPO patch = new PptDeckPO();
+            patch.setArtifactId(existing.getArtifactId());
+            patch.setTitle(existing.getTitle());
+            patch.setThemeId(existing.getThemeId());
+            patch.setStatus(existing.getStatus());
+            patch.setStage(existing.getStage());
+            patch.setOutlineJson(outline);
+            patch.setSlidesJson(Collections.emptyList());
+            patch.setSourceSummary(effectiveSources);
+            patch.setRevision(nextRev);
+            patch.setUpdatedAt(now);
+
+            pptDeckMapper.update(patch, new LambdaUpdateWrapper<PptDeckPO>()
                     .eq(PptDeckPO::getId, existing.getId())
-                    .set(PptDeckPO::getArtifactId, existing.getArtifactId())
-                    .set(PptDeckPO::getTitle, existing.getTitle())
-                    .set(PptDeckPO::getThemeId, existing.getThemeId())
-                    .set(PptDeckPO::getStatus, existing.getStatus())
-                    .set(PptDeckPO::getStage, existing.getStage())
-                    .set(PptDeckPO::getErrorMsg, null)
-                    .set(PptDeckPO::getOutlineJson, outline, JSONB_TYPE_HANDLER_MAPPING)
-                    .set(PptDeckPO::getSlidesJson, Collections.emptyList(), JSONB_TYPE_HANDLER_MAPPING)
-                    .set(PptDeckPO::getSourceSummary, effectiveSources, JSONB_TYPE_HANDLER_MAPPING)
-                    .set(PptDeckPO::getRevision, nextRev)
-                    .set(PptDeckPO::getUpdatedAt, now));
+                    .set(PptDeckPO::getErrorMsg, null));
 
             updateArtifactOutlineMeta(existing);
             return existing;
@@ -218,10 +218,11 @@ public class PptDeckManager {
         meta.put("stage", "outline");
         meta.put("themeId", deck.getThemeId());
         meta.put("revision", deck.getRevision());
-        artifactMapper.update(null, new LambdaUpdateWrapper<ArtifactPO>()
-                .eq(ArtifactPO::getId, deck.getArtifactId())
-                .set(ArtifactPO::getTitle, deck.getTitle())
-                .set(ArtifactPO::getMeta, meta, JSONB_TYPE_HANDLER_MAPPING));
+        ArtifactPO patch = new ArtifactPO();
+        patch.setId(deck.getArtifactId());
+        patch.setTitle(deck.getTitle());
+        patch.setMeta(meta);
+        artifactMapper.updateById(patch);
     }
 
     public void updateOutlineOnly(PptDeckPO deck, String nextTitle, String nextThemeId, PptOutlineDTO outline) {
@@ -233,13 +234,14 @@ public class PptDeckManager {
         deck.setRevision(nextRev);
         deck.setUpdatedAt(now);
 
-        pptDeckMapper.update(null, new LambdaUpdateWrapper<PptDeckPO>()
-                .eq(PptDeckPO::getId, deck.getId())
-                .set(PptDeckPO::getTitle, nextTitle)
-                .set(PptDeckPO::getThemeId, nextThemeId)
-                .set(PptDeckPO::getOutlineJson, outline, JSONB_TYPE_HANDLER_MAPPING)
-                .set(PptDeckPO::getRevision, nextRev)
-                .set(PptDeckPO::getUpdatedAt, now));
+        PptDeckPO patch = new PptDeckPO();
+        patch.setId(deck.getId());
+        patch.setTitle(nextTitle);
+        patch.setThemeId(nextThemeId);
+        patch.setOutlineJson(outline);
+        patch.setRevision(nextRev);
+        patch.setUpdatedAt(now);
+        pptDeckMapper.updateById(patch);
     }
 
     public void markRunningStage(PptDeckPO deck, PptStageEnum stage) {
@@ -270,10 +272,11 @@ public class PptDeckManager {
         OffsetDateTime now = OffsetDateTime.now();
         deck.setSlidesJson(slides);
         deck.setUpdatedAt(now);
-        pptDeckMapper.update(null, new LambdaUpdateWrapper<PptDeckPO>()
-                .eq(PptDeckPO::getId, deck.getId())
-                .set(PptDeckPO::getSlidesJson, slides, JSONB_TYPE_HANDLER_MAPPING)
-                .set(PptDeckPO::getUpdatedAt, now));
+        PptDeckPO patch = new PptDeckPO();
+        patch.setId(deck.getId());
+        patch.setSlidesJson(slides);
+        patch.setUpdatedAt(now);
+        pptDeckMapper.updateById(patch);
     }
 
     public void saveDraftSlidesOnly(PptDeckPO deck, List<PptSlideDTO> slides) {
@@ -282,11 +285,12 @@ public class PptDeckManager {
         deck.setSlidesJson(slides);
         deck.setRevision(nextRev);
         deck.setUpdatedAt(now);
-        pptDeckMapper.update(null, new LambdaUpdateWrapper<PptDeckPO>()
-                .eq(PptDeckPO::getId, deck.getId())
-                .set(PptDeckPO::getSlidesJson, slides, JSONB_TYPE_HANDLER_MAPPING)
-                .set(PptDeckPO::getRevision, nextRev)
-                .set(PptDeckPO::getUpdatedAt, now));
+        PptDeckPO patch = new PptDeckPO();
+        patch.setId(deck.getId());
+        patch.setSlidesJson(slides);
+        patch.setRevision(nextRev);
+        patch.setUpdatedAt(now);
+        pptDeckMapper.updateById(patch);
     }
 
     public void saveThemeOnly(PptDeckPO deck, String themeId) {
@@ -309,13 +313,14 @@ public class PptDeckManager {
         deck.setErrorMsg(null);
         deck.setSlidesJson(slides);
         deck.setUpdatedAt(pauseTs);
-        pptDeckMapper.update(null, new LambdaUpdateWrapper<PptDeckPO>()
+        PptDeckPO patch = new PptDeckPO();
+        patch.setStatus(PptDeckStatusEnum.PAUSED.getCode());
+        patch.setStage(stage.getCode());
+        patch.setSlidesJson(slides);
+        patch.setUpdatedAt(pauseTs);
+        pptDeckMapper.update(patch, new LambdaUpdateWrapper<PptDeckPO>()
                 .eq(PptDeckPO::getId, deck.getId())
-                .set(PptDeckPO::getStatus, PptDeckStatusEnum.PAUSED.getCode())
-                .set(PptDeckPO::getStage, stage.getCode())
-                .set(PptDeckPO::getErrorMsg, null)
-                .set(PptDeckPO::getSlidesJson, slides, JSONB_TYPE_HANDLER_MAPPING)
-                .set(PptDeckPO::getUpdatedAt, pauseTs));
+                .set(PptDeckPO::getErrorMsg, null));
     }
 
     /**
@@ -342,17 +347,18 @@ public class PptDeckManager {
         artifactMeta.put("themeId", themeId);
         artifactMeta.put("stage", "ready");
 
-        artifactMapper.update(null, new LambdaUpdateWrapper<ArtifactPO>()
-                .eq(ArtifactPO::getId, deck.getArtifactId())
-                .set(ArtifactPO::getStatus, ArtifactStatusEnum.READY.getDbCode())
-                .set(ArtifactPO::getTitle, deck.getTitle())
-                .set(ArtifactPO::getBucket, bucket)
-                .set(ArtifactPO::getObjectKey, objectKey)
-                .set(ArtifactPO::getFilename, buildPptxFilename(deck.getTitle()))
-                .set(ArtifactPO::getContentType, PPTX_CONTENT_TYPE)
-                .set(ArtifactPO::getSizeBytes, (long) pptxBytes.length)
-                .set(ArtifactPO::getSha256, sha256)
-                .set(ArtifactPO::getMeta, artifactMeta, JSONB_TYPE_HANDLER_MAPPING));
+        ArtifactPO artifactPatch = new ArtifactPO();
+        artifactPatch.setId(deck.getArtifactId());
+        artifactPatch.setStatus(ArtifactStatusEnum.READY.getDbCode());
+        artifactPatch.setTitle(deck.getTitle());
+        artifactPatch.setBucket(bucket);
+        artifactPatch.setObjectKey(objectKey);
+        artifactPatch.setFilename(buildPptxFilename(deck.getTitle()));
+        artifactPatch.setContentType(PPTX_CONTENT_TYPE);
+        artifactPatch.setSizeBytes((long) pptxBytes.length);
+        artifactPatch.setSha256(sha256);
+        artifactPatch.setMeta(artifactMeta);
+        artifactMapper.updateById(artifactPatch);
 
         OffsetDateTime now = OffsetDateTime.now();
         deck.setStatus(PptDeckStatusEnum.READY.getCode());
@@ -363,15 +369,16 @@ public class PptDeckManager {
         deck.setRevision(nextRev);
         deck.setUpdatedAt(now);
 
-        pptDeckMapper.update(null, new LambdaUpdateWrapper<PptDeckPO>()
+        PptDeckPO deckPatch = new PptDeckPO();
+        deckPatch.setStatus(PptDeckStatusEnum.READY.getCode());
+        deckPatch.setStage(PptStageEnum.RENDER.getCode());
+        deckPatch.setThemeId(themeId);
+        deckPatch.setSlidesJson(slides);
+        deckPatch.setRevision(nextRev);
+        deckPatch.setUpdatedAt(now);
+        pptDeckMapper.update(deckPatch, new LambdaUpdateWrapper<PptDeckPO>()
                 .eq(PptDeckPO::getId, deck.getId())
-                .set(PptDeckPO::getStatus, PptDeckStatusEnum.READY.getCode())
-                .set(PptDeckPO::getStage, PptStageEnum.RENDER.getCode())
-                .set(PptDeckPO::getErrorMsg, null)
-                .set(PptDeckPO::getThemeId, themeId)
-                .set(PptDeckPO::getSlidesJson, slides, JSONB_TYPE_HANDLER_MAPPING)
-                .set(PptDeckPO::getRevision, nextRev)
-                .set(PptDeckPO::getUpdatedAt, now));
+                .set(PptDeckPO::getErrorMsg, null));
     }
 
     /**

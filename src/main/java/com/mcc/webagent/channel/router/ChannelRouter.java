@@ -20,8 +20,7 @@ import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.model.GenerateOptions;
 import io.agentscope.core.model.Model;
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
@@ -51,9 +50,9 @@ import java.util.regex.Pattern;
  */
 @Component
 @RequiredArgsConstructor
+@Slf4j
 public class ChannelRouter {
 
-    private static final Logger logger = LoggerFactory.getLogger(ChannelRouter.class);
 
     private static final int OUTLINE_STICKY_MINUTES = 15;
     private static final int SHORT_PUBLISH_INTENT_MAX_CHARS = 12;
@@ -229,7 +228,7 @@ public class ChannelRouter {
             Map<Integer, ChannelTaskPO> tasksBySeq) {
         String slotName = resolveRouterSlot(routerCfg);
         if (slotName == null) {
-            logger.warn("未找到可用 IM Router 模型槽位，降级 DIRECT_CHAT");
+            log.warn("未找到可用 IM Router 模型槽位，降级 DIRECT_CHAT");
             return ChannelRouteDecision.directChat(userText);
         }
 
@@ -261,7 +260,7 @@ public class ChannelRouter {
                     .blockLast(Duration.ofSeconds(timeoutSec + 1L));
             rawOutput = sb.toString();
         } catch (Exception e) {
-            logger.warn("IM Slow Path Router 调用异常或超时（降级 DIRECT_CHAT）：slot={}, error={}", slotName, e.getMessage());
+            log.warn("IM Slow Path Router 调用异常或超时（降级 DIRECT_CHAT）：slot={}, error={}", slotName, e.getMessage());
             return ChannelRouteDecision.directChat(userText);
         }
         return parseAndGuard(rawOutput, userText, tasksBySeq);
@@ -294,14 +293,14 @@ public class ChannelRouter {
     private ChannelRouteDecision parseAndGuard(String rawOutput, String userText, Map<Integer, ChannelTaskPO> tasksBySeq) {
         String jsonText = extractJsonPayload(rawOutput);
         if (jsonText == null) {
-            logger.warn("IM Slow Path Router 返回非 JSON 文本，降级 DIRECT_CHAT");
+            log.warn("IM Slow Path Router 返回非 JSON 文本，降级 DIRECT_CHAT");
             return ChannelRouteDecision.directChat(userText);
         }
         JsonNode root;
         try {
             root = jackson2.readTree(jsonText);
         } catch (Exception e) {
-            logger.warn("IM Slow Path Router JSON 解析失败（降级 DIRECT_CHAT）：{}", e.getMessage());
+            log.warn("IM Slow Path Router JSON 解析失败（降级 DIRECT_CHAT）：{}", e.getMessage());
             return ChannelRouteDecision.directChat(userText);
         }
         if (root == null || !root.isObject()) {

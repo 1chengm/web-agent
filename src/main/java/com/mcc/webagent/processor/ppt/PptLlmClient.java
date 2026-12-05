@@ -22,8 +22,7 @@ import io.agentscope.core.model.ChatUsage;
 import io.agentscope.core.model.GenerateOptions;
 import io.agentscope.core.model.Model;
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
@@ -44,9 +43,9 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 @Component
 @RequiredArgsConstructor
+@Slf4j
 public class PptLlmClient {
 
-    private static final Logger logger = LoggerFactory.getLogger(PptLlmClient.class);
 
     private final ModelFactory modelFactory;
     private final WebAgentProperties properties;
@@ -138,7 +137,7 @@ public class PptLlmClient {
             }
         }
 
-        logger.warn("第 {} 页经 {} 轮自纠仍未通过质检，自动降级为 FALLBACK 安全版式：{}",
+        log.warn("第 {} 页经 {} 轮自纠仍未通过质检，自动降级为 FALLBACK 安全版式：{}",
                 item.getPageIndex(), maxRepairs, lastIssues);
         return PptJsonUtils.buildFallbackSlide(item.getPageIndex(), item.getTitle(), item.getKeyPoints());
     }

@@ -47,8 +47,7 @@ import com.mcc.webagent.model.vo.SiteVO;
 import com.mcc.webagent.service.ConversationService;
 import com.mcc.webagent.service.SiteService;
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
@@ -73,9 +72,9 @@ import java.util.UUID;
  */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class ConversationServiceImpl implements ConversationService {
 
-    private static final Logger logger = LoggerFactory.getLogger(ConversationServiceImpl.class);
 
     private final ChatConversationMapper conversationMapper;
     private final ChatMessageMapper messageMapper;
@@ -345,7 +344,7 @@ public class ConversationServiceImpl implements ConversationService {
         if (updated == 0) {
             throw BusinessException.notFound("会话不存在：" + conversationId);
         }
-        logger.info("Soft-deleted conversation: conversationId={}, userId={}", conversationId, userId);
+        log.info("Soft-deleted conversation: conversationId={}, userId={}", conversationId, userId);
     }
 
     @Override

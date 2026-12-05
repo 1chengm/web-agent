@@ -1,12 +1,15 @@
 package com.mcc.webagent.rpc.http;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mcc.webagent.config.ExternalHttpClientConfig;
 import com.mcc.webagent.config.WebAgentProperties;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.retry.RetryTemplate;
 
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -22,6 +25,8 @@ import static org.mockito.Mockito.*;
 class QqBotHttpClientTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
+    private final RetryTemplate retryTemplate = ExternalHttpClientConfig.buildRetryTemplate(
+            "test-qq-bot", 2L, Duration.ofMillis(1), 1.0, Duration.ZERO, Duration.ofMillis(5));
 
     @Test
     @SuppressWarnings("unchecked")
@@ -50,7 +55,7 @@ class QqBotHttpClientTest {
         when(mockHttp.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
                 .thenReturn(tokenResp1, gateway401, tokenResp2, gatewayOk);
 
-        QqBotHttpClient client = new QqBotHttpClient(props, mockHttp, objectMapper);
+        QqBotHttpClient client = new QqBotHttpClient(props, mockHttp, objectMapper, retryTemplate);
 
         // 连续两次 getAppAccessToken 命中内存缓存，仅发 1 次 HTTP
         assertEquals("tok-v1", client.getAppAccessToken());
@@ -67,7 +72,7 @@ class QqBotHttpClientTest {
     void nextMsgSeqShouldIncrementPerMsgIdAndDefaultOneForBlank() {
         WebAgentProperties props = new WebAgentProperties();
         HttpClient mockHttp = mock(HttpClient.class);
-        QqBotHttpClient client = new QqBotHttpClient(props, mockHttp, objectMapper);
+        QqBotHttpClient client = new QqBotHttpClient(props, mockHttp, objectMapper, retryTemplate);
 
         assertEquals(1, client.nextMsgSeq(null));
         assertEquals(1, client.nextMsgSeq("  "));

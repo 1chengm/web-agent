@@ -21,8 +21,7 @@ import com.mcc.webagent.model.po.UserRolePO;
 import com.mcc.webagent.model.vo.OAuthBindingVO;
 import com.mcc.webagent.model.vo.UserVO;
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -42,9 +41,9 @@ import java.util.Objects;
  */
 @Component
 @RequiredArgsConstructor
+@Slf4j
 public class UserAccountManager {
 
-    private static final Logger logger = LoggerFactory.getLogger(UserAccountManager.class);
 
     private final UserMapper userMapper;
 
@@ -112,7 +111,7 @@ public class UserAccountManager {
                 .eq(RolePO::getCode, RoleCodeEnum.USER.getCode())
                 .eq(RolePO::getStatus, UserStatusEnum.NORMAL.getCode()));
         if (userRole == null || userRole.getId() == null) {
-            logger.warn("未查询到默认 USER 角色，跳过角色分配，userId={}", userId);
+            log.warn("未查询到默认 USER 角色，跳过角色分配，userId={}", userId);
             return;
         }
         OffsetDateTime now = OffsetDateTime.now();

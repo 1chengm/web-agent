@@ -9,8 +9,7 @@ import com.mcc.webagent.common.enums.SseEventTypeEnum;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.service.TurnEventService;
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.domain.Range;
@@ -39,6 +38,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * {@link TurnEventService} 默认实现：Redis Stream（{@code turn:events:{id}}，MAXLEN ~20000，TTL 1h）
@@ -47,11 +47,11 @@ import java.util.concurrent.atomic.AtomicInteger;
  * @author mcc
  * @since 2026-11-24
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class TurnEventServiceImpl implements TurnEventService {
 
-    private static final Logger logger = LoggerFactory.getLogger(TurnEventServiceImpl.class);
     private static final String FIELD_SEQ = "seq";
     private static final String FIELD_TYPE = "type";
     private static final String FIELD_PAYLOAD = "payload";
@@ -76,6 +76,7 @@ public class TurnEventServiceImpl implements TurnEventService {
      * 聚合为单条 Redis Stream 记录与 SSE 帧，降低高频 Token 写入放大；遇控制帧、订阅或轮次结束立即刷出。
      */
     private static final class DeltaCoalescer {
+        final ReentrantLock lock = new ReentrantLock();
         SseEventTypeEnum pendingType;
         String pendingSource;
         final StringBuilder pendingText = new StringBuilder(256);
@@ -96,6 +97,7 @@ public class TurnEventServiceImpl implements TurnEventService {
     }
 
     private static final class Subscriber {
+        final ReentrantLock lock = new ReentrantLock();
         final SseEmitter emitter;
         final Queue<SerializedFrame> pendingDuringReplay = new ConcurrentLinkedQueue<>();
         final AtomicBoolean replaying = new AtomicBoolean(true);
@@ -109,26 +111,31 @@ public class TurnEventServiceImpl implements TurnEventService {
             this.lastSentSeq = afterSeq;
         }
 
-        synchronized boolean deliver(SerializedFrame frame) {
-            if (closed.get()) {
-                return false;
-            }
-            if (frame.seq() <= lastSentSeq) {
-                return true;
-            }
+        boolean deliver(SerializedFrame frame) {
+            lock.lock();
             try {
-                emitter.send(SseEmitter.event()
-                        .id(String.valueOf(frame.seq()))
-                        .name(frame.type())
-                        .data(frame.payloadJson(), MediaType.TEXT_PLAIN));
-                lastSentSeq = frame.seq();
-                if (SseEventTypeEnum.TURN_END.matches(frame.type())) {
-                    closeCleanly();
+                if (closed.get()) {
+                    return false;
                 }
-                return true;
-            } catch (IOException | IllegalStateException e) {
-                closeQuietly();
-                return false;
+                if (frame.seq() <= lastSentSeq) {
+                    return true;
+                }
+                try {
+                    emitter.send(SseEmitter.event()
+                            .id(String.valueOf(frame.seq()))
+                            .name(frame.type())
+                            .data(frame.payloadJson(), MediaType.TEXT_PLAIN));
+                    lastSentSeq = frame.seq();
+                    if (SseEventTypeEnum.TURN_END.matches(frame.type())) {
+                        closeCleanly();
+                    }
+                    return true;
+                } catch (IOException | IllegalStateException e) {
+                    closeQuietly();
+                    return false;
+                }
+            } finally {
+                lock.unlock();
             }
         }
 
@@ -147,7 +154,8 @@ public class TurnEventServiceImpl implements TurnEventService {
             if (closed.get()) {
                 return;
             }
-            synchronized (this) {
+            lock.lock();
+            try {
                 if (closed.get()) {
                     return;
                 }
@@ -156,6 +164,8 @@ public class TurnEventServiceImpl implements TurnEventService {
                 } catch (IOException | IllegalStateException e) {
                     closeQuietly();
                 }
+            } finally {
+                lock.unlock();
             }
         }
 
@@ -188,7 +198,8 @@ public class TurnEventServiceImpl implements TurnEventService {
     public int publish(Long turnId, SseEventTypeEnum eventType, Map<String, Object> data) {
         long windowMs = resolveCoalesceWindowMs();
         DeltaCoalescer coalescer = coalescers.computeIfAbsent(turnId, k -> new DeltaCoalescer());
-        synchronized (coalescer) {
+        coalescer.lock.lock();
+        try {
             if (windowMs > 0 && isCoalesceableDelta(eventType) && !coalescer.closed && data != null) {
                 String text = extractString(data, "text");
                 if (text != null && !text.isEmpty()) {
@@ -219,6 +230,8 @@ public class TurnEventServiceImpl implements TurnEventService {
                 flushLocked(turnId, coalescer);
             }
             return emitFrameNow(turnId, eventType, data);
+        } finally {
+            coalescer.lock.unlock();
         }
     }
 
@@ -226,24 +239,30 @@ public class TurnEventServiceImpl implements TurnEventService {
     public void completeTurn(Long turnId) {
         DeltaCoalescer coalescer = coalescers.remove(turnId);
         if (coalescer != null) {
-            synchronized (coalescer) {
+            coalescer.lock.lock();
+            try {
                 coalescer.closed = true;
                 if (coalescer.hasPending()) {
                     flushLocked(turnId, coalescer);
                 } else {
                     coalescer.cancelTimer();
                 }
+            } finally {
+                coalescer.lock.unlock();
             }
         }
         CopyOnWriteArrayList<Subscriber> subs = subscribers.remove(turnId);
         if (subs != null) {
             for (Subscriber sub : subs) {
-                synchronized (sub) {
+                sub.lock.lock();
+                try {
                     if (sub.replaying.get()) {
                         sub.completeAfterReplay.set(true);
                     } else {
                         sub.closeCleanly();
                     }
+                } finally {
+                    sub.lock.unlock();
                 }
             }
         }
@@ -302,7 +321,8 @@ public class TurnEventServiceImpl implements TurnEventService {
     }
 
     private void drainReplayBufferAndSwitchLive(Subscriber subscriber, CopyOnWriteArrayList<Subscriber> list) {
-        synchronized (subscriber) {
+        subscriber.lock.lock();
+        try {
             SerializedFrame buffered;
             while ((buffered = subscriber.pendingDuringReplay.poll()) != null) {
                 if (!subscriber.deliver(buffered)) {
@@ -314,6 +334,8 @@ public class TurnEventServiceImpl implements TurnEventService {
             if (subscriber.completeAfterReplay.get() && !subscriber.closed.get()) {
                 subscriber.closeCleanly();
             }
+        } finally {
+            subscriber.lock.unlock();
         }
         if (subscriber.closed.get()) {
             list.remove(subscriber);
@@ -403,16 +425,20 @@ public class TurnEventServiceImpl implements TurnEventService {
     private void flushPendingDelta(Long turnId) {
         DeltaCoalescer coalescer = coalescers.get(turnId);
         if (coalescer != null) {
-            synchronized (coalescer) {
+            coalescer.lock.lock();
+            try {
                 if (coalescer.hasPending()) {
                     flushLocked(turnId, coalescer);
                 }
+            } finally {
+                coalescer.lock.unlock();
             }
         }
     }
 
     private void flushIfPending(Long turnId, DeltaCoalescer coalescer, long expectedGen) {
-        synchronized (coalescer) {
+        coalescer.lock.lock();
+        try {
             if (coalescer.generation != expectedGen) {
                 return;
             }
@@ -420,6 +446,8 @@ public class TurnEventServiceImpl implements TurnEventService {
             if (coalescer.hasPending()) {
                 flushLocked(turnId, coalescer);
             }
+        } finally {
+            coalescer.lock.unlock();
         }
     }
 
@@ -464,7 +492,7 @@ public class TurnEventServiceImpl implements TurnEventService {
         try {
             return jackson2.writeValueAsString(data != null ? data : Collections.emptyMap());
         } catch (Exception e) {
-            logger.error("序列化 SSE 帧数据失败：{}", e.getMessage(), e);
+            log.error("序列化 SSE 帧数据失败：{}", e.getMessage(), e);
             return "{}";
         }
     }

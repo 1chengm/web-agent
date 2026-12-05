@@ -16,8 +16,7 @@ import com.mcc.webagent.service.PublishService;
 import com.mcc.webagent.service.SiteCodeService;
 import com.mcc.webagent.service.SiteService;
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
@@ -44,9 +43,9 @@ import java.util.stream.Stream;
  */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class SiteCodeServiceImpl implements SiteCodeService {
 
-    private static final Logger logger = LoggerFactory.getLogger(SiteCodeServiceImpl.class);
 
     private static final Pattern INVALID_FILENAME_CHARS_PATTERN = Pattern.compile("[\\\\/:*?\"<>|\\s]+");
     private static final Pattern MULTI_HYPHEN_PATTERN = Pattern.compile("-{2,}");
@@ -251,7 +250,7 @@ public class SiteCodeServiceImpl implements SiteCodeService {
                 return Optional.of(in.readAllBytes());
             }
         } catch (BusinessException | IOException e) {
-            logger.warn("读取对象存储缓存源码 ZIP 失败，回退重新打包，objectKey={}, err={}",
+            log.warn("读取对象存储缓存源码 ZIP 失败，回退重新打包，objectKey={}, err={}",
                     objectKey, e.getMessage());
             return Optional.empty();
         }
@@ -266,10 +265,10 @@ public class SiteCodeServiceImpl implements SiteCodeService {
         try {
             storageManager.ensureBucket(bucket);
             storageManager.putBytes(bucket, objectKey, zipBytes, SiteConstant.ZIP_CONTENT_TYPE);
-            logger.info("已上传 Vue 源码 ZIP 到对象存储，bucket={}, objectKey={}, sizeBytes={}",
+            log.info("已上传 Vue 源码 ZIP 到对象存储，bucket={}, objectKey={}, sizeBytes={}",
                     bucket, objectKey, zipBytes.length);
         } catch (BusinessException e) {
-            logger.warn("上传源码 ZIP 到对象存储失败（仍返回本次压缩包），objectKey={}, err={}",
+            log.warn("上传源码 ZIP 到对象存储失败（仍返回本次压缩包），objectKey={}, err={}",
                     objectKey, e.getMessage());
         }
     }

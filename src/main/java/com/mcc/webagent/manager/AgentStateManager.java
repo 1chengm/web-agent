@@ -11,8 +11,7 @@ import io.agentscope.core.state.AgentState;
 import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.harness.agent.DistributedStore;
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
@@ -33,9 +32,9 @@ import java.util.Optional;
  */
 @Component
 @RequiredArgsConstructor
+@Slf4j
 public class AgentStateManager {
 
-    private static final Logger logger = LoggerFactory.getLogger(AgentStateManager.class);
     static final String AGENT_STATE_KEY = "agent_state";
 
     private final ObjectProvider<DistributedStore> distributedStoreProvider;
@@ -67,7 +66,7 @@ public class AgentStateManager {
                     .map(List::size)
                     .orElse(0);
         } catch (Exception e) {
-            logger.warn("读取 AgentState 上下文水位失败，agentUserKey={}, sessionId={}, error={}",
+            log.warn("读取 AgentState 上下文水位失败，agentUserKey={}, sessionId={}, error={}",
                     agentUserKey, sessionId, e.getMessage());
             return 0;
         }

@@ -4,8 +4,7 @@ import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.model.param.ResendMailParam;
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -27,9 +26,9 @@ import java.util.Map;
  */
 @Component
 @RequiredArgsConstructor
+@Slf4j
 public class ResendMailHttpClient {
 
-    private static final Logger logger = LoggerFactory.getLogger(ResendMailHttpClient.class);
 
     @Qualifier("externalRestClient")
     private final RestClient restClient;
@@ -59,14 +58,14 @@ public class ResendMailHttpClient {
                     .retrieve()
                     .toEntity(String.class);
             if (!response.getStatusCode().is2xxSuccessful()) {
-                logger.error("Resend 返回非 2xx 响应，status={}, body={}",
+                log.error("Resend 返回非 2xx 响应，status={}, body={}",
                         response.getStatusCode().value(), response.getBody());
                 throw BusinessException.of(ErrorCodeEnum.MAIL_SEND_FAILED, "Resend 邮件发送失败");
             }
         } catch (BusinessException e) {
             throw e;
         } catch (Exception e) {
-            logger.error("调用 Resend 发信 API 失败，to={}, error={}", param.getTo(), e.getMessage());
+            log.error("调用 Resend 发信 API 失败，to={}, error={}", param.getTo(), e.getMessage());
             throw BusinessException.of(ErrorCodeEnum.MAIL_SEND_FAILED, "Resend 邮件发送失败，请稍后重试", e);
         }
     }

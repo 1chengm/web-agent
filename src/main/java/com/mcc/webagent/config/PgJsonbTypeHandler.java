@@ -17,6 +17,11 @@ import java.sql.Types;
  */
 public class PgJsonbTypeHandler extends JacksonTypeHandler {
 
+    /**
+     * 当极少数场景必须通过 {@code Wrapper.set(..., mapping)} 将 JSONB 字段显式置空时使用的类型安全映射串。
+     */
+    public static final String MAPPING = "typeHandler=" + PgJsonbTypeHandler.class.getName();
+
     public PgJsonbTypeHandler(Class<?> type) {
         super(type);
     }

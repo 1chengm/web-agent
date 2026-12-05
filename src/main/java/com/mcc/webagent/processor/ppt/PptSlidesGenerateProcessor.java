@@ -9,8 +9,7 @@ import com.mcc.webagent.model.dto.PptOutlineDTO;
 import com.mcc.webagent.model.dto.PptSlideDTO;
 import com.mcc.webagent.model.po.PptDeckPO;
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -34,9 +33,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 @Component
 @RequiredArgsConstructor
+@Slf4j
 public class PptSlidesGenerateProcessor implements PptPipelineProcessor {
 
-    private static final Logger logger = LoggerFactory.getLogger(PptSlidesGenerateProcessor.class);
 
     private final PptDeckManager pptDeckManager;
     private final PptLlmClient pptLlmClient;
@@ -138,7 +137,7 @@ public class PptSlidesGenerateProcessor implements PptPipelineProcessor {
                     try {
                         f.get();
                     } catch (Exception e) {
-                        logger.warn("单页生成虚拟线程执行异常（已兜底处理）：{}", e.getMessage());
+                        log.warn("单页生成虚拟线程执行异常（已兜底处理）：{}", e.getMessage());
                     }
                 }
             }

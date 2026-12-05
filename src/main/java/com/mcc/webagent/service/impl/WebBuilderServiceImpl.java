@@ -46,8 +46,7 @@ import io.agentscope.harness.agent.sandbox.SandboxContext;
 import io.agentscope.harness.agent.sandbox.SandboxManager;
 import io.agentscope.harness.agent.sandbox.SessionSandboxStateStore;
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
@@ -69,9 +68,9 @@ import java.util.Map;
  */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class WebBuilderServiceImpl implements WebBuilderService {
 
-    private static final Logger logger = LoggerFactory.getLogger(WebBuilderServiceImpl.class);
     private static final int EVICTION_MAX_RESULT_CHARS = 12_000;
     private static final int EVICTION_PREVIEW_CHARS = 4_000;
     private static final int PACK_TIMEOUT_SECONDS = 60;
@@ -108,7 +107,7 @@ public class WebBuilderServiceImpl implements WebBuilderService {
             return runInsideSandbox(ctx, instruction, title, distributedStore);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            logger.warn("构建轮次被中断，siteId={}, turnId={}", ctx.getSiteId(), ctx.getTurnId());
+            log.warn("构建轮次被中断，siteId={}, turnId={}", ctx.getSiteId(), ctx.getTurnId());
             emitFailedArtifact(ctx, title, "构建被中断（可能是工具执行超时或用户停止）");
             return toJson(Map.of(
                     "success", Boolean.FALSE,
@@ -125,7 +124,7 @@ public class WebBuilderServiceImpl implements WebBuilderService {
                     "success", Boolean.FALSE,
                     "error", be.getMessage() != null ? be.getMessage() : "Build failed"));
         } catch (Exception e) {
-            logger.error("构建沙箱执行失败，siteId={}, turnId={}, error={}",
+            log.error("构建沙箱执行失败，siteId={}, turnId={}, error={}",
                     ctx.getSiteId(), ctx.getTurnId(), e.getMessage(), e);
             emitFailedArtifact(ctx, title, e.getMessage());
             return toJson(Map.of(
@@ -401,7 +400,7 @@ public class WebBuilderServiceImpl implements WebBuilderService {
                         "rm -rf /workspace/node_modules /workspace/dist /tmp/dist.tar.gz /tmp/src.tar.gz",
                         CLEANUP_TIMEOUT_SECONDS);
             } catch (Exception e) {
-                logger.warn("快照前清理工作区失败，siteId={}, error={}", ctx.getSiteId(), e.getMessage());
+                log.warn("快照前清理工作区失败，siteId={}, error={}", ctx.getSiteId(), e.getMessage());
             }
             pinnedFs.clearSandboxIfCurrent(sandbox);
         }
@@ -411,19 +410,19 @@ public class WebBuilderServiceImpl implements WebBuilderService {
         try {
             sandboxManager.release(acquireResult);
         } catch (Exception e) {
-            logger.warn("释放沙箱容器失败，siteId={}, error={}", ctx.getSiteId(), e.getMessage());
+            log.warn("释放沙箱容器失败，siteId={}, error={}", ctx.getSiteId(), e.getMessage());
         }
         try {
             sandboxManager.persistState(acquireResult, sandboxContext, builderCtx);
         } catch (Exception e) {
-            logger.warn("持久化沙箱快照状态失败，siteId={}, error={}", ctx.getSiteId(), e.getMessage());
+            log.warn("持久化沙箱快照状态失败，siteId={}, error={}", ctx.getSiteId(), e.getMessage());
         }
         try {
             if (acquireResult.getLease() != null) {
                 acquireResult.getLease().close();
             }
         } catch (Exception e) {
-            logger.warn("关闭沙箱租约失败，siteId={}, error={}", ctx.getSiteId(), e.getMessage());
+            log.warn("关闭沙箱租约失败，siteId={}, error={}", ctx.getSiteId(), e.getMessage());
         }
     }
 

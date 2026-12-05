@@ -3,8 +3,7 @@ package com.mcc.webagent.agent.sandbox;
 import com.mcc.webagent.common.constant.RedisKeyConstant;
 import com.mcc.webagent.config.WebAgentProperties;
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -28,9 +27,9 @@ import java.util.function.BooleanSupplier;
  */
 @Component
 @RequiredArgsConstructor
+@Slf4j
 public class UserSandboxLock {
 
-    private static final Logger logger = LoggerFactory.getLogger(UserSandboxLock.class);
 
     /**
      * 抢锁轮询休眠间隔（毫秒）。
@@ -128,7 +127,7 @@ public class UserSandboxLock {
         try {
             redisTemplate.execute(RELEASE_SCRIPT, List.of(key), token);
         } catch (Exception e) {
-            logger.warn("释放用户沙箱 Redis 锁失败, key={}, error={}", key, e.getMessage());
+            log.warn("释放用户沙箱 Redis 锁失败, key={}, error={}", key, e.getMessage());
         }
     }
 

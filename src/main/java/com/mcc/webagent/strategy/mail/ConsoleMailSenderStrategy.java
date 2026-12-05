@@ -1,8 +1,7 @@
 package com.mcc.webagent.strategy.mail;
 
+import lombok.extern.slf4j.Slf4j;
 import com.mcc.webagent.model.dto.MailMessageDTO;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /**
@@ -13,11 +12,11 @@ import org.springframework.stereotype.Component;
  * @since 2026-12-04
  */
 @Component
+@Slf4j
 public class ConsoleMailSenderStrategy implements MailSenderStrategy {
 
     public static final String PROVIDER = "console";
 
-    private static final Logger logger = LoggerFactory.getLogger(ConsoleMailSenderStrategy.class);
 
     @Override
     public String provider() {
@@ -29,7 +28,7 @@ public class ConsoleMailSenderStrategy implements MailSenderStrategy {
         if (message == null) {
             return;
         }
-        logger.info("[MAIL-CONSOLE] to={} | purpose={} | subject={} | code={}",
+        log.info("[MAIL-CONSOLE] to={} | purpose={} | subject={} | code={}",
                 message.getTo(),
                 message.getPurpose() != null ? message.getPurpose().name() : "-",
                 message.getSubject(),

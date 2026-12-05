@@ -16,8 +16,7 @@ import io.agentscope.harness.agent.filesystem.model.ReadResult;
 import io.agentscope.harness.agent.filesystem.model.WriteResult;
 import io.agentscope.harness.agent.filesystem.spec.RemoteFilesystemSpec;
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
@@ -41,9 +40,9 @@ import java.util.regex.Pattern;
  */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class UserMemoryServiceImpl implements UserMemoryService {
 
-    private static final Logger logger = LoggerFactory.getLogger(UserMemoryServiceImpl.class);
 
     public static final int MAX_MEMORY_CHARS = 32_768;
     private static final int MAX_DAILY_FILES = 30;
@@ -96,7 +95,7 @@ public class UserMemoryServiceImpl implements UserMemoryService {
         if (normalized.trim().isEmpty()) {
             store.delete(rootNs, "/" + MEMORY_MD);
             store.delete(rootNs, MEMORY_MD);
-            logger.info("用户已清空核心长期记忆 MEMORY.md，userId={}", userId);
+            log.info("用户已清空核心长期记忆 MEMORY.md，userId={}", userId);
         } else {
             String nowIso = Instant.now().toString();
             String createdAt = nowIso;
@@ -111,7 +110,7 @@ public class UserMemoryServiceImpl implements UserMemoryService {
             fileValue.put("created_at", createdAt);
             fileValue.put("modified_at", nowIso);
             store.put(rootNs, "/" + MEMORY_MD, fileValue);
-            logger.info("用户已更新核心长期记忆 MEMORY.md，userId={}, chars={}", userId, normalized.length());
+            log.info("用户已更新核心长期记忆 MEMORY.md，userId={}, chars={}", userId, normalized.length());
         }
         return getUserMemory(userId);
     }
@@ -138,7 +137,7 @@ public class UserMemoryServiceImpl implements UserMemoryService {
                 "users", String.valueOf(userId), "root");
         store.delete(rootNs, "/" + MEMORY_DIR + "/" + filename);
         store.delete(rootNs, MEMORY_DIR + "/" + filename);
-        logger.info("用户已删除按日归档记忆，userId={}, filename={}", userId, filename);
+        log.info("用户已删除按日归档记忆，userId={}, filename={}", userId, filename);
         return getUserMemory(userId);
     }
 

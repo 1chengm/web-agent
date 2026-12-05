@@ -7,8 +7,7 @@ import com.mcc.webagent.model.dto.PptFlexNodeDTO;
 import com.mcc.webagent.model.dto.PptThemeDTO;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
@@ -29,9 +28,9 @@ import java.util.Map;
  */
 @Component
 @RequiredArgsConstructor
+@Slf4j
 public class PptCatalogManager {
 
-    private static final Logger logger = LoggerFactory.getLogger(PptCatalogManager.class);
     private static final List<String> THEME_IDS = List.of("editorial", "corporate", "minimal", "dark");
     private static final String PRESETS_PATH = "ppt/flex-presets/presets.json";
 
@@ -115,7 +114,7 @@ public class PptCatalogManager {
                     themesById.put(theme.getId(), theme);
                 }
             } catch (Exception e) {
-                logger.error("加载 PPT 主题资源失败：{}", path, e);
+                log.error("加载 PPT 主题资源失败：{}", path, e);
                 throw new IllegalStateException("加载 PPT 主题失败：" + path, e);
             }
         }
@@ -126,7 +125,7 @@ public class PptCatalogManager {
             List<FlexPreset> loaded = jackson2.readValue(in, new TypeReference<>() {});
             this.presets = loaded != null ? List.copyOf(loaded) : Collections.emptyList();
         } catch (Exception e) {
-            logger.warn("加载 PPT Flex 预设失败，降级为空列表：{}", e.getMessage());
+            log.warn("加载 PPT Flex 预设失败，降级为空列表：{}", e.getMessage());
             this.presets = new ArrayList<>();
         }
     }

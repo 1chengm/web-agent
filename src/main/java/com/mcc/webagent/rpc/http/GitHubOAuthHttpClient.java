@@ -9,9 +9,11 @@ import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.model.param.GitHubTokenExchangeParam;
 import com.mcc.webagent.model.param.OAuthAuthorizeUrlParam;
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.core.retry.RetryException;
+import org.springframework.core.retry.RetryTemplate;
+import org.springframework.core.retry.Retryable;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import org.springframework.web.util.UriComponentsBuilder;
@@ -34,11 +36,10 @@ import java.util.Map;
  * @author web-agent
  * @since 2026-12-04
  */
+@Slf4j
 @Component
 @RequiredArgsConstructor
 public class GitHubOAuthHttpClient {
-
-    private static final Logger logger = LoggerFactory.getLogger(GitHubOAuthHttpClient.class);
 
     private static final String AUTHORIZE_ENDPOINT = "https://github.com/login/oauth/authorize";
     private static final String TOKEN_ENDPOINT = "https://github.com/login/oauth/access_token";
@@ -54,6 +55,9 @@ public class GitHubOAuthHttpClient {
 
     @Qualifier("externalHttpClient")
     private final HttpClient httpClient;
+
+    @Qualifier("externalHttpRetryTemplate")
+    private final RetryTemplate retryTemplate;
 
     /**
      * 构造 GitHub OAuth 授权跳转地址。
@@ -90,16 +94,16 @@ public class GitHubOAuthHttpClient {
                             objectMapper.writeValueAsString(payload), StandardCharsets.UTF_8))
                     .build();
 
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            HttpResponse<String> response = sendWithRetry("github-oauth-token", request);
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                logger.warn("GitHub 换取 access_token 返回非 2xx：status={}", response.statusCode());
+                log.warn("GitHub 换取 access_token 返回非 2xx：status={}", response.statusCode());
                 throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "GitHub 授权换取令牌失败");
             }
             JsonNode root = objectMapper.readTree(response.body());
             String error = root.path("error").asText("");
             if (StringUtils.hasText(error)) {
                 String desc = root.path("error_description").asText(error);
-                logger.warn("GitHub 换取 access_token 失败：error={}, desc={}", error, desc);
+                log.warn("GitHub 换取 access_token 失败：error={}, desc={}", error, desc);
                 throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "GitHub 授权失败：" + desc);
             }
             String accessToken = root.path("access_token").asText("");
@@ -113,7 +117,7 @@ public class GitHubOAuthHttpClient {
             Thread.currentThread().interrupt();
             throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "GitHub 授权请求被中断", ie);
         } catch (Exception e) {
-            logger.error("调用 GitHub access_token 接口异常：{}", e.getMessage());
+            log.error("调用 GitHub access_token 接口异常：{}", e.getMessage());
             throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "连接 GitHub 授权服务失败，请稍后重试", e);
         }
     }
@@ -132,9 +136,9 @@ public class GitHubOAuthHttpClient {
                     .GET()
                     .build();
 
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            HttpResponse<String> response = sendWithRetry("github-oauth-user", request);
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                logger.warn("GitHub /user 返回非 2xx：status={}", response.statusCode());
+                log.warn("GitHub /user 返回非 2xx：status={}", response.statusCode());
                 throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "获取 GitHub 用户资料失败");
             }
             Map<String, Object> parsed = objectMapper.readValue(
@@ -147,7 +151,7 @@ public class GitHubOAuthHttpClient {
             Thread.currentThread().interrupt();
             throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "获取 GitHub 用户资料被中断", ie);
         } catch (Exception e) {
-            logger.error("调用 GitHub /user 接口异常：{}", e.getMessage());
+            log.error("调用 GitHub /user 接口异常：{}", e.getMessage());
             throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "获取 GitHub 用户资料失败", e);
         }
     }
@@ -166,9 +170,9 @@ public class GitHubOAuthHttpClient {
                     .GET()
                     .build();
 
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            HttpResponse<String> response = sendWithRetry("github-oauth-emails", request);
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                logger.warn("GitHub /user/emails 返回非 2xx（已回退无邮箱静默注册）：status={}", response.statusCode());
+                log.warn("GitHub /user/emails 返回非 2xx（已回退无邮箱静默注册）：status={}", response.statusCode());
                 return null;
             }
             JsonNode array = objectMapper.readTree(response.body());
@@ -188,8 +192,38 @@ public class GitHubOAuthHttpClient {
             Thread.currentThread().interrupt();
             return null;
         } catch (Exception e) {
-            logger.warn("调用 GitHub /user/emails 失败（已回退无邮箱静默注册）：{}", e.getMessage());
+            log.warn("调用 GitHub /user/emails 失败（已回退无邮箱静默注册）：{}", e.getMessage());
             return null;
+        }
+    }
+
+    private HttpResponse<String> sendWithRetry(String opName, HttpRequest request) throws Exception {
+        try {
+            return retryTemplate.execute(new Retryable<HttpResponse<String>>() {
+                @Override
+                public HttpResponse<String> execute() throws Throwable {
+                    HttpResponse<String> resp = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                    if (RetryableExternalHttpException.isRetryableStatus(resp.statusCode())) {
+                        throw new RetryableExternalHttpException(
+                                resp.statusCode(), opName + " 返回可重试状态码 " + resp.statusCode());
+                    }
+                    return resp;
+                }
+
+                @Override
+                public String getName() {
+                    return opName;
+                }
+            });
+        } catch (RetryException re) {
+            Throwable last = re.getLastException();
+            if (last instanceof InterruptedException ie) {
+                throw ie;
+            }
+            if (last instanceof Exception ex) {
+                throw ex;
+            }
+            throw re;
         }
     }
 

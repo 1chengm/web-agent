@@ -14,8 +14,7 @@ import com.mcc.webagent.service.SiteCodeService;
 import com.mcc.webagent.service.SiteService;
 import com.mcc.webagent.service.VisualSelectionService;
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
@@ -35,9 +34,9 @@ import java.util.Objects;
  */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class VisualSelectionServiceImpl implements VisualSelectionService {
 
-    private static final Logger logger = LoggerFactory.getLogger(VisualSelectionServiceImpl.class);
 
     private static final int SOURCE_WINDOW_RADIUS = 15;
     private static final int MAX_PER_ELEMENT_SNIPPET_CHARS = 1_500;
@@ -78,7 +77,7 @@ public class VisualSelectionServiceImpl implements VisualSelectionService {
                 continue;
             }
             if (s.getSiteId() != null && !Objects.equals(s.getSiteId(), activeSiteId)) {
-                logger.debug("跳过跨站点选中元素：selectionSiteId={}, activeSiteId={}", s.getSiteId(), activeSiteId);
+                log.debug("跳过跨站点选中元素：selectionSiteId={}, activeSiteId={}", s.getSiteId(), activeSiteId);
                 continue;
             }
             webItems.add(s);
@@ -262,7 +261,7 @@ public class VisualSelectionServiceImpl implements VisualSelectionService {
             }
             return sb.toString().stripTrailing();
         } catch (Exception e) {
-            logger.debug("读取源码窗口静默降级，siteId={}, version={}, path={}, err={}",
+            log.debug("读取源码窗口静默降级，siteId={}, version={}, path={}, err={}",
                     siteId, version, filePath, e.getMessage());
             return null;
         }

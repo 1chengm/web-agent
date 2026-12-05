@@ -41,8 +41,7 @@ import com.mcc.webagent.service.TurnEventService;
 import com.mcc.webagent.service.TurnService;
 import com.mcc.webagent.service.VisualSelectionService;
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -67,9 +66,9 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class TurnServiceImpl implements TurnService {
 
-    private static final Logger logger = LoggerFactory.getLogger(TurnServiceImpl.class);
     private static final String PARAM_AFTER = "after";
 
     private final WebAgentProperties properties;
@@ -407,7 +406,7 @@ public class TurnServiceImpl implements TurnService {
                 finalStatus = TurnStatusEnum.STOPPED;
                 finishReason = FinishReasonEnum.INTERRUPTED;
             } else {
-                logger.error("轮次执行异常，turnId={}, mode={}, error={}",
+                log.error("轮次执行异常，turnId={}, mode={}, error={}",
                         turnPO.getId(), mode.getCode(), e.getMessage(), e);
                 finalStatus = TurnStatusEnum.ERROR;
                 finishReason = FinishReasonEnum.ERROR;
@@ -464,7 +463,7 @@ public class TurnServiceImpl implements TurnService {
             int lastSeq = publishTurnEndFrame(turnPO.getId(), assistantMsgId, finishReason);
             persistenceManager.updateLastSeq(turnPO.getId(), lastSeq);
         } catch (Exception e) {
-            logger.error("轮次终态落库失败，turnId={}, error={}", turnPO.getId(), e.getMessage(), e);
+            log.error("轮次终态落库失败，turnId={}, error={}", turnPO.getId(), e.getMessage(), e);
             callbackStatus = TurnStatusEnum.ERROR;
             callbackErrorCode = e.getClass().getSimpleName();
         } finally {
@@ -478,7 +477,7 @@ public class TurnServiceImpl implements TurnService {
                         convDTO.getId(), turnPO.getId(), mode, callbackStatus, callbackErrorCode, blocks);
                 completionCallback.onComplete(result);
             } catch (Throwable t) {
-                logger.warn("执行内部轮次完成回调异常（已吞掉不影响终态），turnId={}, error={}",
+                log.warn("执行内部轮次完成回调异常（已吞掉不影响终态），turnId={}, error={}",
                         turnPO.getId(), t.getMessage(), t);
             }
         }

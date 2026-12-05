@@ -3,18 +3,34 @@ package com.mcc.webagent.strategy.ppt.image;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.common.enums.ModelSlotEnum;
+import com.mcc.webagent.config.ExternalHttpClientConfig;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.model.dto.PptThemeDTO;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.retry.RetryTemplate;
 import org.springframework.mock.env.MockEnvironment;
 
+import java.net.http.HttpClient;
+import java.net.http.HttpHeaders;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class QwenImageStrategyTest {
 
     private final ObjectMapper mapper = new ObjectMapper();
+    private final RetryTemplate fastRetryTemplate = ExternalHttpClientConfig.buildRetryTemplate(
+            "test-image-gen", 2L, Duration.ofMillis(1), 1.0, Duration.ZERO, Duration.ofMillis(5));
 
     @Test
     void derivesBailianMultimodalEndpointFromOpenAiCompatibleBaseUrl() {
@@ -25,17 +41,21 @@ class QwenImageStrategyTest {
         chat.setBaseUrl("https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1");
         props.getModels().getSlots().put(ModelSlotEnum.CHAT.getCode(), chat);
 
-        QwenImageStrategy strategy = new QwenImageStrategy(props, new MockEnvironment(), mapper);
+        QwenImageStrategy strategy = new QwenImageStrategy(props, new MockEnvironment(), mapper, fastRetryTemplate);
         assertThat(strategy.getCode()).isEqualTo(QwenImageStrategy.CODE);
         assertThat(strategy.supports("QWEN")).isTrue();
         assertThat(strategy.resolveEndpoint(props.getPpt().getImage())).isEqualTo(
                 "https://token-plan.cn-beijing.maas.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation");
+        assertThat(props.getPpt().getImage().getConcurrency()).isEqualTo(2);
+        assertThat(props.getPpt().getImage().getTimeoutSeconds()).isEqualTo(90);
+        assertThat(props.getPpt().getImage().getStaggerDelayMs()).isEqualTo(1000L);
+        assertThat(props.getPpt().getImage().isSerialCompensationEnabled()).isTrue();
     }
 
     @Test
     void buildsOfficialQwenImage30ProPayloadAndExtractsUrl() throws Exception {
         WebAgentProperties props = new WebAgentProperties();
-        QwenImageStrategy strategy = new QwenImageStrategy(props, new MockEnvironment(), mapper);
+        QwenImageStrategy strategy = new QwenImageStrategy(props, new MockEnvironment(), mapper, fastRetryTemplate);
 
         String reqJson = strategy.buildRequestJson("qwen-image-3.0-pro", "AI 智能体架构示意", "1280*720");
         JsonNode reqNode = mapper.readTree(reqJson);
@@ -68,7 +88,7 @@ class QwenImageStrategyTest {
     @Test
     void skipsGracefullyWhenMissingApiKeyAndAdaptsResolutionAndPrompt() {
         WebAgentProperties props = new WebAgentProperties();
-        QwenImageStrategy strategy = new QwenImageStrategy(props, new MockEnvironment(), mapper);
+        QwenImageStrategy strategy = new QwenImageStrategy(props, new MockEnvironment(), mapper, fastRetryTemplate);
 
         PptThemeDTO theme = new PptThemeDTO();
         theme.setId("dark");
@@ -102,5 +122,65 @@ class QwenImageStrategyTest {
                 .contains("暖米白杂志纸质背景")
                 .contains("2.5D")
                 .contains("无多余杂字与水印");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void retriesTwiceOn429ThrottlingAndSucceedsOnThirdAttempt() throws Exception {
+        WebAgentProperties props = new WebAgentProperties();
+        props.getPpt().getImage().setApiKey("sk-test-key");
+
+        HttpClient mockHttp = mock(HttpClient.class);
+        HttpResponse<String> resp429 = mock(HttpResponse.class);
+        when(resp429.statusCode()).thenReturn(429);
+        when(resp429.body()).thenReturn("{\"code\":\"Throttling.RateQuota\"}");
+
+        HttpResponse<String> resp200 = mock(HttpResponse.class);
+        when(resp200.statusCode()).thenReturn(200);
+        when(resp200.body()).thenReturn("""
+                {"output":{"choices":[{"message":{"content":[{"image":"https://img.example.com/ok.png"}]}}]}}
+                """);
+
+        byte[] pngBytes = new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2};
+        HttpResponse<byte[]> imgResp = mock(HttpResponse.class);
+        when(imgResp.statusCode()).thenReturn(200);
+        when(imgResp.body()).thenReturn(pngBytes);
+        when(imgResp.headers()).thenReturn(HttpHeaders.of(Map.of("Content-Type", List.of("image/png")), (a, b) -> true));
+
+        when(mockHttp.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+                .thenReturn(resp429, resp429, resp200, imgResp);
+
+        QwenImageStrategy strategy = new QwenImageStrategy(props, new MockEnvironment(), mapper, mockHttp, fastRetryTemplate);
+        PptImageStrategy.ImagePromptContext ctx = new PptImageStrategy.ImagePromptContext(
+                "测试演示", "封面", List.of(), "封面插图", "精致 2.5D 商务插画");
+
+        Optional<PptImageStrategy.ImageAsset> asset = strategy.generate(ctx, null, 480, 270);
+        assertThat(asset).isPresent();
+        assertThat(asset.get().contentType()).isEqualTo("image/png");
+        assertThat(asset.get().bytes()).isEqualTo(pngBytes);
+        // 2 次 429 重试 + 第 3 次 200 成功 + 1 次图片下载 = 共 4 次 HTTP 调用
+        verify(mockHttp, times(4)).send(any(HttpRequest.class), any());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void failsFastWithoutRetryOnNonRetryable400() throws Exception {
+        WebAgentProperties props = new WebAgentProperties();
+        props.getPpt().getImage().setApiKey("sk-test-key");
+
+        HttpClient mockHttp = mock(HttpClient.class);
+        HttpResponse<String> resp400 = mock(HttpResponse.class);
+        when(resp400.statusCode()).thenReturn(400);
+        when(resp400.body()).thenReturn("{\"code\":\"InvalidParameter\"}");
+
+        when(mockHttp.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+                .thenReturn(resp400);
+
+        QwenImageStrategy strategy = new QwenImageStrategy(props, new MockEnvironment(), mapper, mockHttp, fastRetryTemplate);
+        PptImageStrategy.ImagePromptContext ctx = new PptImageStrategy.ImagePromptContext(
+                "测试演示", "封面", List.of(), "封面插图", "精致 2.5D 商务插画");
+
+        assertThat(strategy.generate(ctx, null, 480, 270)).isEmpty();
+        verify(mockHttp, times(1)).send(any(HttpRequest.class), any());
     }
 }

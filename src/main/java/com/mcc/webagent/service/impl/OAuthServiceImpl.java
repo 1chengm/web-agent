@@ -36,8 +36,7 @@ import com.mcc.webagent.service.OAuthService;
 import com.mcc.webagent.strategy.oauth.OAuthProviderExecutor;
 import com.mcc.webagent.strategy.oauth.OAuthProviderStrategy;
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.dao.DuplicateKeyException;
@@ -67,12 +66,10 @@ import java.util.regex.Pattern;
  */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class OAuthServiceImpl implements OAuthService {
 
-    private static final Logger logger = LoggerFactory.getLogger(OAuthServiceImpl.class);
 
-    private static final String JSONB_TYPE_HANDLER_MAPPING =
-            "typeHandler=com.mcc.webagent.config.PgJsonbTypeHandler";
     private static final Pattern SAFE_RELATIVE_REDIRECT_PATTERN = Pattern.compile("^/(?![/\\\\])[^\\r\\n]*$");
     private static final int MAX_REDIRECT_LENGTH = 256;
     private static final int STATE_BYTES = 32;
@@ -315,7 +312,7 @@ public class OAuthServiceImpl implements OAuthService {
                     .build());
             return uploaded != null && StringUtils.hasText(uploaded.getUrl()) ? uploaded.getUrl() : fallback;
         } catch (Exception e) {
-            logger.warn("OAuth 头像写入 MinIO 失败，回退外链：url={}, reason={}", fallback, e.getMessage());
+            log.warn("OAuth 头像写入 MinIO 失败，回退外链：url={}, reason={}", fallback, e.getMessage());
             return fallback;
         }
     }
@@ -350,21 +347,21 @@ public class OAuthServiceImpl implements OAuthService {
     private void updateIdentity(Long identityId, OAuthUserProfileDTO profile, boolean updateLastLogin) {
         OffsetDateTime now = OffsetDateTime.now();
         Map<String, Object> raw = profile.getRawProfile() != null ? profile.getRawProfile() : Collections.emptyMap();
-        LambdaUpdateWrapper<UserOAuthIdentityPO> wrapper = new LambdaUpdateWrapper<UserOAuthIdentityPO>()
-                .eq(UserOAuthIdentityPO::getId, identityId)
-                .set(UserOAuthIdentityPO::getProviderUsername, profile.getProviderUsername())
-                .set(UserOAuthIdentityPO::getProviderNickname, profile.getProviderNickname())
-                .set(UserOAuthIdentityPO::getProviderAvatar, profile.getProviderAvatar())
-                .set(UserOAuthIdentityPO::getProviderEmail, profile.getProviderEmail())
-                .set(UserOAuthIdentityPO::getRawProfile, raw, JSONB_TYPE_HANDLER_MAPPING)
-                .set(UserOAuthIdentityPO::getUpdatedAt, now);
+        UserOAuthIdentityPO patch = new UserOAuthIdentityPO();
+        patch.setId(identityId);
+        patch.setProviderUsername(profile.getProviderUsername());
+        patch.setProviderNickname(profile.getProviderNickname());
+        patch.setProviderAvatar(profile.getProviderAvatar());
+        patch.setProviderEmail(profile.getProviderEmail());
+        patch.setRawProfile(raw);
+        patch.setUpdatedAt(now);
         if (StringUtils.hasText(profile.getUnionId())) {
-            wrapper.set(UserOAuthIdentityPO::getUnionId, profile.getUnionId());
+            patch.setUnionId(profile.getUnionId());
         }
         if (updateLastLogin) {
-            wrapper.set(UserOAuthIdentityPO::getLastLoginAt, now);
+            patch.setLastLoginAt(now);
         }
-        identityMapper.update(null, wrapper);
+        identityMapper.updateById(patch);
     }
 
     private void deleteIdentity(Long identityId, Long userId) {
@@ -396,7 +393,7 @@ public class OAuthServiceImpl implements OAuthService {
         try {
             redis.opsForValue().set(key, objectMapper.writeValueAsString(payload), Duration.ofSeconds(ttlSeconds));
         } catch (Exception e) {
-            logger.error("序列化或保存 OAuth state 失败：{}", e.getMessage());
+            log.error("序列化或保存 OAuth state 失败：{}", e.getMessage());
             throw BusinessException.of(ErrorCodeEnum.SYSTEM_ERROR, "生成授权状态失败");
         }
     }
@@ -410,7 +407,7 @@ public class OAuthServiceImpl implements OAuthService {
         try {
             return objectMapper.readValue(json, OAuthStateDTO.class);
         } catch (Exception e) {
-            logger.warn("反序列化 OAuth state 失败：{}", e.getMessage());
+            log.warn("反序列化 OAuth state 失败：{}", e.getMessage());
             return null;
         }
     }

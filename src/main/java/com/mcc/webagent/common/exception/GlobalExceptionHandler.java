@@ -1,9 +1,8 @@
 package com.mcc.webagent.common.exception;
 
+import lombok.extern.slf4j.Slf4j;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.result.Result;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -24,9 +23,9 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
  * @since 2026-11-24
  */
 @RestControllerAdvice
+@Slf4j
 public class GlobalExceptionHandler {
 
-    private static final Logger logger = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     /**
      * 处理统一业务异常。
@@ -34,9 +33,9 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<Result<Void>> handleBusinessException(BusinessException ex) {
         if (ex.getStatus().is5xxServerError()) {
-            logger.error("服务端业务异常, code={}, message={}", ex.getCode(), ex.getMessage(), ex);
+            log.error("服务端业务异常, code={}, message={}", ex.getCode(), ex.getMessage(), ex);
         } else {
-            logger.warn("客户端请求异常, code={}, message={}", ex.getCode(), ex.getMessage());
+            log.warn("客户端请求异常, code={}, message={}", ex.getCode(), ex.getMessage());
         }
         return ResponseEntity.status(ex.getStatus())
                 .body(Result.fail(ex.getErrorCode(), ex.getMessage()));
@@ -47,7 +46,7 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<Result<Void>> handleUnreadableBody(HttpMessageNotReadableException ex) {
-        logger.warn("请求体格式非法: {}", ex.getMessage());
+        log.warn("请求体格式非法: {}", ex.getMessage());
         return ResponseEntity.status(ErrorCodeEnum.INVALID_PARAM.getHttpStatus())
                 .body(Result.fail(ErrorCodeEnum.INVALID_PARAM, "Malformed request payload"));
     }
@@ -57,7 +56,7 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
     public ResponseEntity<Result<Void>> handleTypeMismatch(MethodArgumentTypeMismatchException ex) {
-        logger.warn("请求参数类型错误, param={}", ex.getName());
+        log.warn("请求参数类型错误, param={}", ex.getName());
         return ResponseEntity.status(ErrorCodeEnum.INVALID_PARAM.getHttpStatus())
                 .body(Result.fail(ErrorCodeEnum.INVALID_PARAM, "Invalid parameter: " + ex.getName()));
     }
@@ -67,7 +66,7 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(MissingServletRequestParameterException.class)
     public ResponseEntity<Result<Void>> handleMissingParam(MissingServletRequestParameterException ex) {
-        logger.warn("缺少必填请求参数, param={}", ex.getParameterName());
+        log.warn("缺少必填请求参数, param={}", ex.getParameterName());
         return ResponseEntity.status(ErrorCodeEnum.MISSING_PARAM.getHttpStatus())
                 .body(Result.fail(
                         ErrorCodeEnum.MISSING_PARAM, "Missing required parameter: " + ex.getParameterName()));
@@ -78,7 +77,7 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ResponseEntity<Result<Void>> handleMaxUploadSize(MaxUploadSizeExceededException ex) {
-        logger.warn("上传文件超过容器限制: {}", ex.getMessage());
+        log.warn("上传文件超过容器限制: {}", ex.getMessage());
         return ResponseEntity.status(ErrorCodeEnum.FILE_SIZE_EXCEEDED.getHttpStatus())
                 .body(Result.fail(ErrorCodeEnum.FILE_SIZE_EXCEEDED));
     }
@@ -88,7 +87,7 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<Result<Void>> handleIllegalArgument(IllegalArgumentException ex) {
-        logger.warn("非法参数: {}", ex.getMessage());
+        log.warn("非法参数: {}", ex.getMessage());
         return ResponseEntity.status(ErrorCodeEnum.INVALID_PARAM.getHttpStatus())
                 .body(Result.fail(ErrorCodeEnum.INVALID_PARAM, ex.getMessage()));
     }
@@ -98,7 +97,7 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(DuplicateKeyException.class)
     public ResponseEntity<Result<Void>> handleDuplicateKey(DuplicateKeyException ex) {
-        logger.warn("数据库唯一约束冲突: {}", ex.getMessage());
+        log.warn("数据库唯一约束冲突: {}", ex.getMessage());
         return ResponseEntity.status(ErrorCodeEnum.RESOURCE_CONFLICT.getHttpStatus())
                 .body(Result.fail(ErrorCodeEnum.RESOURCE_CONFLICT, "Resource conflict"));
     }
@@ -108,7 +107,7 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
     public ResponseEntity<Result<Void>> handleMethodNotSupported(HttpRequestMethodNotSupportedException ex) {
-        logger.warn("不支持的 HTTP 请求方法: {}", ex.getMethod());
+        log.warn("不支持的 HTTP 请求方法: {}", ex.getMethod());
         return ResponseEntity.status(ErrorCodeEnum.METHOD_NOT_ALLOWED.getHttpStatus())
                 .body(Result.fail(ErrorCodeEnum.METHOD_NOT_ALLOWED, ex.getMessage()));
     }
@@ -127,8 +126,8 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler({AsyncRequestNotUsableException.class, AsyncRequestTimeoutException.class})
     public void handleAsyncDisconnect(Exception ex) {
-        if (logger.isDebugEnabled()) {
-            logger.debug("异步/SSE 连接已关闭: {}", ex.getMessage());
+        if (log.isDebugEnabled()) {
+            log.debug("异步/SSE 连接已关闭: {}", ex.getMessage());
         }
     }
 
@@ -137,7 +136,7 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Result<Void>> handleUnexpected(Exception ex) {
-        logger.error("未处理的系统异常: {}", ex.getMessage(), ex);
+        log.error("未处理的系统异常: {}", ex.getMessage(), ex);
         return ResponseEntity.status(ErrorCodeEnum.SYSTEM_ERROR.getHttpStatus())
                 .body(Result.fail(ErrorCodeEnum.SYSTEM_ERROR));
     }

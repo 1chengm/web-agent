@@ -31,8 +31,7 @@ import com.mcc.webagent.model.po.ChatTurnPO;
 import com.mcc.webagent.model.po.PptDeckPO;
 import com.mcc.webagent.model.po.ToolCallLogPO;
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -57,11 +56,9 @@ import java.util.regex.Pattern;
  */
 @Component
 @RequiredArgsConstructor
+@Slf4j
 public class TurnPersistenceManager {
 
-    private static final Logger logger = LoggerFactory.getLogger(TurnPersistenceManager.class);
-    private static final String JSONB_TYPE_HANDLER_MAPPING =
-            "typeHandler=com.mcc.webagent.config.PgJsonbTypeHandler";
     private static final String RESTART_ERROR_CODE = "PROCESS_RESTART";
     private static final Pattern LEADING_SPEAKER_PREFIX_PATTERN = Pattern.compile("^\\[发言人:\\s*[^\\]]*]\\s*");
 
@@ -85,10 +82,10 @@ public class TurnPersistenceManager {
                     .set(ChatTurnPO::getErrorCode, RESTART_ERROR_CODE)
                     .set(ChatTurnPO::getFinishedAt, OffsetDateTime.now()));
             if (updated > 0) {
-                logger.warn("已将 {} 个因进程重启而中断的轮次收敛为 ERROR", updated);
+                log.warn("已将 {} 个因进程重启而中断的轮次收敛为 ERROR", updated);
             }
         } catch (Exception e) {
-            logger.warn("启动自愈清理孤儿轮次失败：{}", e.getMessage());
+            log.warn("启动自愈清理孤儿轮次失败：{}", e.getMessage());
         }
         reconcileOrphanPptDecks();
     }
@@ -128,9 +125,9 @@ public class TurnPersistenceManager {
                         .set(PptDeckPO::getErrorMsg, nextError)
                         .set(PptDeckPO::getUpdatedAt, now));
             }
-            logger.warn("已将 {} 个因进程重启滞留 RUNNING 的 ppt_deck 完成状态自愈", runningDecks.size());
+            log.warn("已将 {} 个因进程重启滞留 RUNNING 的 ppt_deck 完成状态自愈", runningDecks.size());
         } catch (Exception e) {
-            logger.warn("启动自愈清理孤儿 ppt_deck 失败：{}", e.getMessage());
+            log.warn("启动自愈清理孤儿 ppt_deck 失败：{}", e.getMessage());
         }
     }
 
@@ -439,19 +436,29 @@ public class TurnPersistenceManager {
             String errorCode,
             Integer afterContextSize) {
 
-        turnMapper.update(
-                null,
-                new LambdaUpdateWrapper<ChatTurnPO>()
-                        .eq(ChatTurnPO::getId, turnId)
-                        .set(ChatTurnPO::getStatus, finalStatus.getCode())
-                        .set(ChatTurnPO::getPromptTokens, promptTokens)
-                        .set(ChatTurnPO::getCompletionTokens, completionTokens)
-                        .set(ChatTurnPO::getUsageDetail, usageDetail, JSONB_TYPE_HANDLER_MAPPING)
-                        .set(ChatTurnPO::getToolCallCount, toolCallCount)
-                        .set(ChatTurnPO::getElapsedMs, elapsedMs)
-                        .set(ChatTurnPO::getErrorCode, errorCode)
-                        .set(ChatTurnPO::getAfterContextSize, afterContextSize)
-                        .set(ChatTurnPO::getFinishedAt, OffsetDateTime.now()));
+        ChatTurnPO patch = new ChatTurnPO();
+        patch.setStatus(finalStatus.getCode());
+        patch.setPromptTokens(promptTokens);
+        patch.setCompletionTokens(completionTokens);
+        patch.setUsageDetail(usageDetail);
+        patch.setToolCallCount(toolCallCount);
+        patch.setElapsedMs(elapsedMs);
+        patch.setErrorCode(errorCode);
+        patch.setAfterContextSize(afterContextSize);
+        patch.setFinishedAt(OffsetDateTime.now());
+
+        LambdaUpdateWrapper<ChatTurnPO> wrapper = new LambdaUpdateWrapper<ChatTurnPO>()
+                .eq(ChatTurnPO::getId, turnId);
+        if (errorCode == null) {
+            wrapper.set(ChatTurnPO::getErrorCode, null);
+        }
+        if (afterContextSize == null) {
+            wrapper.set(ChatTurnPO::getAfterContextSize, null);
+        }
+        if (usageDetail == null) {
+            wrapper.set(ChatTurnPO::getUsageDetail, null, com.mcc.webagent.config.PgJsonbTypeHandler.MAPPING);
+        }
+        turnMapper.update(patch, wrapper);
     }
 
     public void updateTurnStopped(Long turnId) {
@@ -662,7 +669,7 @@ public class TurnPersistenceManager {
             entry.setCreatedAt(OffsetDateTime.now());
             toolCallLogMapper.insert(entry);
         } catch (Exception e) {
-            logger.warn("写入 tool_call_log 失败，turnId={}, tool={}, error={}", turn.getId(), toolName, e.getMessage());
+            log.warn("写入 tool_call_log 失败，turnId={}, tool={}, error={}", turn.getId(), toolName, e.getMessage());
         }
     }
 

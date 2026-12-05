@@ -3,19 +3,27 @@ package com.mcc.webagent.config;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.AbstractExecutorService;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 有界线程池配置类。
- * 严格遵循并发规范，通过 {@link ThreadPoolExecutor} 与 {@link ScheduledThreadPoolExecutor} 显式创建线程池，
- * 避免无界队列引发 OOM。
+ * Java 21 虚拟线程执行器与轻量定时调度配置类。
+ * <ul>
+ *   <li>I/O 密集型异步执行器（{@code turnExecutor}、{@code channelExecutor}）使用命名虚拟线程
+ *       + {@link Semaphore} 有界并发护栏，既享受轻量线程高吞吐，又保留防打爆下游/连接池的背压拒绝能力；</li>
+ *   <li>心跳与重连定时调度器（{@code sseHeartbeatScheduler}、{@code channelHeartbeatScheduler}）保留极小核心数平台调度线程。</li>
+ * </ul>
  *
  * @author web-agent
  * @since 2026-11-24
@@ -24,24 +32,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class AsyncConfig {
 
     /**
-     * 对话轮次执行线程池核心线程数。
+     * 对话轮次虚拟线程执行器最大并发许可数（背压护栏）。
      */
-    private static final int TURN_CORE_POOL_SIZE = 8;
-
-    /**
-     * 对话轮次执行线程池最大线程数。
-     */
-    private static final int TURN_MAX_POOL_SIZE = 64;
-
-    /**
-     * 非核心线程空闲存活时间（秒）。
-     */
-    private static final long TURN_KEEP_ALIVE_SECONDS = 60L;
-
-    /**
-     * 对话轮次任务有界队列容量。
-     */
-    private static final int TURN_QUEUE_CAPACITY = 256;
+    private static final int TURN_MAX_CONCURRENCY = 256;
 
     /**
      * SSE 心跳调度线程池核心线程数。
@@ -49,19 +42,9 @@ public class AsyncConfig {
     private static final int HEARTBEAT_CORE_POOL_SIZE = 2;
 
     /**
-     * IM 渠道入站分发线程池核心线程数。
+     * IM 渠道入站分发虚拟线程执行器最大并发许可数（背压护栏）。
      */
-    private static final int CHANNEL_CORE_POOL_SIZE = 4;
-
-    /**
-     * IM 渠道入站分发线程池最大线程数。
-     */
-    private static final int CHANNEL_MAX_POOL_SIZE = 32;
-
-    /**
-     * IM 渠道入站分发线程池有界队列容量。
-     */
-    private static final int CHANNEL_QUEUE_CAPACITY = 256;
+    private static final int CHANNEL_MAX_CONCURRENCY = 128;
 
     /**
      * IM 渠道长连接心跳与重连调度线程池核心线程数。
@@ -69,23 +52,13 @@ public class AsyncConfig {
     private static final int CHANNEL_HEARTBEAT_CORE_POOL_SIZE = 2;
 
     /**
-     * 注册对话轮次异步执行线程池。
+     * 注册对话轮次异步执行器（Java 21 命名虚拟线程 + 有界并发护栏）。
      *
-     * @return 有界线程池实例
+     * @return 有界虚拟线程执行器实例
      */
     @Bean(name = "turnExecutor", destroyMethod = "shutdown")
     public ExecutorService turnExecutor() {
-        ThreadFactory namedFactory = createNamedThreadFactory("turn-worker-", true);
-        ThreadPoolExecutor executor = new ThreadPoolExecutor(
-                TURN_CORE_POOL_SIZE,
-                TURN_MAX_POOL_SIZE,
-                TURN_KEEP_ALIVE_SECONDS,
-                TimeUnit.SECONDS,
-                new LinkedBlockingQueue<>(TURN_QUEUE_CAPACITY),
-                namedFactory,
-                new ThreadPoolExecutor.AbortPolicy());
-        executor.allowCoreThreadTimeOut(false);
-        return executor;
+        return createBoundedVirtualExecutor("turn-worker-", TURN_MAX_CONCURRENCY);
     }
 
     /**
@@ -95,7 +68,7 @@ public class AsyncConfig {
      */
     @Bean(name = "sseHeartbeatScheduler", destroyMethod = "shutdownNow")
     public ScheduledExecutorService sseHeartbeatScheduler() {
-        ThreadFactory namedFactory = createNamedThreadFactory("sse-heartbeat-", true);
+        ThreadFactory namedFactory = createNamedPlatformThreadFactory("sse-heartbeat-", true);
         ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(
                 HEARTBEAT_CORE_POOL_SIZE,
                 namedFactory,
@@ -105,23 +78,13 @@ public class AsyncConfig {
     }
 
     /**
-     * 注册 IM 渠道入站消息异步分发线程池（严禁阻塞长连接收帧线程）。
+     * 注册 IM 渠道入站消息异步分发执行器（Java 21 命名虚拟线程 + 有界并发护栏，严禁阻塞长连接收帧线程）。
      *
-     * @return 有界线程池实例
+     * @return 有界虚拟线程执行器实例
      */
     @Bean(name = "channelExecutor", destroyMethod = "shutdown")
     public ExecutorService channelExecutor() {
-        ThreadFactory namedFactory = createNamedThreadFactory("channel-ingress-", true);
-        ThreadPoolExecutor executor = new ThreadPoolExecutor(
-                CHANNEL_CORE_POOL_SIZE,
-                CHANNEL_MAX_POOL_SIZE,
-                TURN_KEEP_ALIVE_SECONDS,
-                TimeUnit.SECONDS,
-                new LinkedBlockingQueue<>(CHANNEL_QUEUE_CAPACITY),
-                namedFactory,
-                new ThreadPoolExecutor.AbortPolicy());
-        executor.allowCoreThreadTimeOut(false);
-        return executor;
+        return createBoundedVirtualExecutor("channel-ingress-", CHANNEL_MAX_CONCURRENCY);
     }
 
     /**
@@ -131,7 +94,7 @@ public class AsyncConfig {
      */
     @Bean(name = "channelHeartbeatScheduler", destroyMethod = "shutdownNow")
     public ScheduledExecutorService channelHeartbeatScheduler() {
-        ThreadFactory namedFactory = createNamedThreadFactory("channel-heartbeat-", true);
+        ThreadFactory namedFactory = createNamedPlatformThreadFactory("channel-heartbeat-", true);
         ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(
                 CHANNEL_HEARTBEAT_CORE_POOL_SIZE,
                 namedFactory,
@@ -141,14 +104,87 @@ public class AsyncConfig {
     }
 
     /**
-     * 创建具有业务含义前缀的线程工厂，便于线上排查堆栈。
+     * 创建带命名虚拟线程工厂与并发上限护栏的 {@link ExecutorService}。
      */
-    private static ThreadFactory createNamedThreadFactory(String prefix, boolean daemon) {
+    static ExecutorService createBoundedVirtualExecutor(String namePrefix, int maxConcurrency) {
+        ThreadFactory virtualFactory = Thread.ofVirtual().name(namePrefix, 1).factory();
+        ExecutorService delegate = Executors.newThreadPerTaskExecutor(virtualFactory);
+        return new BoundedVirtualExecutorService(namePrefix, delegate, maxConcurrency);
+    }
+
+    /**
+     * 创建具有业务含义前缀的平台线程工厂，用于定时调度线程排查堆栈。
+     */
+    private static ThreadFactory createNamedPlatformThreadFactory(String prefix, boolean daemon) {
         AtomicInteger counter = new AtomicInteger(1);
         return runnable -> {
             Thread thread = new Thread(runnable, prefix + counter.getAndIncrement());
             thread.setDaemon(daemon);
             return thread;
         };
+    }
+
+    /**
+     * 有界并发虚拟线程执行器包装：超出并发上限时立即抛出 {@link RejectedExecutionException} 实施背压。
+     */
+    private static final class BoundedVirtualExecutorService extends AbstractExecutorService {
+
+        private final String namePrefix;
+        private final ExecutorService delegate;
+        private final Semaphore permits;
+
+        private BoundedVirtualExecutorService(String namePrefix, ExecutorService delegate, int maxConcurrency) {
+            this.namePrefix = namePrefix;
+            this.delegate = delegate;
+            this.permits = new Semaphore(Math.max(1, maxConcurrency));
+        }
+
+        @Override
+        public void execute(Runnable command) {
+            Objects.requireNonNull(command, "command must not be null");
+            if (delegate.isShutdown()) {
+                throw new RejectedExecutionException("Executor already shut down: " + namePrefix);
+            }
+            if (!permits.tryAcquire()) {
+                throw new RejectedExecutionException("Virtual executor concurrency limit reached: " + namePrefix);
+            }
+            try {
+                delegate.execute(() -> {
+                    try {
+                        command.run();
+                    } finally {
+                        permits.release();
+                    }
+                });
+            } catch (RuntimeException | Error ex) {
+                permits.release();
+                throw ex;
+            }
+        }
+
+        @Override
+        public void shutdown() {
+            delegate.shutdown();
+        }
+
+        @Override
+        public List<Runnable> shutdownNow() {
+            return delegate.shutdownNow();
+        }
+
+        @Override
+        public boolean isShutdown() {
+            return delegate.isShutdown();
+        }
+
+        @Override
+        public boolean isTerminated() {
+            return delegate.isTerminated();
+        }
+
+        @Override
+        public boolean awaitTermination(long timeout, TimeUnit unit) throws InterruptedException {
+            return delegate.awaitTermination(timeout, unit);
+        }
     }
 }

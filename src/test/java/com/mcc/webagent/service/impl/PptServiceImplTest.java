@@ -286,7 +286,7 @@ class PptServiceImplTest {
 
         verify(storageManager).putBytes(eq("web-agent"), eq("ppt/1/100/v2.pptx"), any(byte[].class), contains("presentationml"));
         verify(artifactMapper, never()).insert(any(ArtifactPO.class));
-        verify(artifactMapper).update(isNull(), any(LambdaUpdateWrapper.class));
+        verify(artifactMapper).updateById(any(ArtifactPO.class));
 
         long slideReadyFrames = frames.stream()
                 .filter(f -> "slide_ready".equals(asMeta(f).get("stage")))
@@ -394,7 +394,9 @@ class PptServiceImplTest {
 
         // 零 DB 污染：既未写中间 stage，也未标 FAILED，Artifact 与 Deck 原封不动
         verify(pptDeckMapper, never()).update(any(), any());
+        verify(pptDeckMapper, never()).updateById(any(PptDeckPO.class));
         verify(artifactMapper, never()).update(any(), any());
+        verify(artifactMapper, never()).updateById(any(ArtifactPO.class));
         assertThat(readyDeck.getStatus()).isEqualTo(PptDeckStatusEnum.READY.getCode());
         assertThat(readyDeck.getStage()).isEqualTo(PptStageEnum.RENDER.getCode());
         assertThat(readyDeck.getThemeId()).isEqualTo("editorial");

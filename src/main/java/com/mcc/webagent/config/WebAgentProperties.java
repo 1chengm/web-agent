@@ -283,8 +283,10 @@ public class WebAgentProperties {
             private String model = "qwen-image-3.0-pro";
             private String endpoint = "";
             private String apiKey = "";
-            private int concurrency = 4;
-            private int timeoutSeconds = 60;
+            private int concurrency = 2;
+            private int timeoutSeconds = 90;
+            private long staggerDelayMs = 1000L;
+            private boolean serialCompensationEnabled = true;
         }
     }
 

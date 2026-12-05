@@ -30,8 +30,7 @@ import com.mcc.webagent.service.EmailVerificationService;
 import com.mcc.webagent.service.FileStorageService;
 import com.mcc.webagent.service.UserService;
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -50,9 +49,9 @@ import java.util.Objects;
  */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class UserServiceImpl implements UserService {
 
-    private static final Logger logger = LoggerFactory.getLogger(UserServiceImpl.class);
 
     private final UserAccountManager userAccountManager;
     private final EmailVerificationService emailVerificationService;
@@ -205,7 +204,7 @@ public class UserServiceImpl implements UserService {
 
     @Override
     public void logout() {
-        logger.debug("处理无状态用户登出请求");
+        log.debug("处理无状态用户登出请求");
     }
 
     @Override

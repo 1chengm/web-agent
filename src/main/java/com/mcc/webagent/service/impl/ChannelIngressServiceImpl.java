@@ -44,8 +44,7 @@ import com.mcc.webagent.service.TurnService;
 import com.mcc.webagent.strategy.channel.ChannelAdapterExecutor;
 import com.mcc.webagent.strategy.channel.ChannelAdapterStrategy;
 import lombok.RequiredArgsConstructor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
@@ -74,9 +73,9 @@ import java.util.List;
  */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class ChannelIngressServiceImpl implements ChannelIngressService {
 
-    private static final Logger logger = LoggerFactory.getLogger(ChannelIngressServiceImpl.class);
 
     static final long CLARIFY_TTL_SECONDS = 120L;
 
@@ -168,11 +167,11 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
         }
         ChannelAdapterStrategy adapter = adapterExecutor.findStrategy(inbound.getChannelType()).orElse(null);
         if (adapter == null || !adapter.isEnabled()) {
-            logger.debug("忽略未注册或未启用的 IM 渠道消息：channel={}", inbound.getChannelType());
+            log.debug("忽略未注册或未启用的 IM 渠道消息：channel={}", inbound.getChannelType());
             return;
         }
         if (!tryAcquireEventDedup(inbound.getChannelType().getCode(), inbound.getEventId())) {
-            logger.debug("忽略重复 IM 入站事件：channel={}, eventId={}",
+            log.debug("忽略重复 IM 入站事件：channel={}, eventId={}",
                     inbound.getChannelType().getCode(), inbound.getEventId());
             return;
         }
@@ -187,7 +186,7 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
         try {
             processInbound(adapter, inbound, appId, bindingChatId, scope);
         } catch (Exception e) {
-            logger.error("处理 IM 入站消息未捕获异常：channel={}, scope={}, eventId={}, error={}",
+            log.error("处理 IM 入站消息未捕获异常：channel={}, scope={}, eventId={}, error={}",
                     inbound.getChannelType().getCode(), scope.getCode(), inbound.getEventId(), e.getMessage(), e);
             deliveryHelper.safeReplyText(adapter, inbound, "服务暂时开小差了，请稍后重试。");
         }
@@ -238,7 +237,7 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
         Long ownerUserId = identity.getUserId();
         UserPO activeOwner = resolveActiveUserOrNull(ownerUserId);
         if (activeOwner == null) {
-            logger.warn("拦截已停用或失效用户的 IM 私聊请求：channel={}, userId={}, extUserId={}",
+            log.warn("拦截已停用或失效用户的 IM 私聊请求：channel={}, userId={}, extUserId={}",
                     inbound.getChannelType().getCode(), ownerUserId, inbound.getExternalUserId());
             deliveryHelper.safeReplyText(adapter, inbound, "你的 Epsilon 账号当前已停用或不可用，请联系管理员处理。");
             return null;
@@ -261,14 +260,14 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
             String bindingChatId) {
         Long groupBotUserId = properties.getChannel().getGroupBotUserId();
         if (groupBotUserId == null || groupBotUserId <= 0L) {
-            logger.error("IM 群聊未配置系统群服务账号 webagent.channel.group-bot-user-id");
+            log.error("IM 群聊未配置系统群服务账号 webagent.channel.group-bot-user-id");
             deliveryHelper.safeReplyText(adapter, inbound, "群聊助手尚未完成服务账号配置，请联系管理员设置系统群服务账号。");
             return null;
         }
         try {
             userAccountManager.findActiveUserById(groupBotUserId);
         } catch (BusinessException be) {
-            logger.error("IM 群聊系统服务账号无效或已被禁用：groupBotUserId={}, error={}",
+            log.error("IM 群聊系统服务账号无效或已被禁用：groupBotUserId={}, error={}",
                     groupBotUserId, be.getMessage());
             deliveryHelper.safeReplyText(adapter, inbound, "群聊助手服务账号暂不可用，请联系管理员检查配置。");
             return null;
@@ -286,7 +285,7 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
         if (boundIdentity != null && boundIdentity.getUserId() != null) {
             activeBoundUser = resolveActiveUserOrNull(boundIdentity.getUserId());
             if (activeBoundUser == null) {
-                logger.warn("群聊发送者绑定的 Epsilon 账号已停用或不可用，降级撤销其绑定态：channel={}, userId={}, extUserId={}",
+                log.warn("群聊发送者绑定的 Epsilon 账号已停用或不可用，降级撤销其绑定态：channel={}, userId={}, extUserId={}",
                         inbound.getChannelType().getCode(), boundIdentity.getUserId(), inbound.getExternalUserId());
                 boundAccountDisabled = true;
                 boundIdentity = null;
@@ -562,7 +561,7 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
                 deliveryHelper.safeReplyText(ctx.adapter(), ctx.inbound(), busyMsg);
                 return;
             }
-            logger.warn("提交内部 IM 轮次失败：convId={}, code={}, msg={}",
+            log.warn("提交内部 IM 轮次失败：convId={}, code={}, msg={}",
                     targetConv.getId(), be.getErrorCode(), be.getMessage());
             deliveryHelper.safeReplyText(ctx.adapter(), ctx.inbound(),
                     be.getMessage() != null ? be.getMessage() : "提交任务失败，请稍后重试。");
@@ -668,7 +667,7 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
             return new TrunkState(binding, trunk);
         } catch (BusinessException be) {
             if (be.getErrorCode() == ErrorCodeEnum.NOT_FOUND || be.getErrorCode() == ErrorCodeEnum.FORBIDDEN) {
-                logger.info("检测到 IM 常驻主干会话悬挂指针（已在 Web 端删除或换主），自动清理自愈：bindingId={}, convId={}",
+                log.info("检测到 IM 常驻主干会话悬挂指针（已在 Web 端删除或换主），自动清理自愈：bindingId={}, convId={}",
                         binding.getId(), binding.getTrunkConversationId());
                 channelBindingManager.clearTrunkConversation(binding.getId());
                 return new TrunkState(binding, null);
@@ -802,7 +801,7 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
             }
             return count == null || count <= limit;
         } catch (Exception e) {
-            logger.warn("IM 群聊小时限流 Redis 异常（降级放行）：key={}, field={}, error={}", key, kind.field, e.getMessage());
+            log.warn("IM 群聊小时限流 Redis 异常（降级放行）：key={}, field={}, error={}", key, kind.field, e.getMessage());
             return true;
         }
     }
