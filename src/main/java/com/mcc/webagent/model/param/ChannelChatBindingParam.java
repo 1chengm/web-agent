@@ -7,7 +7,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 /**
- * IM 聊天窗口与活跃会话指针读写参数对象。
+ * IM 聊天窗口与常驻主干会话指针读写参数对象。
  *
  * @author web-agent
  * @since 2026-12-05
@@ -27,8 +27,6 @@ public class ChannelChatBindingParam {
     private String externalChatId;
 
     private Long ownerUserId;
-
-    private Long activeConversationId;
 
     private Long trunkConversationId;
 

@@ -155,10 +155,6 @@ webagent:
   channel:
     public-base-url: ${WEBAGENT_CHANNEL_PUBLIC_BASE_URL:https://www.epsilon.beauty}
     bind-code-ttl-seconds: ${WEBAGENT_CHANNEL_BIND_CODE_TTL_SECONDS:300}
-    bind-max-fail-attempts: ${WEBAGENT_CHANNEL_BIND_MAX_FAIL_ATTEMPTS:5}
-    bind-fail-cooldown-seconds: ${WEBAGENT_CHANNEL_BIND_FAIL_COOLDOWN_SECONDS:600}
-    event-dedup-ttl-seconds: ${WEBAGENT_CHANNEL_EVENT_DEDUP_TTL_SECONDS:86400}
-    chat-lock-ttl-seconds: ${WEBAGENT_CHANNEL_CHAT_LOCK_TTL_SECONDS:30}
     download-sign-ttl-seconds: ${WEBAGENT_CHANNEL_DOWNLOAD_SIGN_TTL_SECONDS:86400}
     download-sign-secret: ${WEBAGENT_CHANNEL_DOWNLOAD_SIGN_SECRET:}
     group-bot-user-id: ${WEBAGENT_CHANNEL_GROUP_BOT_USER_ID:}
@@ -182,10 +178,3 @@ webagent:
       enabled: ${WEBAGENT_CHANNEL_ROUTER_ENABLED:true}
       model-slot: ${WEBAGENT_CHANNEL_ROUTER_MODEL_SLOT:router}
       timeout-seconds: ${WEBAGENT_CHANNEL_ROUTER_TIMEOUT_SECONDS:5}
-      trunk-inline-messages: ${WEBAGENT_CHANNEL_ROUTER_TRUNK_INLINE_MESSAGES:10}
-      trunk-inline-max-chars: ${WEBAGENT_CHANNEL_ROUTER_TRUNK_INLINE_MAX_CHARS:3000}
-      delta-max-messages: ${WEBAGENT_CHANNEL_ROUTER_DELTA_MAX_MESSAGES:4}
-      delta-max-chars: ${WEBAGENT_CHANNEL_ROUTER_DELTA_MAX_CHARS:1200}
-      max-recent-tasks: ${WEBAGENT_CHANNEL_ROUTER_MAX_RECENT_TASKS:5}
-      clarify-ttl-seconds: ${WEBAGENT_CHANNEL_ROUTER_CLARIFY_TTL_SECONDS:120}
-      outline-sticky-minutes: ${WEBAGENT_CHANNEL_ROUTER_OUTLINE_STICKY_MINUTES:15}

@@ -140,19 +140,19 @@ class ChannelBindingManagerTest {
         ChannelConversationBindingPO existing = new ChannelConversationBindingPO();
         existing.setId(9L);
         existing.setOwnerUserId(10L);
-        existing.setActiveConversationId(100L);
+        existing.setTrunkConversationId(100L);
         when(chatBindingMapper.selectOne(any())).thenReturn(existing);
 
-        ChannelConversationBindingPO updated = manager.upsertChatBinding(ChannelChatBindingParam.builder()
+        ChannelConversationBindingPO updated = manager.upsertTrunkBinding(ChannelChatBindingParam.builder()
                 .channelType(ChannelTypeEnum.FEISHU.getCode())
                 .appId("cli_1")
                 .chatScope(ChannelChatScopeEnum.DM.getCode())
                 .externalChatId("ou_77")
                 .ownerUserId(77L)
-                .activeConversationId(200L)
+                .trunkConversationId(200L)
                 .build());
         assertEquals(77L, updated.getOwnerUserId());
-        assertEquals(200L, updated.getActiveConversationId());
+        assertEquals(200L, updated.getTrunkConversationId());
         verify(chatBindingMapper).update(isNull(), any(LambdaUpdateWrapper.class));
 
         ConversationDTO groupConv = new ConversationDTO();
@@ -173,7 +173,7 @@ class ChannelBindingManagerTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void shouldUpsertAndClearTrunkConversationPointerKeepingActiveCompat() {
+    void shouldUpsertAndClearTrunkConversationPointerOnly() {
         when(chatBindingMapper.selectOne(any())).thenReturn(null);
         ChannelConversationBindingPO created = manager.upsertTrunkBinding(ChannelChatBindingParam.builder()
                 .channelType(ChannelTypeEnum.QQ_BOT.getCode())
@@ -184,7 +184,6 @@ class ChannelBindingManagerTest {
                 .trunkConversationId(301L)
                 .build());
         assertEquals(301L, created.getTrunkConversationId());
-        assertEquals(301L, created.getActiveConversationId());
         verify(chatBindingMapper).insert(any(ChannelConversationBindingPO.class));
 
         manager.clearTrunkConversation(88L);
@@ -194,7 +193,7 @@ class ChannelBindingManagerTest {
         String sqlSet = captor.getValue().getSqlSet();
         assertNotNull(sqlSet);
         assertTrue(sqlSet.contains("trunk_conversation_id"));
-        assertTrue(sqlSet.contains("active_conversation_id"));
+        assertFalse(sqlSet.contains("active_conversation_id"));
         assertTrue(sqlSet.contains("updated_at"));
     }
 }

@@ -31,6 +31,8 @@ public final class ChannelContextFormatter {
     private static final String CLOSE_TRUNK_CONTEXT_TAG = "\n</channel_recent_context>\n\n";
     private static final String OPEN_TRUNK_DELTA_TAG = "<recent_trunk_delta>\n";
     private static final String CLOSE_TRUNK_DELTA_TAG = "\n</recent_trunk_delta>\n\n";
+    private static final String OPEN_RECENT_TASKS_TAG = "<recent_channel_tasks>\n";
+    private static final String CLOSE_RECENT_TASKS_TAG = "\n</recent_channel_tasks>\n\n";
 
     private static final String SPEAKER_PREFIX_OPEN = "[发言人: ";
     private static final String SPEAKER_PREFIX_CLOSE = "] ";
@@ -75,6 +77,18 @@ public final class ChannelContextFormatter {
     }
 
     /**
+     * 将当前窗口近期活跃任务账本包装为 {@code <recent_channel_tasks>...</recent_channel_tasks>}，
+     * 供常驻主干 {@code CHAT} 轮次作为即时上下文前缀注入（单一真相源，零状态污染）。
+     */
+    public static String formatRecentTasksForTrunk(List<ChannelTaskPO> tasks) {
+        String ledger = formatTaskLedgerForRouter(tasks);
+        if (ledger.isEmpty()) {
+            return "";
+        }
+        return OPEN_RECENT_TASKS_TAG + ledger + CLOSE_RECENT_TASKS_TAG;
+    }
+
+    /**
      * 为 Slow Path 轻量 Router 生成紧凑的任务账本清单（每行 {@code #seq | MODE | title | STATUS | ...}）。
      */
     public static String formatTaskLedgerForRouter(List<ChannelTaskPO> tasks) {
@@ -83,7 +97,7 @@ public final class ChannelContextFormatter {
         }
         StringBuilder sb = new StringBuilder();
         for (ChannelTaskPO task : tasks) {
-            if (task == null || task.getTaskSeq() == null) {
+            if (task == null || task.getTaskSeq() == null || Boolean.TRUE.equals(task.getArchived())) {
                 continue;
             }
             if (!sb.isEmpty()) {

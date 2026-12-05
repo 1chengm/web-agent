@@ -1,6 +1,5 @@
 package com.mcc.webagent.service.impl;
 
-import com.mcc.webagent.common.constant.RedisKeyConstant;
 import com.mcc.webagent.common.enums.ChannelIdentityScopeEnum;
 import com.mcc.webagent.common.enums.ChannelTypeEnum;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
@@ -47,7 +46,7 @@ import static org.mockito.Mockito.when;
 
 /**
  * {@link ChannelBindServiceImpl} 单元测试：覆盖 8 位去易混字符绑定码生成、Lua 原子消费与首绑/幂等重绑/双边换绑、
- * 试错冷却频控（TOO_MANY_REQUESTS）、无效码累加失败计数及解绑不触发 OAuth 防锁死。
+ * 无效码格式与过期拦截及解绑不触发 OAuth 防锁死。
  *
  * @author web-agent
  * @since 2026-12-05
@@ -104,8 +103,6 @@ class ChannelBindServiceImplTest {
 
     @Test
     void shouldAtomicallyConsumeBindCodeSwitchAccountAndClearOldDmPointers() {
-        String failKey = RedisKeyConstant.buildChannelBindFailKey("feishu", "ou_A");
-        when(valueOperations.get(failKey)).thenReturn("2");
         when(redisTemplate.execute(any(), anyList())).thenReturn("202");
 
         UserPO targetUser = new UserPO();
@@ -145,7 +142,6 @@ class ChannelBindServiceImplTest {
         assertEquals(202L, result.userId());
         assertEquals("小李", result.nickname());
         assertTrue(result.switchedFromPrevious());
-        verify(redisTemplate).delete(failKey);
         verify(channelBindingManager).deleteIdentity(9L);
         verify(channelBindingManager).deleteDmChatBinding(ChannelChatBindingParam.forDm("feishu", "cli_1", "ou_A"));
         verify(channelTaskManager).archiveWindowTasks(ChannelTaskWindowParam.of("feishu", "cli_1", "dm", "ou_A"));
@@ -187,9 +183,7 @@ class ChannelBindServiceImplTest {
     }
 
     @Test
-    void shouldRejectInvalidOrExpiredBindCodeAndIncrementFailCounterWithCooldown() {
-        String failKey = RedisKeyConstant.buildChannelBindFailKey("qq_bot", "u1");
-        when(valueOperations.get(failKey)).thenReturn(null);
+    void shouldRejectInvalidOrExpiredBindCodeWithoutTouchingRedisOnBadFormat() {
         when(redisTemplate.execute(any(), anyList())).thenReturn(null);
 
         BusinessException expiredEx = assertThrows(BusinessException.class, () -> service.bindByCode(
@@ -202,8 +196,6 @@ class ChannelBindServiceImplTest {
                         .externalUserId("u1")
                         .build()));
         assertEquals(ErrorCodeEnum.CHANNEL_BIND_CODE_INVALID.getCode(), expiredEx.getCode());
-        verify(valueOperations).increment(failKey);
-        verify(redisTemplate).expire(failKey, Duration.ofSeconds(600));
 
         // 含易混字符 0 / O / 1 / I 或长度不足 8 位，直接拦截且不消费 Redis 绑定码
         BusinessException formatEx = assertThrows(BusinessException.class, () -> service.bindByCode(
@@ -216,25 +208,6 @@ class ChannelBindServiceImplTest {
                         .build()));
         assertEquals(ErrorCodeEnum.CHANNEL_BIND_CODE_INVALID.getCode(), formatEx.getCode());
         verify(redisTemplate, times(1)).execute(any(), anyList());
-        verify(valueOperations, times(2)).increment(failKey);
-    }
-
-    @Test
-    void shouldBlockBindAttemptWithTooManyRequestsWhenFailLimitReached() {
-        String failKey = RedisKeyConstant.buildChannelBindFailKey("feishu", "ou_brute");
-        when(valueOperations.get(failKey)).thenReturn("5");
-
-        BusinessException ex = assertThrows(BusinessException.class, () -> service.bindByCode(
-                ChannelBindByCodeParam.builder()
-                        .code("A7K9P2M4")
-                        .channelType("feishu")
-                        .appId("cli_1")
-                        .identityScope("unified")
-                        .externalUserId("ou_brute")
-                        .build()));
-
-        assertEquals(ErrorCodeEnum.TOO_MANY_REQUESTS.getCode(), ex.getCode());
-        verify(redisTemplate, never()).execute(any(), anyList());
     }
 
     @Test

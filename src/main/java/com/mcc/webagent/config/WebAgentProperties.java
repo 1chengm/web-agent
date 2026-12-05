@@ -295,10 +295,6 @@ public class WebAgentProperties {
     public static class Channel {
         private String publicBaseUrl = "https://www.epsilon.beauty";
         private int bindCodeTtlSeconds = 300;
-        private int bindMaxFailAttempts = 5;
-        private int bindFailCooldownSeconds = 600;
-        private int eventDedupTtlSeconds = 86400;
-        private int chatLockTtlSeconds = 30;
         private long downloadSignTtlSeconds = 86400L;
         private String downloadSignSecret = "";
         private Long groupBotUserId;
@@ -335,20 +331,13 @@ public class WebAgentProperties {
         }
 
         /**
-         * IM SuperAgent Fast/Slow 双层意图路由与主干-分支上下文预算配置。
+         * IM SuperAgent Slow Path 轻量意图路由配置。
          */
         @Data
         public static class Router {
             private boolean enabled = true;
             private String modelSlot = "router";
             private int timeoutSeconds = 5;
-            private int trunkInlineMessages = 10;
-            private int trunkInlineMaxChars = 3000;
-            private int deltaMaxMessages = 4;
-            private int deltaMaxChars = 1200;
-            private int maxRecentTasks = 5;
-            private int clarifyTtlSeconds = 120;
-            private int outlineStickyMinutes = 15;
         }
     }
 }

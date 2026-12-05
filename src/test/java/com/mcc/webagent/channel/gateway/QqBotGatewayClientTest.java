@@ -14,7 +14,6 @@ import okhttp3.WebSocket;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
-import org.springframework.beans.factory.ObjectProvider;
 
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -172,8 +171,6 @@ class QqBotGatewayClientTest {
         props.getChannel().getQqBot().setClientSecret("secret_qq");
 
         HttpClient mockHttp = mock(HttpClient.class);
-        ObjectProvider<org.springframework.data.redis.core.StringRedisTemplate> emptyRedis = mock(ObjectProvider.class);
-        when(emptyRedis.getIfAvailable()).thenReturn(null);
 
         HttpResponse<String> tokenResp = mock(HttpResponse.class);
         when(tokenResp.statusCode()).thenReturn(200);
@@ -194,12 +191,12 @@ class QqBotGatewayClientTest {
         when(mockHttp.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
                 .thenReturn(tokenResp, gatewayResp, uploadResp, sendResp);
 
-        QqBotHttpClient client = new QqBotHttpClient(props, mockHttp, objectMapper, emptyRedis);
+        QqBotHttpClient client = new QqBotHttpClient(props, mockHttp, objectMapper);
 
         String wsUrl = client.getGatewayUrl();
         assertEquals("wss://api.sgroup.qq.com/websocket", wsUrl);
 
-        // 无 Redis 时自动降级本地递增序号
+        // JVM 本地递增序号
         assertEquals(1, client.nextMsgSeq("msg_x"));
         assertEquals(2, client.nextMsgSeq("msg_x"));
 

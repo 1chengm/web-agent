@@ -596,47 +596,6 @@ public class TurnPersistenceManager {
     }
 
     /**
-     * 向常驻主干会话写入一条分支任务里程碑回流摘要消息（{@code role = ASSISTANT}、{@code turnId = null}、
-     * {@code finishReason = STOP}），并原子递增 {@code message_count} 与刷新 {@code last_message_at}（不修改会话标题）。
-     *
-     * @param conversationId 目标主干会话 ID
-     * @param noteText       精简里程碑摘要正文
-     * @return 新写入消息的主键 ID，入参非法时返回 {@code null}
-     */
-    public Long insertMilestoneNoteMessage(Long conversationId, String noteText) {
-        if (conversationId == null || conversationId <= 0L || noteText == null || noteText.isBlank()) {
-            return null;
-        }
-        String trimmed = noteText.trim();
-        OffsetDateTime now = OffsetDateTime.now();
-
-        Map<String, Object> textBlock = new LinkedHashMap<>(4);
-        textBlock.put("type", MessageBlockTypeEnum.TEXT.getCode());
-        textBlock.put("source", EventSourceEnum.MAIN.getCode());
-        textBlock.put("text", trimmed);
-
-        ChatMessagePO noteMsg = new ChatMessagePO();
-        noteMsg.setConversationId(conversationId);
-        noteMsg.setTurnId(null);
-        noteMsg.setRole(MessageRoleEnum.ASSISTANT.getCode());
-        noteMsg.setBlocks(List.of(textBlock));
-        noteMsg.setTextPreview(truncatePreview(trimmed));
-        noteMsg.setFinishReason(FinishReasonEnum.STOP.getCode());
-        noteMsg.setInherited(Boolean.FALSE);
-        noteMsg.setCreatedAt(now);
-        messageMapper.insert(noteMsg);
-
-        conversationMapper.update(
-                null,
-                new LambdaUpdateWrapper<ChatConversationPO>()
-                        .eq(ChatConversationPO::getId, conversationId)
-                        .setSql("message_count = COALESCE(message_count, 0) + 1")
-                        .set(ChatConversationPO::getLastMessageAt, now)
-                        .set(ChatConversationPO::getUpdatedAt, now));
-        return noteMsg.getId();
-    }
-
-    /**
      * 按主键查询轮次记录（不存在或入参为空返回 {@code null}）。
      *
      * @param turnId 轮次 ID

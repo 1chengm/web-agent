@@ -55,6 +55,7 @@ public class ChannelIntentRouter {
 
     private static final int ROUTER_MAX_TOKENS = 256;
     private static final int MIN_TIMEOUT_SECONDS = 1;
+    private static final int ROUTER_TRUNK_SUMMARY_MAX_CHARS = 1200;
     private static final String CONFIDENCE_LOW = "low";
     private static final String CONFIDENCE_MEDIUM = "medium";
 
@@ -101,7 +102,7 @@ public class ChannelIntentRouter {
         }
 
         int timeoutSeconds = Math.max(MIN_TIMEOUT_SECONDS, routerCfg.getTimeoutSeconds());
-        String userPrompt = buildUserPrompt(param, routerCfg);
+        String userPrompt = buildUserPrompt(param);
 
         String rawOutput;
         try {
@@ -159,11 +160,11 @@ public class ChannelIntentRouter {
         return null;
     }
 
-    private String buildUserPrompt(ChannelIntentRouteParam param, WebAgentProperties.Channel.Router routerCfg) {
+    private String buildUserPrompt(ChannelIntentRouteParam param) {
         String scopeLabel = param.getChatScope() == ChannelChatScopeEnum.GROUP ? "GROUP（群聊）" : "DM（私聊）";
         String ledger = ChannelContextFormatter.formatTaskLedgerForRouter(param.getRecentTasks());
         String trunkSummary = ChannelContextFormatter.formatRecentTrunkMessagesForRouter(
-                param.getRecentTrunkMessages(), routerCfg.getDeltaMaxChars());
+                param.getRecentTrunkMessages(), ROUTER_TRUNK_SUMMARY_MAX_CHARS);
 
         StringBuilder sb = new StringBuilder(512);
         sb.append("聊天场景：").append(scopeLabel).append('\n');

@@ -10,7 +10,7 @@ import lombok.Data;
 import java.time.OffsetDateTime;
 
 /**
- * IM 聊天窗口与当前活跃 Web 会话指针表 {@code channel_conversation_binding} 数据持久化对象。
+ * IM 聊天窗口与常驻主干会话指针表 {@code channel_conversation_binding} 数据持久化对象。
  *
  * @author web-agent
  * @since 2026-12-05
@@ -31,8 +31,6 @@ public class ChannelConversationBindingPO {
     private String externalChatId;
 
     private Long ownerUserId;
-
-    private Long activeConversationId;
 
     private Long trunkConversationId;
 

@@ -2,9 +2,7 @@ package com.mcc.webagent.rpc.http;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.mcc.webagent.common.constant.RedisKeyConstant;
 import com.mcc.webagent.common.enums.ChannelChatScopeEnum;
-import com.mcc.webagent.common.enums.ChannelTypeEnum;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.config.WebAgentProperties;
@@ -13,10 +11,7 @@ import com.mcc.webagent.model.param.QqUploadMediaParam;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
@@ -28,6 +23,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -37,9 +33,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * QQ 开放平台机器人 OpenAPI v2 纯出站防腐层客户端（ACL，严禁依赖任何 {@code service.*}）：
  * <ul>
- *   <li>{@code getAppAccessToken}：优先命中 Redis 缓存（无 Redis 降级内存缓存），按 {@code expires_in - 120s} 续期；</li>
+ *   <li>{@code getAppAccessToken}：使用 JVM 内存缓存，按 {@code expires_in - 120s} 续期，401 自动失效刷新；</li>
  *   <li>{@code getGatewayUrl}：严格使用 {@code Authorization: QQBot <token>}；</li>
- *   <li>{@code nextMsgSeq}：通过 Redis {@code INCR channel:qq:msgseq:{msgId}}（TTL 3600s，无 Redis 降级原子计数）递增序号；</li>
+ *   <li>{@code nextMsgSeq}：使用有界带过期清理的 JVM 内存计数器（TTL 10 分钟、容量上限 10,000）递增被动回复序号；</li>
  *   <li>{@code uploadAndSendFile}：{@code file_type=4} + {@code file_name} + {@code srv_send_msg=false}，
  *       公网 {@code https://} 优先走 {@code url} 零堆膨胀，本地开发态降级 {@code file_data} Base64，再发 {@code msg_type=7}。</li>
  * </ul>
@@ -60,8 +56,8 @@ public class QqBotHttpClient {
     private static final int DEFAULT_TOKEN_EXPIRES_SECONDS = 7200;
     private static final int TOKEN_REFRESH_LEAD_SECONDS = 120;
     private static final int MIN_TOKEN_CACHE_SECONDS = 60;
-    private static final int MSG_SEQ_TTL_SECONDS = 3600;
-    private static final int LOCAL_SEQ_MAP_CAP = 10_000;
+    static final long MSG_SEQ_TTL_MS = Duration.ofMinutes(10).toMillis();
+    static final int LOCAL_SEQ_MAP_CAP = 10_000;
     private static final int MSG_TYPE_RICH_MEDIA = 7;
     private static final int DEFAULT_FILE_TYPE_GENERIC = 4;
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(20);
@@ -74,14 +70,18 @@ public class QqBotHttpClient {
     @Qualifier("jackson2ObjectMapper")
     private final ObjectMapper objectMapper;
 
-    private final ObjectProvider<StringRedisTemplate> redisTemplateProvider;
+    private final ConcurrentHashMap<String, MsgSeqEntry> localMsgSeqMap = new ConcurrentHashMap<>(64);
+    private final Object tokenRefreshLock = new Object();
+    private volatile CachedToken cachedToken;
 
-    private final ConcurrentHashMap<String, AtomicInteger> localMsgSeqMap = new ConcurrentHashMap<>(64);
-    private volatile String localCachedToken;
-    private volatile long localTokenExpiresAtEpochSec;
+    private record CachedToken(String value, long expiresAtEpochSec) {
+    }
+
+    private record MsgSeqEntry(AtomicInteger counter, long expiresAtMs) {
+    }
 
     /**
-     * 获取 QQ 开放平台应用级 {@code access_token}（优先读 Redis 缓存，未命中则向官方鉴权接口换取并缓存）。
+     * 获取 QQ 开放平台应用级 {@code access_token}（命中 JVM 内存缓存直接返回，过期则向官方鉴权接口换取）。
      */
     public String getAppAccessToken() {
         WebAgentProperties.Channel.QqBot cfg = properties.getChannel().getQqBot();
@@ -91,76 +91,61 @@ public class QqBotHttpClient {
             throw BusinessException.of(ErrorCodeEnum.CHANNEL_UNSUPPORTED, "QQ 机器人未配置 appId 或 clientSecret");
         }
 
-        String redisKey = RedisKeyConstant.buildChannelAccessTokenKey(ChannelTypeEnum.QQ_BOT.getCode(), appId);
-        StringRedisTemplate redis = getRedisOrNull();
-        if (redis != null) {
-            try {
-                ValueOperations<String, String> ops = redis.opsForValue();
-                if (ops != null) {
-                    String cached = ops.get(redisKey);
-                    if (StringUtils.hasText(cached)) {
-                        return cached.trim();
-                    }
-                }
-            } catch (Exception e) {
-                logger.warn("读取 QQ access_token Redis 缓存失败，降级直连刷新：{}", e.getMessage());
-            }
-        } else if (StringUtils.hasText(localCachedToken)
-                && Instant.now().getEpochSecond() < localTokenExpiresAtEpochSec) {
-            return localCachedToken;
+        CachedToken current = this.cachedToken;
+        long nowEpochSec = Instant.now().getEpochSecond();
+        if (current != null && StringUtils.hasText(current.value()) && nowEpochSec < current.expiresAtEpochSec()) {
+            return current.value();
         }
 
-        String tokenUrl = StringUtils.hasText(cfg.getTokenUrl()) ? cfg.getTokenUrl().trim() : DEFAULT_TOKEN_URL;
-        Map<String, String> payload = new LinkedHashMap<>(2);
-        payload.put("appId", appId);
-        payload.put("clientSecret", clientSecret);
-
-        try {
-            HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(tokenUrl))
-                    .timeout(REQUEST_TIMEOUT)
-                    .header("Content-Type", "application/json")
-                    .header("Accept", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(
-                            objectMapper.writeValueAsString(payload), StandardCharsets.UTF_8))
-                    .build();
-
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                logger.warn("获取 QQ access_token 返回非 2xx：status={}, body={}", response.statusCode(), response.body());
-                throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "获取 QQ Bot 访问令牌失败");
+        synchronized (tokenRefreshLock) {
+            CachedToken rechecked = this.cachedToken;
+            if (rechecked != null
+                    && StringUtils.hasText(rechecked.value())
+                    && Instant.now().getEpochSecond() < rechecked.expiresAtEpochSec()) {
+                return rechecked.value();
             }
 
-            JsonNode root = objectMapper.readTree(response.body());
-            String token = root.path("access_token").asText("").trim();
-            if (!StringUtils.hasText(token)) {
-                logger.warn("QQ getAppAccessToken 未返回有效 access_token：body={}", response.body());
-                throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "QQ Bot 未返回有效访问令牌");
-            }
-            int expiresIn = parseExpiresIn(root.path("expires_in"));
-            int cacheTtl = Math.max(MIN_TOKEN_CACHE_SECONDS, expiresIn - TOKEN_REFRESH_LEAD_SECONDS);
+            String tokenUrl = StringUtils.hasText(cfg.getTokenUrl()) ? cfg.getTokenUrl().trim() : DEFAULT_TOKEN_URL;
+            Map<String, String> payload = new LinkedHashMap<>(2);
+            payload.put("appId", appId);
+            payload.put("clientSecret", clientSecret);
 
-            if (redis != null) {
-                try {
-                    ValueOperations<String, String> ops = redis.opsForValue();
-                    if (ops != null) {
-                        ops.set(redisKey, token, Duration.ofSeconds(cacheTtl));
-                    }
-                } catch (Exception e) {
-                    logger.warn("写入 QQ access_token Redis 缓存失败：{}", e.getMessage());
+            try {
+                HttpRequest request = HttpRequest.newBuilder()
+                        .uri(URI.create(tokenUrl))
+                        .timeout(REQUEST_TIMEOUT)
+                        .header("Content-Type", "application/json")
+                        .header("Accept", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(
+                                objectMapper.writeValueAsString(payload), StandardCharsets.UTF_8))
+                        .build();
+
+                HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                    logger.warn("获取 QQ access_token 返回非 2xx：status={}, body={}", response.statusCode(), response.body());
+                    throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "获取 QQ Bot 访问令牌失败");
                 }
+
+                JsonNode root = objectMapper.readTree(response.body());
+                String token = root.path("access_token").asText("").trim();
+                if (!StringUtils.hasText(token)) {
+                    logger.warn("QQ getAppAccessToken 未返回有效 access_token：body={}", response.body());
+                    throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "QQ Bot 未返回有效访问令牌");
+                }
+                int expiresIn = parseExpiresIn(root.path("expires_in"));
+                int cacheTtl = Math.max(MIN_TOKEN_CACHE_SECONDS, expiresIn - TOKEN_REFRESH_LEAD_SECONDS);
+
+                this.cachedToken = new CachedToken(token, Instant.now().getEpochSecond() + cacheTtl);
+                return token;
+            } catch (BusinessException e) {
+                throw e;
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "获取 QQ Bot 访问令牌被中断", ie);
+            } catch (Exception e) {
+                logger.warn("调用 QQ getAppAccessToken 接口异常：{}", e.getMessage());
+                throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "连接 QQ 鉴权服务失败", e);
             }
-            this.localCachedToken = token;
-            this.localTokenExpiresAtEpochSec = Instant.now().getEpochSecond() + cacheTtl;
-            return token;
-        } catch (BusinessException e) {
-            throw e;
-        } catch (InterruptedException ie) {
-            Thread.currentThread().interrupt();
-            throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "获取 QQ Bot 访问令牌被中断", ie);
-        } catch (Exception e) {
-            logger.warn("调用 QQ getAppAccessToken 接口异常：{}", e.getMessage());
-            throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "连接 QQ 鉴权服务失败", e);
         }
     }
 
@@ -199,36 +184,47 @@ public class QqBotHttpClient {
     }
 
     /**
-     * 按 {@code msg_id} 生成严格递增的被动回复序号 {@code msg_seq}：
-     * 优先使用 Redis {@code INCR channel:qq:msgseq:{msgId}}（首次设 3600s TTL），无 Redis 时自动降级本地原子计数。
+     * 按 {@code msg_id} 生成严格递增的被动回复序号 {@code msg_seq}（有界带过期清理的 JVM 内存计数器，TTL 10 分钟）。
      */
     public int nextMsgSeq(String msgId) {
+        return nextMsgSeq(msgId, System.currentTimeMillis(), LOCAL_SEQ_MAP_CAP);
+    }
+
+    int nextMsgSeq(String msgId, long nowMs, int maxCapacity) {
         if (!StringUtils.hasText(msgId)) {
             return 1;
         }
         String normalizedId = msgId.trim();
-        StringRedisTemplate redis = getRedisOrNull();
-        if (redis != null) {
-            try {
-                ValueOperations<String, String> ops = redis.opsForValue();
-                if (ops != null) {
-                    String key = RedisKeyConstant.buildQqMsgSeqKey(normalizedId);
-                    Long seq = ops.increment(key);
-                    if (seq != null && seq == 1L) {
-                        redis.expire(key, Duration.ofSeconds(MSG_SEQ_TTL_SECONDS));
-                    }
-                    if (seq != null && seq > 0L) {
-                        return seq.intValue();
-                    }
-                }
-            } catch (Exception e) {
-                logger.warn("Redis 递增 QQ msg_seq 失败，降级本地原子计数：{}", e.getMessage());
+        evictExpiredOrOldestMsgSeq(nowMs, maxCapacity);
+        MsgSeqEntry entry = localMsgSeqMap.compute(normalizedId, (key, existing) -> {
+            if (existing == null || existing.expiresAtMs() <= nowMs) {
+                return new MsgSeqEntry(new AtomicInteger(0), nowMs + MSG_SEQ_TTL_MS);
             }
+            return existing;
+        });
+        return entry.counter().incrementAndGet();
+    }
+
+    int localMsgSeqSize() {
+        return localMsgSeqMap.size();
+    }
+
+    private void evictExpiredOrOldestMsgSeq(long nowMs, int maxCapacity) {
+        if (localMsgSeqMap.size() < maxCapacity) {
+            return;
         }
-        if (localMsgSeqMap.size() > LOCAL_SEQ_MAP_CAP) {
-            localMsgSeqMap.clear();
+        localMsgSeqMap.entrySet().removeIf(entry -> entry.getValue().expiresAtMs() <= nowMs);
+        int currentSize = localMsgSeqMap.size();
+        if (currentSize < maxCapacity) {
+            return;
         }
-        return localMsgSeqMap.computeIfAbsent(normalizedId, ignored -> new AtomicInteger(0)).incrementAndGet();
+        int targetToRemove = Math.max(1, currentSize - maxCapacity + Math.max(1, maxCapacity / 10));
+        localMsgSeqMap.entrySet().stream()
+                .sorted(Comparator.comparingLong(e -> e.getValue().expiresAtMs()))
+                .limit(targetToRemove)
+                .map(Map.Entry::getKey)
+                .toList()
+                .forEach(localMsgSeqMap::remove);
     }
 
     /**
@@ -418,18 +414,7 @@ public class QqBotHttpClient {
     }
 
     private void invalidateAccessToken() {
-        this.localCachedToken = null;
-        this.localTokenExpiresAtEpochSec = 0L;
-        WebAgentProperties.Channel.QqBot cfg = properties.getChannel().getQqBot();
-        String appId = trimToEmpty(cfg != null ? cfg.getAppId() : null);
-        StringRedisTemplate redis = getRedisOrNull();
-        if (redis != null && StringUtils.hasText(appId)) {
-            try {
-                redis.delete(RedisKeyConstant.buildChannelAccessTokenKey(ChannelTypeEnum.QQ_BOT.getCode(), appId));
-            } catch (Exception ignored) {
-                // 缓存失效失败忽略
-            }
-        }
+        this.cachedToken = null;
     }
 
     String resolveApiBaseUrl() {
@@ -444,10 +429,6 @@ public class QqBotHttpClient {
             return SANDBOX_API_BASE_URL;
         }
         return base;
-    }
-
-    private StringRedisTemplate getRedisOrNull() {
-        return redisTemplateProvider != null ? redisTemplateProvider.getIfAvailable() : null;
     }
 
     private static int parseExpiresIn(JsonNode node) {

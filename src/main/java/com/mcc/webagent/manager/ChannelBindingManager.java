@@ -216,41 +216,10 @@ public class ChannelBindingManager {
     }
 
     /**
-     * 写入或更新 IM 聊天窗口的活跃会话指针（更新时同步刷新 {@code ownerUserId} 与 {@code activeConversationId}）。
-     */
-    public ChannelConversationBindingPO upsertChatBinding(ChannelChatBindingParam param) {
-        ChannelConversationBindingPO existing = findChatBinding(param);
-        OffsetDateTime now = OffsetDateTime.now();
-        if (existing != null) {
-            updateChatBindingRow(existing, param, now);
-            return existing;
-        }
-
-        ChannelConversationBindingPO created = BeanCopyUtils.copy(param, ChannelConversationBindingPO::new);
-        created.setAppId(normalizeKeyPart(created.getAppId()));
-        created.setCreatedAt(now);
-        created.setUpdatedAt(now);
-        try {
-            chatBindingMapper.insert(created);
-            return created;
-        } catch (DuplicateKeyException e) {
-            ChannelConversationBindingPO concurrent = findChatBinding(param);
-            if (concurrent == null) {
-                throw e;
-            }
-            updateChatBindingRow(concurrent, param, OffsetDateTime.now());
-            return concurrent;
-        }
-    }
-
-    /**
-     * 写入或更新 IM 聊天窗口的常驻主干 {@code CHAT} 会话指针（同步回写 {@code trunkConversationId} 与
-     * {@code activeConversationId} 保持旧字段向后兼容）。
+     * 写入或更新 IM 聊天窗口的常驻主干 {@code CHAT} 会话指针（仅维护 {@code trunkConversationId}）。
      */
     public ChannelConversationBindingPO upsertTrunkBinding(ChannelChatBindingParam param) {
-        Long trunkConvId = param.getTrunkConversationId() != null
-                ? param.getTrunkConversationId()
-                : param.getActiveConversationId();
+        Long trunkConvId = param.getTrunkConversationId();
         ChannelConversationBindingPO existing = findChatBinding(param);
         OffsetDateTime now = OffsetDateTime.now();
         if (existing != null) {
@@ -261,7 +230,6 @@ public class ChannelBindingManager {
         ChannelConversationBindingPO created = BeanCopyUtils.copy(param, ChannelConversationBindingPO::new);
         created.setAppId(normalizeKeyPart(created.getAppId()));
         created.setTrunkConversationId(trunkConvId);
-        created.setActiveConversationId(trunkConvId);
         created.setCreatedAt(now);
         created.setUpdatedAt(now);
         try {
@@ -278,20 +246,7 @@ public class ChannelBindingManager {
     }
 
     /**
-     * 清空指定聊天窗口绑定的活跃会话 ID（用于 {@code /new} 或 Web 软删会话后的悬挂指针自愈）。
-     */
-    public void clearActiveConversation(Long bindingId) {
-        if (bindingId == null) {
-            return;
-        }
-        chatBindingMapper.update(null, new LambdaUpdateWrapper<ChannelConversationBindingPO>()
-                .eq(ChannelConversationBindingPO::getId, bindingId)
-                .set(ChannelConversationBindingPO::getActiveConversationId, null)
-                .set(ChannelConversationBindingPO::getUpdatedAt, OffsetDateTime.now()));
-    }
-
-    /**
-     * 同时清空指定聊天窗口绑定的常驻主干会话 ID 与旧活跃会话 ID（用于 {@code /new} 彻底重置及主干 404 自愈）。
+     * 清空指定聊天窗口绑定的常驻主干会话 ID（用于 {@code /new} 彻底重置及主干 404 自愈）。
      */
     public void clearTrunkConversation(Long bindingId) {
         if (bindingId == null) {
@@ -300,7 +255,6 @@ public class ChannelBindingManager {
         chatBindingMapper.update(null, new LambdaUpdateWrapper<ChannelConversationBindingPO>()
                 .eq(ChannelConversationBindingPO::getId, bindingId)
                 .set(ChannelConversationBindingPO::getTrunkConversationId, null)
-                .set(ChannelConversationBindingPO::getActiveConversationId, null)
                 .set(ChannelConversationBindingPO::getUpdatedAt, OffsetDateTime.now()));
     }
 
@@ -320,26 +274,6 @@ public class ChannelBindingManager {
                 .eq(ChannelConversationBindingPO::getExternalChatId, param.getExternalChatId()));
     }
 
-    private void updateChatBindingRow(
-            ChannelConversationBindingPO target,
-            ChannelChatBindingParam param,
-            OffsetDateTime updatedAt) {
-        LambdaUpdateWrapper<ChannelConversationBindingPO> wrapper =
-                new LambdaUpdateWrapper<ChannelConversationBindingPO>()
-                        .eq(ChannelConversationBindingPO::getId, target.getId())
-                        .set(ChannelConversationBindingPO::getOwnerUserId, param.getOwnerUserId())
-                        .set(ChannelConversationBindingPO::getActiveConversationId, param.getActiveConversationId())
-                        .set(ChannelConversationBindingPO::getUpdatedAt, updatedAt);
-        if (param.getTrunkConversationId() != null) {
-            wrapper.set(ChannelConversationBindingPO::getTrunkConversationId, param.getTrunkConversationId());
-            target.setTrunkConversationId(param.getTrunkConversationId());
-        }
-        chatBindingMapper.update(null, wrapper);
-        target.setOwnerUserId(param.getOwnerUserId());
-        target.setActiveConversationId(param.getActiveConversationId());
-        target.setUpdatedAt(updatedAt);
-    }
-
     private void updateTrunkBindingRow(
             ChannelConversationBindingPO target,
             Long ownerUserId,
@@ -349,11 +283,9 @@ public class ChannelBindingManager {
                 .eq(ChannelConversationBindingPO::getId, target.getId())
                 .set(ChannelConversationBindingPO::getOwnerUserId, ownerUserId)
                 .set(ChannelConversationBindingPO::getTrunkConversationId, trunkConversationId)
-                .set(ChannelConversationBindingPO::getActiveConversationId, trunkConversationId)
                 .set(ChannelConversationBindingPO::getUpdatedAt, updatedAt));
         target.setOwnerUserId(ownerUserId);
         target.setTrunkConversationId(trunkConversationId);
-        target.setActiveConversationId(trunkConversationId);
         target.setUpdatedAt(updatedAt);
     }
 

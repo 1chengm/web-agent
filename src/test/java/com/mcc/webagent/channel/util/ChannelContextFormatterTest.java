@@ -85,6 +85,23 @@ class ChannelContextFormatterTest {
 
         assertEquals("", ChannelContextFormatter.formatTaskLedgerForRouter(Collections.emptyList()));
         assertTrue(ChannelContextFormatter.formatTaskListForUser(Collections.emptyList()).contains("暂无活跃任务"));
+
+        // 主干 <recent_channel_tasks> 注入包装与归档任务过滤
+        ChannelTaskPO archivedTask = new ChannelTaskPO();
+        archivedTask.setTaskSeq(3);
+        archivedTask.setMode(AgentModeEnum.PPT.getCode());
+        archivedTask.setTitle("已归档旧任务");
+        archivedTask.setStatus(ChannelTaskStatusEnum.READY.getCode());
+        archivedTask.setArchived(Boolean.TRUE);
+
+        String trunkTasks = ChannelContextFormatter.formatRecentTasksForTrunk(List.of(pptTask, webTask, archivedTask));
+        assertTrue(trunkTasks.startsWith("<recent_channel_tasks>\n"));
+        assertTrue(trunkTasks.endsWith("\n</recent_channel_tasks>\n\n"));
+        assertTrue(trunkTasks.contains("#1 | PPT | 咖啡品牌发布会 | READY"));
+        assertTrue(trunkTasks.contains("#2 | WEB_APP | 咖啡活动报名页 | PUBLISHED"));
+        assertFalse(trunkTasks.contains("已归档旧任务"));
+        assertEquals("", ChannelContextFormatter.formatRecentTasksForTrunk(Collections.emptyList()));
+        assertEquals("", ChannelContextFormatter.formatRecentTasksForTrunk(List.of(archivedTask)));
     }
 
     private static ChatMessagePO userMessageWithSender(Long id, String speaker, String text) {
