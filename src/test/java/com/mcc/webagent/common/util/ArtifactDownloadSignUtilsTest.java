@@ -53,16 +53,19 @@ class ArtifactDownloadSignUtilsTest {
     }
 
     @Test
-    void shouldBuildVerifiablePublicDownloadUrlWithPptxPathSuffix() {
+    void shouldBuildVerifiablePublicDownloadUrlWithZeroQueryAndPptxPathSuffix() {
         String url = ArtifactDownloadSignUtils.buildPublicDownloadUrl(
                 "https://www.epsilon.beauty/", 42L, "deck-42.pptx", 3600L, SECRET);
-        assertTrue(url.startsWith("https://www.epsilon.beauty/api/artifacts/42/public-download/deck-42.pptx?exp="));
-        assertTrue(url.contains("&sig="));
+        assertTrue(url.startsWith("https://www.epsilon.beauty/api/artifacts/42/public-download/"));
+        assertTrue(url.endsWith("/deck-42.pptx"));
+        assertFalse(url.contains("?"), "零 Query String 避免 QQ 富媒体抓取器将 ?exp=... 拼进展示文件名");
 
-        String query = url.substring(url.indexOf('?') + 1);
-        String[] parts = query.split("&");
-        long exp = Long.parseLong(parts[0].substring("exp=".length()));
-        String sig = parts[1].substring("sig=".length());
+        String tail = url.substring("https://www.epsilon.beauty/api/artifacts/42/public-download/".length());
+        String[] segments = tail.split("/");
+        assertEquals(3, segments.length);
+        long exp = Long.parseLong(segments[0]);
+        String sig = segments[1];
+        assertEquals("deck-42.pptx", segments[2]);
         assertTrue(ArtifactDownloadSignUtils.verify(42L, exp, sig, SECRET));
     }
 }

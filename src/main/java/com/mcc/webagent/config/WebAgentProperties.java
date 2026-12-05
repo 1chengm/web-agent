@@ -305,6 +305,7 @@ public class WebAgentProperties {
         private boolean allowUnboundGroupChat = true;
         private int groupHourlyChatLimit = 60;
         private int groupHourlyPptLimit = 5;
+        private int groupHourlyWebLimit = 3;
         private Feishu feishu = new Feishu();
         private QqBot qqBot = new QqBot();
 

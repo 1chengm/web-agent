@@ -4,6 +4,7 @@ import com.mcc.webagent.model.dto.PptOutlineDTO;
 import com.mcc.webagent.model.po.PptDeckPO;
 
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 权威 PPT 大纲 IM 纯文本格式化器：直接从 {@code ppt_deck.outline_json} 渲染可读大纲与确认/修改引导文案，
@@ -17,9 +18,10 @@ public final class PptOutlineFormatter {
     private static final int MAX_TOTAL_CHARS = 1800;
     private static final int MAX_KEY_POINTS_PER_SLIDE = 3;
     private static final int MAX_KEY_POINT_CHARS = 60;
+    private static final String DEFAULT_THEME_NAME = "米白雅致";
     private static final String FOOTER_GUIDE =
             "\n回复「确认」即可按此大纲生成完整 PPT 并发送 .pptx 文件；"
-                    + "如需修改，请直接说明调整意见（如「把第 3 页改成市场对比」），或发送 /new 开启新对话。";
+                    + "如需修改大纲或切换主题（如「换成深蓝科技主题」「把第 3 页改成市场对比」），请直接说明调整意见，或发送 /new 开启新对话。";
 
     private PptOutlineFormatter() {
     }
@@ -41,6 +43,7 @@ public final class PptOutlineFormatter {
 
         StringBuilder header = new StringBuilder(128);
         header.append("PPT 大纲已生成：《").append(title).append("》（共 ").append(totalSlides).append(" 页）\n");
+        header.append("主题：").append(resolveThemeDisplayName(deck.getThemeId())).append('\n');
         if (outline.getSubtitle() != null && !outline.getSubtitle().isBlank()) {
             header.append("副标题：").append(outline.getSubtitle().trim()).append('\n');
         }
@@ -99,6 +102,19 @@ public final class PptOutlineFormatter {
         }
 
         return header.append(body).append('\n').append(FOOTER_GUIDE).toString();
+    }
+
+    static String resolveThemeDisplayName(String themeId) {
+        if (themeId == null || themeId.isBlank()) {
+            return DEFAULT_THEME_NAME;
+        }
+        return switch (themeId.trim().toLowerCase(Locale.ROOT)) {
+            case "editorial" -> DEFAULT_THEME_NAME;
+            case "corporate" -> "商务钴蓝";
+            case "minimal" -> "极简素墨";
+            case "dark" -> "深蓝科技";
+            default -> themeId.trim();
+        };
     }
 
     private static String resolveTitle(PptDeckPO deck, PptOutlineDTO outline) {

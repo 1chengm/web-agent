@@ -204,8 +204,8 @@ class QqBotGatewayClientTest {
         assertEquals(2, client.nextMsgSeq("msg_x"));
 
         // 公网 HTTPS 校验
-        assertTrue(QqBotHttpClient.isPublicHttpsUrl("https://www.epsilon.beauty/api/artifacts/1/public-download/deck-1.pptx?exp=1&sig=a"));
-        assertFalse(QqBotHttpClient.isPublicHttpsUrl("http://localhost:8080/api/artifacts/1/public-download/deck-1.pptx"));
+        assertTrue(QqBotHttpClient.isPublicHttpsUrl("https://www.epsilon.beauty/api/artifacts/1/public-download/9999999999/abc/deck-1.pptx"));
+        assertFalse(QqBotHttpClient.isPublicHttpsUrl("http://localhost:8080/api/artifacts/1/public-download/9999999999/abc/deck-1.pptx"));
         assertFalse(QqBotHttpClient.isPublicHttpsUrl("https://127.0.0.1/test.pptx"));
 
         // 公网 HTTPS 优先走 url 传输，不触发 Base64
@@ -214,7 +214,7 @@ class QqBotGatewayClientTest {
                 .targetId("grp_1")
                 .msgId("msg_g1")
                 .filename("deck-42.pptx")
-                .publicSignedUrl("https://www.epsilon.beauty/api/artifacts/42/public-download/deck-42.pptx?exp=9999999999&sig=xyz")
+                .publicSignedUrl("https://www.epsilon.beauty/api/artifacts/42/public-download/9999999999/xyz/deck-42.pptx")
                 .fileBytes("dummy".getBytes(StandardCharsets.UTF_8))
                 .build());
         assertEquals("out_1", outId);

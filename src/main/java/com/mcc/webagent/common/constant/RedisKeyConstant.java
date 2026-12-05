@@ -83,6 +83,11 @@ public final class RedisKeyConstant {
      */
     public static final String CHANNEL_GROUP_PPT_LIMIT_PREFIX = "channel:group:ppt:";
 
+    /**
+     * IM 群聊每小时 Web 应用构建频控键前缀，完整格式：channel:group:web:{yyyyMMddHH}:{channel}:{groupId}。
+     */
+    public static final String CHANNEL_GROUP_WEB_LIMIT_PREFIX = "channel:group:web:";
+
     private RedisKeyConstant() {
     }
 
@@ -200,5 +205,12 @@ public final class RedisKeyConstant {
      */
     public static String buildChannelGroupPptLimitKey(String yyyyMMddHH, String channelType, String externalGroupId) {
         return CHANNEL_GROUP_PPT_LIMIT_PREFIX + yyyyMMddHH + ":" + channelType + ":" + externalGroupId;
+    }
+
+    /**
+     * 构造 IM 群聊每小时 Web 应用构建频控 Redis 键。
+     */
+    public static String buildChannelGroupWebLimitKey(String yyyyMMddHH, String channelType, String externalGroupId) {
+        return CHANNEL_GROUP_WEB_LIMIT_PREFIX + yyyyMMddHH + ":" + channelType + ":" + externalGroupId;
     }
 }

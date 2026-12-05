@@ -80,9 +80,13 @@ class GroupSpeakerLabelAndOutlineFormatterTest {
 
         String formatted = PptOutlineFormatter.formatForIm(deck);
         assertTrue(formatted.contains("年度复盘"));
+        assertTrue(formatted.contains("主题：米白雅致"));
         assertTrue(formatted.contains("1. 封面：年度复盘"));
         assertTrue(formatted.contains("核心增长 120%"));
         assertTrue(formatted.contains("确认"));
+
+        deck.setThemeId("dark");
+        assertTrue(PptOutlineFormatter.formatForIm(deck).contains("主题：深蓝科技"));
 
         // 超长 25 页大纲应优雅截断且始终保留确认引导
         List<PptOutlineDTO.SlideOutlineItem> manySlides = new ArrayList<>();

@@ -57,18 +57,22 @@
     fi
 
 .builder_stage: &builder_stage
-  name: Build & Push Sandbox Builder
+  name: Build & Push Sandbox Builder (Content-Hashed)
   script: |
     set -e
     IMAGE="docker.cnb.cool/$CNB_REPO_SLUG_LOWERCASE/builder"
-    TAG="${CNB_BRANCH##*/}"
-    TAG=$(printf '%s' "$TAG" | tr '[:upper:]' '[:lower:]' | sed -e 's#[^a-z0-9_.-]#-#g' -e 's#^[.-]*##' -e 's#[-.]*$##' | cut -c1-128)
-    [ -n "$TAG" ] || TAG="${CNB_COMMIT_SHORT:-unknown}"
-    echo "构建沙箱镜像: $IMAGE:$TAG"
-    docker build -t "$IMAGE:$TAG" -f ./builder-image/Dockerfile ./builder-image
-    docker push "$IMAGE:$TAG"
+    BUILDER_HASH=$(find builder-image -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-12)
+    BUILDER_TAG="sha-$BUILDER_HASH"
+    echo "检查沙箱镜像内容哈希: $IMAGE:$BUILDER_TAG"
+    if docker manifest inspect "$IMAGE:$BUILDER_TAG" >/dev/null 2>&1; then
+      echo "builder-image 内容未变化（$IMAGE:$BUILDER_TAG 已存在），0 秒跳过构建与推送"
+      exit 0
+    fi
+    echo "检测到 builder-image 变更，开始构建沙箱镜像: $IMAGE:$BUILDER_TAG"
+    docker build -t "$IMAGE:$BUILDER_TAG" -f ./builder-image/Dockerfile ./builder-image
+    docker push "$IMAGE:$BUILDER_TAG"
     if [ "${CNB_IS_TAG:-false}" = "true" ] || [ "$CNB_BRANCH" = "master" ] || [ "$CNB_BRANCH" = "main" ]; then
-      docker tag "$IMAGE:$TAG" "$IMAGE:latest"
+      docker tag "$IMAGE:$BUILDER_TAG" "$IMAGE:latest"
       docker push "$IMAGE:latest"
     fi
 
@@ -106,12 +110,14 @@
     scp -P "$DEPLOY_PORT" -o StrictHostKeyChecking=accept-new \
       deploy/remote-deploy.sh "$DEPLOY_USER@$DEPLOY_HOST:/tmp/web-agent-remote-deploy.sh"
 
-    # 3) 计算与推送镜像完全一致的归一化 tag 并执行远程部署
+    # 3) 计算业务版本 tag 与 builder 内容哈希 tag 并执行远程部署
     TAG="${CNB_BRANCH##*/}"
     TAG=$(printf '%s' "$TAG" | tr '[:upper:]' '[:lower:]' | sed -e 's#[^a-z0-9_.-]#-#g' -e 's#^[.-]*##' -e 's#[-.]*$##' | cut -c1-128)
     [ -n "$TAG" ] || TAG="${CNB_COMMIT_SHORT:-unknown}"
+    BUILDER_HASH=$(find builder-image -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-12)
+    BUILDER_TAG="sha-$BUILDER_HASH"
     ssh -o StrictHostKeyChecking=accept-new -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
-      "sed -i 's/\r$//' /tmp/web-agent-remote-deploy.sh && bash /tmp/web-agent-remote-deploy.sh '$TAG' '$CNB_REPO_SLUG_LOWERCASE' '$DEPLOY_PATH'"
+      "sed -i 's/\r$//' /tmp/web-agent-remote-deploy.sh && bash /tmp/web-agent-remote-deploy.sh '$TAG' '$CNB_REPO_SLUG_LOWERCASE' '$DEPLOY_PATH' '$BUILDER_TAG'"
 
 # ---------- 流水线 ----------
 .build_pipeline: &build_pipeline

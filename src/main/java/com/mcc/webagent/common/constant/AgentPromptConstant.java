@@ -55,7 +55,10 @@ public final class AgentPromptConstant {
             1. generate_ppt_outline(topic, slideCount, themeId)：首次根据用户主题或已挂载的参考文档生成结构化大纲草稿。
             2. generate_ppt_deck(instruction)：当用户确认大纲、要求开始生成完整 PPT、或从 PAUSED 暂停状态继续生成剩余页时调用。
             3. edit_ppt_slide(pageIndex, instruction)：对已生成的指定页码进行重写、版式重构或增删图表表格。
-            4. switch_ppt_theme(themeId)：切换视觉主题（editorial / corporate / minimal / dark）。
+            4. switch_ppt_theme(themeId)：切换视觉主题（editorial「米白雅致」/ corporate「商务钴蓝」/ minimal「极简素墨」/ dark「深蓝科技」）。
+
+            视觉主题硬性约束：
+            - 默认视觉主题固定为 editorial（米白雅致）。除非用户在对话中明确指定了其他风格或主题（如「商务钴蓝 / corporate」「极简素墨 / 极简黑白 / minimal」「深蓝科技 / 暗黑极客 / dark」），否则调用 generate_ppt_outline 时 themeId 必须留空或传 "editorial"，严禁自行擅自选用 corporate / minimal / dark。
 
             交互规范：
             - 当用户首次提出制作 PPT 需求且当前尚未生成大纲时，先调用 generate_ppt_outline 生成结构化大纲，再用简洁中文请用户在右侧画布审核或微调大纲，确认后再生成全部幻灯片（不要未经确认直接调用 generate_ppt_deck）。

@@ -27,20 +27,25 @@ import com.mcc.webagent.model.dto.ChannelBindConsumeResultDTO;
 import com.mcc.webagent.model.dto.ChannelInboundMessageDTO;
 import com.mcc.webagent.model.dto.ChannelOutboundReplyDTO;
 import com.mcc.webagent.model.dto.ConversationDTO;
+import com.mcc.webagent.model.dto.SiteDTO;
 import com.mcc.webagent.model.param.ChannelBindByCodeParam;
 import com.mcc.webagent.model.param.ChannelChatBindingParam;
 import com.mcc.webagent.model.param.ChannelFileReplyParam;
 import com.mcc.webagent.model.param.ChannelIdentityQueryParam;
 import com.mcc.webagent.model.param.CreateChannelConversationParam;
 import com.mcc.webagent.model.param.InternalSubmitTurnParam;
+import com.mcc.webagent.model.param.SiteVersionParam;
 import com.mcc.webagent.model.po.ChannelConversationBindingPO;
 import com.mcc.webagent.model.po.ChannelUserIdentityPO;
 import com.mcc.webagent.model.po.PptDeckPO;
 import com.mcc.webagent.model.po.UserPO;
+import com.mcc.webagent.model.vo.PublishResultVO;
 import com.mcc.webagent.service.ArtifactService;
 import com.mcc.webagent.service.ChannelBindService;
 import com.mcc.webagent.service.ChannelIngressService;
 import com.mcc.webagent.service.ConversationService;
+import com.mcc.webagent.service.PublishService;
+import com.mcc.webagent.service.SiteService;
 import com.mcc.webagent.service.TurnService;
 import com.mcc.webagent.strategy.channel.ChannelAdapterExecutor;
 import com.mcc.webagent.strategy.channel.ChannelAdapterStrategy;
@@ -106,7 +111,15 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
     private final TurnService turnService;
     private final PptDeckManager pptDeckManager;
     private final ArtifactService artifactService;
+    private final SiteService siteService;
+    private final PublishService publishService;
     private final ObjectProvider<StringRedisTemplate> redisTemplateProvider;
+
+    private enum GroupLimitKind {
+        CHAT,
+        PPT,
+        WEB
+    }
 
     @Override
     public void handleInbound(ChannelInboundMessageDTO inbound) {
@@ -278,6 +291,11 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
             return;
         }
 
+        if (decision.action() == ChannelCommandActionEnum.PUBLISH_WEB_APP) {
+            handlePublishWebApp(adapter, inbound, ownerUserId, activeConv, decision.argument(), false);
+            return;
+        }
+
         ConversationDTO targetConv;
         String userPrompt;
         boolean heavyTask;
@@ -352,15 +370,7 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
                 activeDeck != null ? activeDeck.getStage() : null,
                 activeDeck != null ? activeDeck.getStatus() : null);
 
-        // 群聊不支持 /web，礼貌引导去私聊或 Web 工作台
-        if (decision.action() == ChannelCommandActionEnum.START_WEB_APP) {
-            safeReplyText(adapter, inbound,
-                    "群聊暂不支持直接构建网页应用，请私聊我发送 /web <需求>，或访问 "
-                            + resolvePublicBaseUrl() + " 使用完整可视化工作台。");
-            return;
-        }
-
-        // 解析群聊发送者绑定态并校验对应 Epsilon 账号活跃有效（杜绝已停用账号绕过 RBAC 使用群 /ppt）
+        // 解析群聊发送者绑定态并校验对应 Epsilon 账号活跃有效（杜绝已停用账号绕过 RBAC 使用群 /ppt 或 /web）
         ChannelUserIdentityPO boundIdentity = channelBindingManager.findActiveIdentityForGroup(
                 ChannelIdentityQueryParam.builder()
                         .channelType(inbound.getChannelType().getCode())
@@ -381,6 +391,7 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
         }
 
         boolean activeIsPpt = activeConv != null && AgentModeEnum.PPT.matches(activeConv.getMode());
+        boolean activeIsWebApp = activeConv != null && AgentModeEnum.WEB_APP.matches(activeConv.getMode());
         boolean inOutlineDraft = activeDeck != null && PptDeckStatusEnum.OUTLINE_DRAFT.matches(activeDeck.getStatus());
 
         if (decision.action() == ChannelCommandActionEnum.NEW_CHAT) {
@@ -394,7 +405,20 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
             if (convState.binding() != null) {
                 channelBindingManager.clearActiveConversation(convState.binding().getId());
             }
-            safeReplyText(adapter, inbound, "已开启新对话，请直接发送你的问题，或发送 /ppt <主题>。");
+            safeReplyText(adapter, inbound, "已开启新对话，请直接发送你的问题，或发送 /ppt <主题>、/web <需求>。");
+            return;
+        }
+
+        if (decision.action() == ChannelCommandActionEnum.PUBLISH_WEB_APP) {
+            if (boundIdentity == null) {
+                safeReplyText(adapter, inbound,
+                        boundAccountDisabled
+                                ? "你绑定的 Epsilon 账号当前已停用或不可用，暂无法发布群聊网页应用，请联系管理员。"
+                                : "群聊使用 /web publish 发布网页应用需先绑定 Epsilon 账号：\n"
+                                        + "请打开 " + resolvePublicBaseUrl() + " 个人中心 → 账号安全获取 8 位绑定码，然后在此回复 /bind <绑定码>。");
+                return;
+            }
+            handlePublishWebApp(adapter, inbound, groupBotUserId, activeConv, decision.argument(), true);
             return;
         }
 
@@ -415,13 +439,35 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
                 safeReplyText(adapter, inbound, "请在 /ppt 后附上演示主题，例如：/ppt 2026 年度工作总结");
                 return;
             }
-            if (!checkAndIncrementGroupLimit(true, inbound.getChannelType().getCode(), bindingChatId)) {
+            if (!checkAndIncrementGroupLimit(GroupLimitKind.PPT, inbound.getChannelType().getCode(), bindingChatId)) {
                 safeReplyText(adapter, inbound, "本群本小时 PPT 生成次数已达上限，请稍后再试。");
                 return;
             }
             targetConv = createAndBindConversation(
                     inbound.getChannelType(), appId, ChannelChatScopeEnum.GROUP, bindingChatId,
                     groupBotUserId, AgentModeEnum.PPT, decision.argument(), agentUserKey);
+            userPrompt = decision.argument();
+            heavyTask = true;
+        } else if (decision.action() == ChannelCommandActionEnum.START_WEB_APP) {
+            if (boundIdentity == null) {
+                safeReplyText(adapter, inbound,
+                        boundAccountDisabled
+                                ? "你绑定的 Epsilon 账号当前已停用或不可用，暂无法使用群聊 /web 功能，请联系管理员。"
+                                : "群聊使用 /web 构建网页应用需先绑定 Epsilon 账号：\n"
+                                        + "请打开 " + resolvePublicBaseUrl() + " 个人中心 → 账号安全获取 8 位绑定码，然后在此回复 /bind <绑定码>。");
+                return;
+            }
+            if (!StringUtils.hasText(decision.argument())) {
+                safeReplyText(adapter, inbound, "请在 /web 后附上网页需求，例如：/web 做一个极简咖啡店官网（构建完成后可回复 /web publish 发布）");
+                return;
+            }
+            if (!checkAndIncrementGroupLimit(GroupLimitKind.WEB, inbound.getChannelType().getCode(), bindingChatId)) {
+                safeReplyText(adapter, inbound, "本群本小时网页应用构建次数已达上限，请稍后再试。");
+                return;
+            }
+            targetConv = createAndBindConversation(
+                    inbound.getChannelType(), appId, ChannelChatScopeEnum.GROUP, bindingChatId,
+                    groupBotUserId, AgentModeEnum.WEB_APP, decision.argument(), agentUserKey);
             userPrompt = decision.argument();
             heavyTask = true;
         } else if (activeIsPpt) {
@@ -441,7 +487,7 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
                                     + " 获取绑定码后回复 /bind <绑定码>。");
                     return;
                 }
-                if (!checkAndIncrementGroupLimit(false, inbound.getChannelType().getCode(), bindingChatId)) {
+                if (!checkAndIncrementGroupLimit(GroupLimitKind.CHAT, inbound.getChannelType().getCode(), bindingChatId)) {
                     safeReplyText(adapter, inbound, "本群本小时对话次数已达上限，请稍后再试。");
                     return;
                 }
@@ -451,8 +497,35 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
                 userPrompt = decision.rawText();
                 heavyTask = false;
             } else {
-                if (!checkAndIncrementGroupLimit(true, inbound.getChannelType().getCode(), bindingChatId)) {
+                if (!checkAndIncrementGroupLimit(GroupLimitKind.PPT, inbound.getChannelType().getCode(), bindingChatId)) {
                     safeReplyText(adapter, inbound, "本群本小时 PPT 操作次数已达上限，请稍后再试。");
+                    return;
+                }
+                targetConv = activeConv;
+                userPrompt = decision.rawText();
+                heavyTask = true;
+            }
+        } else if (activeIsWebApp) {
+            // 【P1 强制按目标会话模式判权】未绑定成员绝不可穿透进入 WebAppModeHandler
+            if (boundIdentity == null) {
+                if (!properties.getChannel().isAllowUnboundGroupChat()) {
+                    safeReplyText(adapter, inbound,
+                            "当前群聊需先绑定 Epsilon 账号才可对话，请登录 " + resolvePublicBaseUrl()
+                                    + " 获取绑定码后回复 /bind <绑定码>。");
+                    return;
+                }
+                if (!checkAndIncrementGroupLimit(GroupLimitKind.CHAT, inbound.getChannelType().getCode(), bindingChatId)) {
+                    safeReplyText(adapter, inbound, "本群本小时对话次数已达上限，请稍后再试。");
+                    return;
+                }
+                targetConv = createAndBindConversation(
+                        inbound.getChannelType(), appId, ChannelChatScopeEnum.GROUP, bindingChatId,
+                        groupBotUserId, AgentModeEnum.CHAT, decision.rawText(), agentUserKey);
+                userPrompt = decision.rawText();
+                heavyTask = false;
+            } else {
+                if (!checkAndIncrementGroupLimit(GroupLimitKind.WEB, inbound.getChannelType().getCode(), bindingChatId)) {
+                    safeReplyText(adapter, inbound, "本群本小时网页应用操作次数已达上限，请稍后再试。");
                     return;
                 }
                 targetConv = activeConv;
@@ -467,7 +540,7 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
                                 + " 获取绑定码后回复 /bind <绑定码>。");
                 return;
             }
-            if (!checkAndIncrementGroupLimit(false, inbound.getChannelType().getCode(), bindingChatId)) {
+            if (!checkAndIncrementGroupLimit(GroupLimitKind.CHAT, inbound.getChannelType().getCode(), bindingChatId)) {
                 safeReplyText(adapter, inbound, "本群本小时对话次数已达上限，请稍后再试。");
                 return;
             }
@@ -569,16 +642,73 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
         }
     }
 
+    private void handlePublishWebApp(
+            ChannelAdapterStrategy adapter,
+            ChannelInboundMessageDTO inbound,
+            Long ownerUserId,
+            ConversationDTO activeConv,
+            String rawVersionArg,
+            boolean groupScope) {
+        if (activeConv == null || !AgentModeEnum.WEB_APP.matches(activeConv.getMode())) {
+            safeReplyText(adapter, inbound,
+                    "当前对话不是网页应用会话，请先发送 /web <需求> 构建应用，构建完成后再发送 /web publish 发布。");
+            return;
+        }
+
+        SiteDTO site = siteService.findByConversationId(activeConv.getId());
+        if (site == null || site.getId() == null) {
+            safeReplyText(adapter, inbound, "未找到当前会话关联的网页应用，请先发送 /web <需求> 进行构建。");
+            return;
+        }
+
+        Integer targetVersion = null;
+        if (StringUtils.hasText(rawVersionArg)) {
+            targetVersion = parsePublishVersion(rawVersionArg);
+            if (targetVersion == null) {
+                safeReplyText(adapter, inbound, "版本号格式有误，请发送 /web publish（发布最新预览版）或 /web publish v1。");
+                return;
+            }
+        }
+
+        try {
+            PublishResultVO published = publishService.publish(
+                    new SiteVersionParam(ownerUserId, site.getId(), targetVersion));
+            String fullPublishUrl = toAbsolutePublicUrl(published.getPublishUrl());
+            Integer liveVersion = published.getCurrentVersion();
+            if (groupScope) {
+                safeReplyText(adapter, inbound,
+                        "网页应用 v" + liveVersion + " 已正式发布！全群可直接免登访问：\n"
+                                + "公开访问链接：" + fullPublishUrl);
+            } else {
+                String workbenchUrl = resolvePublicBaseUrl() + "/c/" + activeConv.getId();
+                safeReplyText(adapter, inbound,
+                        "网页应用 v" + liveVersion + " 已正式发布！\n"
+                                + "公开访问链接：" + fullPublishUrl + "\n"
+                                + "工作台管理与回滚：" + workbenchUrl);
+            }
+        } catch (BusinessException be) {
+            safeReplyText(adapter, inbound, be.getMessage() != null ? be.getMessage() : "发布失败，请确认应用已完成构建。");
+        }
+    }
+
     private void deliverWebAppResult(
             ChannelAdapterStrategy adapter,
             ChannelInboundMessageDTO inbound,
             TurnCompletionResult result) {
         String baseText = StringUtils.hasText(result.assistantText()) ? result.assistantText() : "网页应用预览版已构建完成。";
         if (result.builtSiteVersionInTurn() != null) {
+            if (inbound.getChatScope() == ChannelChatScopeEnum.GROUP) {
+                String reply = baseText
+                        + "\n\n预览版本 v" + result.builtSiteVersionInTurn() + " 已就绪（尚未发布）。\n"
+                        + "已绑定成员回复 /web publish 即可一键发布获取全群免登访问链接！";
+                safeReplyText(adapter, inbound, reply);
+                return;
+            }
             String workbenchUrl = resolvePublicBaseUrl() + "/c/" + result.conversationId();
             String reply = baseText
-                    + "\n\n预览版本 v" + result.builtSiteVersionInTurn() + " 已就绪（仅预览，未自动发布）。\n"
-                    + "工作台预览与发布：" + workbenchUrl;
+                    + "\n\n预览版本 v" + result.builtSiteVersionInTurn() + " 已就绪（尚未发布）。\n"
+                    + "直接回复 /web publish 即可一键发布获取免登公开链接；\n"
+                    + "工作台预览与编辑：" + workbenchUrl;
             safeReplyText(adapter, inbound, reply);
             return;
         }
@@ -816,10 +946,12 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
         }
     }
 
-    private boolean checkAndIncrementGroupLimit(boolean pptLimit, String channelCode, String groupId) {
-        int limit = pptLimit
-                ? properties.getChannel().getGroupHourlyPptLimit()
-                : properties.getChannel().getGroupHourlyChatLimit();
+    private boolean checkAndIncrementGroupLimit(GroupLimitKind kind, String channelCode, String groupId) {
+        int limit = switch (kind) {
+            case PPT -> properties.getChannel().getGroupHourlyPptLimit();
+            case WEB -> properties.getChannel().getGroupHourlyWebLimit();
+            case CHAT -> properties.getChannel().getGroupHourlyChatLimit();
+        };
         if (limit <= 0) {
             return true;
         }
@@ -833,9 +965,11 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
                 return true;
             }
             String hourBucket = HOUR_BUCKET_FORMATTER.format(OffsetDateTime.now());
-            String key = pptLimit
-                    ? RedisKeyConstant.buildChannelGroupPptLimitKey(hourBucket, channelCode, groupId)
-                    : RedisKeyConstant.buildChannelGroupChatLimitKey(hourBucket, channelCode, groupId);
+            String key = switch (kind) {
+                case PPT -> RedisKeyConstant.buildChannelGroupPptLimitKey(hourBucket, channelCode, groupId);
+                case WEB -> RedisKeyConstant.buildChannelGroupWebLimitKey(hourBucket, channelCode, groupId);
+                case CHAT -> RedisKeyConstant.buildChannelGroupChatLimitKey(hourBucket, channelCode, groupId);
+            };
             Long count = ops.increment(key);
             if (count != null && count == 1L) {
                 redis.expire(key, Duration.ofHours(GROUP_RATE_LIMIT_TTL_HOURS));
@@ -844,6 +978,36 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
         } catch (Exception e) {
             logger.warn("检查 IM 群聊小时频控异常（降级放行）：{}", e.getMessage());
             return true;
+        }
+    }
+
+    private String toAbsolutePublicUrl(String pathOrUrl) {
+        if (!StringUtils.hasText(pathOrUrl)) {
+            return resolvePublicBaseUrl();
+        }
+        String trimmed = pathOrUrl.trim();
+        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+            return trimmed;
+        }
+        return resolvePublicBaseUrl() + (trimmed.startsWith("/") ? trimmed : "/" + trimmed);
+    }
+
+    private static Integer parsePublishVersion(String rawArg) {
+        if (!StringUtils.hasText(rawArg)) {
+            return null;
+        }
+        String cleaned = rawArg.trim();
+        if (cleaned.startsWith("v") || cleaned.startsWith("V")) {
+            cleaned = cleaned.substring(1).trim();
+        }
+        if (cleaned.isEmpty()) {
+            return null;
+        }
+        try {
+            int version = Integer.parseInt(cleaned);
+            return version > 0 ? version : null;
+        } catch (NumberFormatException e) {
+            return null;
         }
     }
 
@@ -876,15 +1040,18 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
             return "Epsilon 群聊助手可用指令：\n"
                     + "• 直接 @我 提问：普通群聊对话（无需绑定）\n"
                     + "• /ppt <主题>：生成 PPT 大纲与 .pptx 文件（需先 /bind）\n"
+                    + "• /web <需求>：构建网页应用预览版（需先 /bind）\n"
+                    + "• /web publish [v版本号]：一键发布本群网页应用获取免登公开链接（需先 /bind）\n"
                     + "• /new：重置本群当前对话\n"
                     + "• /bind <8位绑定码>：绑定或切换 Epsilon 账号\n"
                     + "• /help：查看本帮助\n"
-                    + "提示：如需构建网页应用，请私聊我发送 /web <需求>，或访问 " + baseUrl;
+                    + "Web 工作台：" + baseUrl;
         }
         return "Epsilon 私聊助手可用指令：\n"
                 + "• 直接发文字：智能对话（共享你的个人长期记忆）\n"
                 + "• /ppt <主题>：生成 PPT 大纲，确认后直传 .pptx 与精修链接\n"
-                + "• /web <需求>：异步构建网页预览版并下发工作台预览/发布链接\n"
+                + "• /web <需求>：异步构建网页预览版\n"
+                + "• /web publish [v版本号]：一键发布当前网页应用并获取免登公开链接\n"
                 + "• /new：开启新对话\n"
                 + "• /bind <8位绑定码>：绑定或无缝切换 Epsilon 账号\n"
                 + "• /help：查看本帮助\n"

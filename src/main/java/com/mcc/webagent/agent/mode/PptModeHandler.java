@@ -36,7 +36,7 @@ public class PptModeHandler implements AgentModeHandler {
     private static final int PPT_MAX_ITERS = 10;
 
     private static final String IM_CHANNEL_HINT =
-            "<im_channel_hint>当前用户在 IM 聊天框交互：生成大纲后请简要总结即可（系统会自动展示完整大纲明细），未收到用户明确确认前不要自动调用 generate_ppt_deck。</im_channel_hint>\n\n";
+            "<im_channel_hint>当前用户在 IM 聊天框交互：默认视觉主题固定为 editorial（米白雅致），除非用户明确要求其他主题否则不要自行切换；生成大纲后请简要总结即可（系统会自动展示完整大纲明细），未收到用户明确确认前不要自动调用 generate_ppt_deck。</im_channel_hint>\n\n";
 
     private final HarnessAgentExecutor harnessExecutor;
     private final PptAgentToolFactory toolFactory;

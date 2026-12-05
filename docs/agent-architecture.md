@@ -1,6 +1,6 @@
 # Epsilon（web-agent）系统架构设计文档（v4.2 · 当前代码实态版）
 
-> **对应代码版本**：`v0.5.1`（2026-12-05）  
+> **对应代码版本**：`v0.5.2`（2026-12-05）  
 > **线上地址**：`https://www.epsilon.beauty`（兜底 IP：`http://118.24.57.135`）  
 > **代码仓库**：`https://cnb.cool/1chengm/web-agent`  
 > **关联文档**：[文档总目录](README.md) · [认证、RBAC、邮件与 OAuth 专题](auth-rbac-oauth.md) · [PostgreSQL Schema](schema.sql) · [CNB CI/CD 部署指南](deploy/cicd.md)
@@ -297,7 +297,7 @@ web-agent/
 | **RBAC 权限控制** | 已完整建好 6 表并默认分配 `USER` / `ADMIN` 角色，`UserVO.roles` 已透传前端 | Phase 2 引入管理后台或计费套餐时，基于 `permissions` / `role_permissions` 增加注解/拦截器级细粒度鉴权 |
 | **更多登录方式** | 已上线 邮箱密码 / 邮箱验证码 / GitHub / QQ 互联；手机号登录暂缓（受国内个人开发者短信签名政策限制） | 后续按需评估阿里云「号码认证服务（短信认证）」+ 人机校验，或办理个体户后一次性解锁微信扫码 + 企业短信 |
 | **云端构建沙箱** | 当前单机 Docker DooD + `UserSandboxLock` 并发限制 | 流量增长后通过 `SandboxSpecFactory` 平滑切换至阿里云 AgentRun + NAS 弹性沙箱 |
-| **自动化验证** | 后端 `.\mvnw.cmd test` 211 用例 + 前端 Vitest 119 用例全部自动化通过 | 同步更新 `e2e-tests/` Playwright 端到端用例适配邮箱认证与 IM 绑定流程 |
+| **自动化验证** | 后端 `.\mvnw.cmd test` 212 用例 + 前端 Vitest 119 用例全部自动化通过 | 同步更新 `e2e-tests/` Playwright 端到端用例适配邮箱认证与 IM 绑定流程 |
 
 ---
 

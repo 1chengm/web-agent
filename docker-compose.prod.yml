@@ -18,8 +18,8 @@ services:
       TZ: Asia/Shanghai
       WEBAGENT_SITE_ROOT_DIR: /data
       WEBAGENT_SITE_DEV_STATIC_SERVING: "false"
-      # 默认使用同版本构建沙箱镜像（由 CI 一并构建推送，remote-deploy.sh 自动拉取到宿主机）
-      WEBAGENT_SANDBOX_IMAGE: ${WEBAGENT_SANDBOX_IMAGE:-docker.cnb.cool/${IMAGE_NAMESPACE:-1chengm/web-agent}/builder:${APP_VERSION:-latest}}
+      # 沙箱构建镜像按 builder-image/ 目录内容哈希固定（独立于 APP_VERSION，不随每次业务发版重拉）
+      WEBAGENT_SANDBOX_IMAGE: ${WEBAGENT_SANDBOX_IMAGE:-docker.cnb.cool/${IMAGE_NAMESPACE:-1chengm/web-agent}/builder:${BUILDER_VERSION:-latest}}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:

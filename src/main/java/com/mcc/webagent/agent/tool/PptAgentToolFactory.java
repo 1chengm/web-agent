@@ -134,7 +134,7 @@ public class PptAgentToolFactory {
             Map<String, Object> props = new LinkedHashMap<>(4);
             props.put("topic", Map.of("type", "string", "description", "PPT 演示主题与核心需求描述"));
             props.put("slideCount", Map.of("type", "integer", "description", "期望幻灯片页数（可选，建议 5-15 页）"));
-            props.put("themeId", Map.of("type", "string", "description", "视觉主题 ID：editorial / corporate / minimal / dark（可选）"));
+            props.put("themeId", Map.of("type", "string", "description", "视觉主题 ID（可选，默认必须为 editorial「米白雅致」；除非用户明确点名其他风格，否则必须留空或传 editorial，切勿擅自选 corporate「商务钴蓝」/ minimal「极简素墨」/ dark「深蓝科技」）"));
             return Map.of(
                     "type", "object",
                     "properties", props,
@@ -258,13 +258,13 @@ public class PptAgentToolFactory {
 
         @Override
         public String getDescription() {
-            return "切换当前 PPT 的视觉主题（editorial / corporate / minimal / dark）；若已生成幻灯片则同步重渲染 .pptx。";
+            return "切换当前 PPT 的视觉主题（editorial「米白雅致」/ corporate「商务钴蓝」/ minimal「极简素墨」/ dark「深蓝科技」）；若已生成幻灯片则同步重渲染 .pptx。";
         }
 
         @Override
         public Map<String, Object> getParameters() {
             Map<String, Object> props = new LinkedHashMap<>(2);
-            props.put("themeId", Map.of("type", "string", "description", "目标主题 ID：editorial / corporate / minimal / dark"));
+            props.put("themeId", Map.of("type", "string", "description", "目标主题 ID：editorial「米白雅致」/ corporate「商务钴蓝」/ minimal「极简素墨」/ dark「深蓝科技」"));
             return Map.of(
                     "type", "object",
                     "properties", props,

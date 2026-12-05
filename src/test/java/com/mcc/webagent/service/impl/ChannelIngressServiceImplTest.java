@@ -25,18 +25,23 @@ import com.mcc.webagent.model.dto.ChannelInboundMessageDTO;
 import com.mcc.webagent.model.dto.ChannelOutboundReplyDTO;
 import com.mcc.webagent.model.dto.ConversationDTO;
 import com.mcc.webagent.model.dto.PptOutlineDTO;
+import com.mcc.webagent.model.dto.SiteDTO;
 import com.mcc.webagent.model.param.ChannelBindByCodeParam;
 import com.mcc.webagent.model.param.ChannelFileReplyParam;
 import com.mcc.webagent.model.param.CreateChannelConversationParam;
 import com.mcc.webagent.model.param.InternalSubmitTurnParam;
+import com.mcc.webagent.model.param.SiteVersionParam;
 import com.mcc.webagent.model.po.ChannelConversationBindingPO;
 import com.mcc.webagent.model.po.ChannelUserIdentityPO;
 import com.mcc.webagent.model.po.PptDeckPO;
 import com.mcc.webagent.model.po.UserPO;
+import com.mcc.webagent.model.vo.PublishResultVO;
 import com.mcc.webagent.model.vo.SubmitTurnVO;
 import com.mcc.webagent.service.ArtifactService;
 import com.mcc.webagent.service.ChannelBindService;
 import com.mcc.webagent.service.ConversationService;
+import com.mcc.webagent.service.PublishService;
+import com.mcc.webagent.service.SiteService;
 import com.mcc.webagent.service.TurnService;
 import com.mcc.webagent.strategy.channel.ChannelAdapterExecutor;
 import com.mcc.webagent.strategy.channel.ChannelAdapterStrategy;
@@ -86,6 +91,8 @@ class ChannelIngressServiceImplTest {
     private TurnService turnService;
     private PptDeckManager pptDeckManager;
     private ArtifactService artifactService;
+    private SiteService siteService;
+    private PublishService publishService;
     private StringRedisTemplate redisTemplate;
     private ValueOperations<String, String> valueOps;
     private ChannelIngressServiceImpl ingressService;
@@ -99,6 +106,7 @@ class ChannelIngressServiceImplTest {
         properties.getChannel().setAllowUnboundGroupChat(true);
         properties.getChannel().setGroupHourlyChatLimit(60);
         properties.getChannel().setGroupHourlyPptLimit(5);
+        properties.getChannel().setGroupHourlyWebLimit(3);
 
         jwtUtils = new JwtUtils(properties);
         jwtUtils.init();
@@ -124,6 +132,8 @@ class ChannelIngressServiceImplTest {
         turnService = mock(TurnService.class);
         pptDeckManager = mock(PptDeckManager.class);
         artifactService = mock(ArtifactService.class);
+        siteService = mock(SiteService.class);
+        publishService = mock(PublishService.class);
 
         redisTemplate = mock(StringRedisTemplate.class);
         valueOps = mock(ValueOperations.class);
@@ -158,6 +168,8 @@ class ChannelIngressServiceImplTest {
                 turnService,
                 pptDeckManager,
                 artifactService,
+                siteService,
+                publishService,
                 redisProvider);
     }
 
@@ -419,13 +431,15 @@ class ChannelIngressServiceImplTest {
 
         ArgumentCaptor<ChannelFileReplyParam> fileCaptor = ArgumentCaptor.forClass(ChannelFileReplyParam.class);
         verify(qqStrategy).sendFileReply(fileCaptor.capture());
-        assertTrue(fileCaptor.getValue().getPublicSignedUrl().contains("/api/artifacts/77/public-download/deck-77.pptx?exp="));
+        String signedUrl = fileCaptor.getValue().getPublicSignedUrl();
+        assertTrue(signedUrl.contains("/api/artifacts/77/public-download/") && signedUrl.endsWith("/deck-77.pptx"));
+        assertFalse(signedUrl.contains("?"));
         assertNull(fileCaptor.getValue().getFileBytes());
 
         ArgumentCaptor<ChannelOutboundReplyDTO> allTextReplies = ArgumentCaptor.forClass(ChannelOutboundReplyDTO.class);
         verify(qqStrategy, times(3)).sendTextReply(allTextReplies.capture());
         String readyText = allTextReplies.getAllValues().get(2).getText();
-        assertTrue(readyText.contains("/api/artifacts/77/public-download/deck-77.pptx?exp="));
+        assertTrue(readyText.contains("/api/artifacts/77/public-download/") && readyText.contains("/deck-77.pptx"));
         assertFalse(readyText.contains("/c/601"), "群聊 PPT 绝不可下发会 403 的 /c/{convId} 链接");
         verifyNoInteractions(artifactService);
     }
@@ -480,30 +494,147 @@ class ChannelIngressServiceImplTest {
     }
 
     @Test
-    void groupWebCommandRejectedPolitelyAndDmWebCommandDeliversPreviewWorkbenchLinkOnly() {
-        // 1. 群聊 /web → 礼貌拒绝
+    void p1UnboundGroupChatDuringActiveWebAppMustNotPenetrateWebAppModeHandler() {
+        ChannelConversationBindingPO webBinding = new ChannelConversationBindingPO();
+        webBinding.setId(33L);
+        webBinding.setActiveConversationId(602L);
+        when(channelBindingManager.findChatBinding(any())).thenReturn(webBinding);
+        ConversationDTO activeWebConv = groupConv(602L, AgentModeEnum.WEB_APP, "group:qq_bot:grp9");
+        when(conversationService.findOwnedConversation(GROUP_BOT_USER_ID, 602L)).thenReturn(activeWebConv);
+        when(channelBindingManager.findActiveIdentityForGroup(any())).thenReturn(null);
+
+        // 1. 未绑定成员发 /web publish → 拦截要求 /bind
+        ingressService.handleInbound(ChannelInboundMessageDTO.builder()
+                .channelType(ChannelTypeEnum.QQ_BOT)
+                .appId("qq_app_1")
+                .chatScope(ChannelChatScopeEnum.GROUP)
+                .eventId("evt_p1_web_pub_unbound")
+                .messageId("msg_wp1")
+                .externalChatId("grp9")
+                .externalGroupId("grp9")
+                .externalUserId("m_unbound_guest")
+                .textContent("/web publish")
+                .build());
+        verify(qqStrategy).sendTextReply(argThat(r -> r.getText().contains("/bind")));
+        verifyNoInteractions(publishService);
+        verifyNoInteractions(turnService);
+
+        // 2. 未绑定成员发普通闲聊 → 切回新建群 CHAT 会话，严禁穿透 WebAppModeHandler
+        clearInvocations(qqStrategy);
+        ConversationDTO freshChat = groupConv(702L, AgentModeEnum.CHAT, "group:qq_bot:grp9");
+        when(conversationService.createChannelConversation(any())).thenReturn(freshChat);
+        ingressService.handleInbound(ChannelInboundMessageDTO.builder()
+                .channelType(ChannelTypeEnum.QQ_BOT)
+                .appId("qq_app_1")
+                .chatScope(ChannelChatScopeEnum.GROUP)
+                .eventId("evt_p1_web_chat_unbound")
+                .messageId("msg_wp2")
+                .externalChatId("grp9")
+                .externalGroupId("grp9")
+                .externalUserId("m_unbound_guest")
+                .externalNickname("路人乙")
+                .textContent("明天几点开会？")
+                .build());
+        verify(conversationService).createChannelConversation(argThat(p -> p.getMode() == AgentModeEnum.CHAT));
+        verify(turnService).submitInternalTurn(argThat(p -> Long.valueOf(702L).equals(p.getConversationId())));
+        verify(qqStrategy, never()).sendTextReply(any());
+    }
+
+    @Test
+    void groupWebRequiresBindingAndSupportsBuildPublishAndDmWebPublish() {
+        // 1. 群聊未绑定用户发 /web → 拦截提示先 /bind
         when(channelBindingManager.findChatBinding(any())).thenReturn(null);
-        ChannelInboundMessageDTO grpWeb = ChannelInboundMessageDTO.builder()
+        when(channelBindingManager.findActiveIdentityForGroup(any())).thenReturn(null);
+        ChannelInboundMessageDTO unboundGrpWeb = ChannelInboundMessageDTO.builder()
                 .channelType(ChannelTypeEnum.FEISHU)
                 .appId("cli_fs_1")
                 .chatScope(ChannelChatScopeEnum.GROUP)
-                .eventId("evt_gw_1")
+                .eventId("evt_gw_unbound")
+                .messageId("om_gw0")
+                .externalChatId("oc_grp1")
+                .externalGroupId("oc_grp1")
+                .externalUserId("ou_guest")
+                .textContent("/web 做一个咖啡店官网")
+                .build();
+        ingressService.handleInbound(unboundGrpWeb);
+        verify(feishuStrategy).sendTextReply(argThat(r -> r.getText().contains("/bind")));
+        verifyNoInteractions(turnService);
+
+        // 2. 群聊已绑定成员发 /web → 在 groupBotUserId 下构建，终态引导 /web publish 且不下发 /c/{convId}
+        clearInvocations(feishuStrategy);
+        ChannelUserIdentityPO grpBound = new ChannelUserIdentityPO();
+        grpBound.setUserId(18L);
+        when(channelBindingManager.findActiveIdentityForGroup(any())).thenReturn(grpBound);
+
+        ConversationDTO grpWebConv = groupConv(807L, AgentModeEnum.WEB_APP, "group:feishu:oc_grp1");
+        when(conversationService.createChannelConversation(any())).thenReturn(grpWebConv);
+
+        ChannelInboundMessageDTO boundGrpWeb = ChannelInboundMessageDTO.builder()
+                .channelType(ChannelTypeEnum.FEISHU)
+                .appId("cli_fs_1")
+                .chatScope(ChannelChatScopeEnum.GROUP)
+                .eventId("evt_gw_bound")
                 .messageId("om_gw1")
                 .externalChatId("oc_grp1")
                 .externalGroupId("oc_grp1")
                 .externalUserId("ou_alice")
                 .textContent("/web 做一个咖啡店官网")
                 .build();
-        ingressService.handleInbound(grpWeb);
-        verify(feishuStrategy).sendTextReply(argThat(r ->
-                r.getText().contains("群聊暂不支持") && r.getText().contains("私聊")));
-        verifyNoInteractions(turnService);
+        ingressService.handleInbound(boundGrpWeb);
 
-        // 2. DM 已绑定用户 /web → 新建 WEB_APP 会话 + P2 占位 ACK + 终态下发 /c/{convId}（不自动发布）
+        ArgumentCaptor<InternalSubmitTurnParam> grpTurnCaptor = ArgumentCaptor.forClass(InternalSubmitTurnParam.class);
+        verify(turnService).submitInternalTurn(grpTurnCaptor.capture());
+        assertEquals(GROUP_BOT_USER_ID, grpTurnCaptor.getValue().getUserId());
+        verify(feishuStrategy).sendTextReply(argThat(r -> r.getText().contains("已收到")));
+
+        grpTurnCaptor.getValue().getCompletionCallback().onComplete(new TurnCompletionResult(
+                807L, 1001L, AgentModeEnum.WEB_APP, TurnStatusEnum.DONE, null,
+                "已为你构建极简风格咖啡店官网。", 77L, 1, null, null));
+
+        ArgumentCaptor<ChannelOutboundReplyDTO> grpReplies = ArgumentCaptor.forClass(ChannelOutboundReplyDTO.class);
+        verify(feishuStrategy, times(2)).sendTextReply(grpReplies.capture());
+        String grpDoneReply = grpReplies.getAllValues().get(1).getText();
+        assertTrue(grpDoneReply.contains("/web publish"));
+        assertFalse(grpDoneReply.contains("/c/807"), "群聊建站不应下发会 403 的 /c/{convId}");
+
+        // 3. 群聊已绑定成员发 /web publish → 调用 publishService 发布并返回全群免登公开链接
         clearInvocations(feishuStrategy);
+        ChannelConversationBindingPO grpBinding = new ChannelConversationBindingPO();
+        grpBinding.setId(41L);
+        grpBinding.setActiveConversationId(807L);
+        when(channelBindingManager.findChatBinding(any())).thenReturn(grpBinding);
+        when(conversationService.findOwnedConversation(GROUP_BOT_USER_ID, 807L)).thenReturn(grpWebConv);
+        SiteDTO grpSite = new SiteDTO();
+        grpSite.setId(77L);
+        grpSite.setUserId(GROUP_BOT_USER_ID);
+        grpSite.setPreviewVersion(1);
+        when(siteService.findByConversationId(807L)).thenReturn(grpSite);
+        when(publishService.publish(new SiteVersionParam(GROUP_BOT_USER_ID, 77L, null)))
+                .thenReturn(new PublishResultVO(77L, 1, "/sites/900/77/"));
+
+        ChannelInboundMessageDTO grpPublish = ChannelInboundMessageDTO.builder()
+                .channelType(ChannelTypeEnum.FEISHU)
+                .appId("cli_fs_1")
+                .chatScope(ChannelChatScopeEnum.GROUP)
+                .eventId("evt_gw_pub")
+                .messageId("om_gw2")
+                .externalChatId("oc_grp1")
+                .externalGroupId("oc_grp1")
+                .externalUserId("ou_alice")
+                .textContent("/web publish")
+                .build();
+        ingressService.handleInbound(grpPublish);
+
+        verify(feishuStrategy).sendTextReply(argThat(r ->
+                r.getText().contains("https://www.epsilon.beauty/sites/900/77/")
+                        && !r.getText().contains("/c/807")));
+
+        // 4. DM 已绑定用户 /web 构建 + /web publish v1 → 下发公开链接与 /c/808 工作台链接
+        clearInvocations(feishuStrategy, turnService);
         ChannelUserIdentityPO dmIdentity = new ChannelUserIdentityPO();
         dmIdentity.setUserId(18L);
         when(channelBindingManager.findActiveIdentity(any())).thenReturn(dmIdentity);
+        when(channelBindingManager.findChatBinding(any())).thenReturn(null);
 
         ConversationDTO dmWebConv = new ConversationDTO();
         dmWebConv.setId(808L);
@@ -539,7 +670,38 @@ class ChannelIngressServiceImplTest {
         String finalReply = replies.getAllValues().get(1).getText();
         assertTrue(finalReply.contains("https://www.epsilon.beauty/c/808"));
         assertTrue(finalReply.contains("v1"));
-        assertTrue(finalReply.contains("未自动发布"));
+        assertTrue(finalReply.contains("/web publish"));
+
+        clearInvocations(feishuStrategy);
+        ChannelConversationBindingPO dmBinding = new ChannelConversationBindingPO();
+        dmBinding.setId(42L);
+        dmBinding.setActiveConversationId(808L);
+        when(channelBindingManager.findChatBinding(any())).thenReturn(dmBinding);
+        when(conversationService.findOwnedConversation(18L, 808L)).thenReturn(dmWebConv);
+        SiteDTO dmSite = new SiteDTO();
+        dmSite.setId(99L);
+        dmSite.setUserId(18L);
+        dmSite.setPreviewVersion(1);
+        when(siteService.findByConversationId(808L)).thenReturn(dmSite);
+        when(publishService.publish(new SiteVersionParam(18L, 99L, 1)))
+                .thenReturn(new PublishResultVO(99L, 1, "/sites/18/99/"));
+
+        ChannelInboundMessageDTO dmPublish = ChannelInboundMessageDTO.builder()
+                .channelType(ChannelTypeEnum.FEISHU)
+                .appId("cli_fs_1")
+                .chatScope(ChannelChatScopeEnum.DM)
+                .eventId("evt_dw_pub")
+                .messageId("om_dw2")
+                .externalChatId("oc_dm1")
+                .externalGroupId("")
+                .externalUserId("ou_alice")
+                .textContent("/web publish v1")
+                .build();
+        ingressService.handleInbound(dmPublish);
+
+        verify(feishuStrategy).sendTextReply(argThat(r ->
+                r.getText().contains("https://www.epsilon.beauty/sites/18/99/")
+                        && r.getText().contains("https://www.epsilon.beauty/c/808")));
     }
 
     @Test
@@ -595,7 +757,8 @@ class ChannelIngressServiceImplTest {
         ArgumentCaptor<ChannelOutboundReplyDTO> replies = ArgumentCaptor.forClass(ChannelOutboundReplyDTO.class);
         verify(feishuStrategy, times(2)).sendTextReply(replies.capture());
         String readyReply = replies.getAllValues().get(1).getText();
-        assertTrue(readyReply.contains("/api/artifacts/88/public-download/deck-88.pptx?exp="));
+        assertTrue(readyReply.contains("/api/artifacts/88/public-download/") && readyReply.contains("/deck-88.pptx"));
+        assertFalse(readyReply.contains("?exp="));
         assertTrue(readyReply.contains("https://www.epsilon.beauty/c/809"));
     }
 

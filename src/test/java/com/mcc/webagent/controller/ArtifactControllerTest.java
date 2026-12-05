@@ -65,7 +65,7 @@ class ArtifactControllerTest {
                 (long) payload.length,
                 new ByteArrayInputStream(payload)));
 
-        ResponseEntity<Resource> response = controller.publicSignedDownload(42L, "deck-42.pptx", exp, sig);
+        ResponseEntity<Resource> response = controller.publicPathSignedDownload(42L, exp, sig, "deck-42.pptx");
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(response.getHeaders().getFirst(HttpHeaderConstant.X_CONTENT_TYPE_OPTIONS))
@@ -75,6 +75,16 @@ class ArtifactControllerTest {
                 .contains("UTF-8''");
         assertThat(response.getBody()).isNotNull();
         assertThat(response.getBody().getContentAsByteArray()).isEqualTo(payload);
+
+        // 兼容历史查询参数签名格式
+        when(artifactService.openPublicSignedDownload(42L)).thenReturn(new ArtifactDownloadDTO(
+                42L,
+                "年度复盘.pptx",
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                (long) payload.length,
+                new ByteArrayInputStream(payload)));
+        ResponseEntity<Resource> legacyResp = controller.publicSignedDownload(42L, "deck-42.pptx", exp, sig);
+        assertThat(legacyResp.getStatusCode()).isEqualTo(HttpStatus.OK);
     }
 
     @Test

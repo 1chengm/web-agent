@@ -29,7 +29,7 @@ public final class ArtifactDownloadSignUtils {
     private static final String SIGN_PAYLOAD_PREFIX = "artifact:";
     private static final String HMAC_SHA256_ALGORITHM = "HmacSHA256";
     private static final String SHA256_ALGORITHM = "SHA-256";
-    private static final String PUBLIC_DOWNLOAD_PATH_TEMPLATE = "/api/artifacts/%d/public-download/%s?exp=%d&sig=%s";
+    private static final String PUBLIC_DOWNLOAD_PATH_TEMPLATE = "/api/artifacts/%d/public-download/%d/%s/%s";
 
     private ArtifactDownloadSignUtils() {
     }
@@ -111,14 +111,15 @@ public final class ArtifactDownloadSignUtils {
     }
 
     /**
-     * 构造带文件名路径末段的公开签名下载完整 URL（便于 IM 富媒体拉取器识别 {@code .pptx} 扩展名）。
+     * 构造零查询参数的纯路径公开签名下载完整 URL（{@code /api/artifacts/{id}/public-download/{exp}/{sig}/{filename}}），
+     * 确保 URL 严格以 {@code .pptx} 结尾，避免 QQ 富媒体抓取器将 {@code ?exp=...} 拼进展示文件名。
      *
      * @param publicBaseUrl 对外站点根地址（如 {@code https://www.epsilon.beauty}）
      * @param artifactId    产物主键 ID
      * @param pathFilename  URL 末段文件名（如 {@code deck-42.pptx}）
      * @param ttlSeconds    有效时长（秒）
      * @param secret        有效签名密钥
-     * @return 带 {@code exp} 与 {@code sig} 查询参数的完整签名下载 URL
+     * @return 严格以 {@code /{filename}} 结尾的完整签名下载 URL
      */
     public static String buildPublicDownloadUrl(
             String publicBaseUrl,
@@ -137,7 +138,7 @@ public final class ArtifactDownloadSignUtils {
         while (base.endsWith("/")) {
             base = base.substring(0, base.length() - 1);
         }
-        return base + String.format(PUBLIC_DOWNLOAD_PATH_TEMPLATE, artifactId, encodedFilename, exp, sig);
+        return base + String.format(PUBLIC_DOWNLOAD_PATH_TEMPLATE, artifactId, exp, sig, encodedFilename);
     }
 
     private static byte[] sha256(byte[] input) {

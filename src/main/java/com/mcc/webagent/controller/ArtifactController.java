@@ -73,9 +73,20 @@ public class ArtifactController {
     }
 
     /**
-     * 免登 HMAC-SHA256 签名公开下载已就绪的 {@code .pptx} 产物（供 IM 渠道直链与富媒体拉取）。
-     * URL 路径末段显式携带文件名（如 {@code deck-42.pptx}）以辅助移动端/IM 媒体抓取器识别扩展名，
-     * 实际响应头 {@code Content-Disposition} 仍严格输出数据库中记录的真实文件名。
+     * 免登 HMAC-SHA256 签名公开下载已就绪的 {@code .pptx} 产物（零查询参数纯路径模式，供 QQ/飞书直链与富媒体拉取）。
+     * 将 {@code exp} 与 {@code sig} 前置到路径段中，确保 URL 严格以 {@code .pptx} 结尾，避免 IM 客户端将查询串拼入文件名。
+     */
+    @GetMapping("/{id}/public-download/{exp}/{sig}/{filename}")
+    public ResponseEntity<Resource> publicPathSignedDownload(
+            @PathVariable Long id,
+            @PathVariable Long exp,
+            @PathVariable String sig,
+            @PathVariable String filename) {
+        return verifyAndServePublicDownload(id, exp, sig);
+    }
+
+    /**
+     * 兼容历史查询参数签名格式（{@code /{id}/public-download/{filename}?exp=...&sig=...}）的公开下载端点。
      */
     @GetMapping("/{id}/public-download/{filename}")
     public ResponseEntity<Resource> publicSignedDownload(
@@ -83,6 +94,10 @@ public class ArtifactController {
             @PathVariable String filename,
             @RequestParam(value = "exp", required = false) Long exp,
             @RequestParam(value = "sig", required = false) String sig) {
+        return verifyAndServePublicDownload(id, exp, sig);
+    }
+
+    private ResponseEntity<Resource> verifyAndServePublicDownload(Long id, Long exp, String sig) {
         if (id == null || id <= 0L || exp == null || sig == null || sig.isBlank()) {
             throw BusinessException.of(ErrorCodeEnum.ARTIFACT_DOWNLOAD_SIGN_INVALID);
         }

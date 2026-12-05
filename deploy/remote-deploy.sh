@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # 服务器端部署脚本（由 CI 通过 scp 上传到 /tmp 后执行）
-# 用法: bash remote-deploy.sh <tag> <image-namespace> [app-dir]
+# 用法: bash remote-deploy.sh <tag> <image-namespace> [app-dir] [builder-tag]
 set -euo pipefail
 
 TAG="${1:?missing tag}"
 NAMESPACE="${2:?missing namespace}"
 APP_DIR="${3:-/root/web-agent}"
+BUILDER_TAG="${4:-latest}"
 
 mkdir -p "$APP_DIR/data/sites" "$APP_DIR/logs" "$APP_DIR/certs"
 cd "$APP_DIR"
@@ -22,18 +23,23 @@ set_kv() {
 }
 
 PREV="$(sed -n 's/^APP_VERSION=//p' .env | head -n1)"
-echo "当前版本: ${PREV:-无} -> 目标版本: $TAG"
+echo "当前版本: ${PREV:-无} -> 目标版本: $TAG（沙箱镜像: $BUILDER_TAG）"
 
-# 记录上一版用于回滚，更新新版本号与镜像命名空间
+# 记录上一版用于回滚，更新业务版本号、固定沙箱哈希版本与镜像命名空间
 set_kv APP_VERSION_PREV "$PREV"
 set_kv APP_VERSION "$TAG"
+set_kv BUILDER_VERSION "$BUILDER_TAG"
 set_kv IMAGE_NAMESPACE "$NAMESPACE"
 
-# 1) 拉取前后端应用镜像 + 沙箱构建镜像（供宿主机 Docker 启沙箱使用）
+# 1) 拉取前后端应用镜像；沙箱镜像按内容哈希仅在本地不存在时拉取
 docker compose -f docker-compose.prod.yml pull
-BUILDER_IMAGE="docker.cnb.cool/${NAMESPACE}/builder:${TAG}"
-echo "拉取构建沙箱镜像: $BUILDER_IMAGE"
-docker pull "$BUILDER_IMAGE"
+BUILDER_IMAGE="docker.cnb.cool/${NAMESPACE}/builder:${BUILDER_TAG}"
+if docker image inspect "$BUILDER_IMAGE" >/dev/null 2>&1; then
+  echo "构建沙箱镜像本地已就绪，跳过拉取: $BUILDER_IMAGE"
+else
+  echo "拉取构建沙箱镜像: $BUILDER_IMAGE"
+  docker pull "$BUILDER_IMAGE"
+fi
 
 # 2) 重建并启动服务
 docker compose -f docker-compose.prod.yml up -d --remove-orphans
@@ -65,7 +71,6 @@ if command -v curl >/dev/null 2>&1; then
       echo "回滚到上一版本: $PREV"
       set_kv APP_VERSION "$PREV"
       docker compose -f docker-compose.prod.yml pull
-      docker pull "docker.cnb.cool/${NAMESPACE}/builder:${PREV}" || true
       docker compose -f docker-compose.prod.yml up -d
     fi
     exit 1
@@ -76,7 +81,32 @@ else
   docker compose -f docker-compose.prod.yml ps
 fi
 
-# 清理悬空旧层（不删除正在使用的 builder 镜像）
+# 4) 自动清理更老的历史版本镜像：
+#    - backend / frontend 仅保留当前版 $TAG、回滚版 $PREV 与 latest
+#    - builder 仅保留当前固定内容哈希版 $BUILDER_TAG 与 latest
+REPO_PREFIX="docker.cnb.cool/${NAMESPACE}"
+for svc in backend frontend; do
+  docker images --format "{{.Repository}}:{{.Tag}}" "${REPO_PREFIX}/${svc}" 2>/dev/null \
+    | while IFS= read -r img; do
+        tag="${img##*:}"
+        if [ "$tag" = "<none>" ] || [ "$tag" = "$TAG" ] || [ "$tag" = "latest" ] || { [ -n "$PREV" ] && [ "$tag" = "$PREV" ]; }; then
+          continue
+        fi
+        docker rmi "$img" >/dev/null 2>&1 || true
+      done
+done
+
+docker images --format "{{.Repository}}:{{.Tag}}" "${REPO_PREFIX}/builder" 2>/dev/null \
+  | while IFS= read -r img; do
+      tag="${img##*:}"
+      if [ "$tag" = "<none>" ] || [ "$tag" = "$BUILDER_TAG" ] || [ "$tag" = "latest" ]; then
+        continue
+      fi
+      docker rmi "$img" >/dev/null 2>&1 || true
+    done
+
+# 清理已退出的临时沙箱容器与悬空旧层
+docker container prune -f >/dev/null 2>&1 || true
 docker image prune -f >/dev/null 2>&1 || true
 
-echo "部署成功: $TAG (https://www.epsilon.beauty/ | http://118.24.57.135/)"
+echo "部署成功: $TAG (builder=$BUILDER_TAG | https://www.epsilon.beauty/ | http://118.24.57.135/)"

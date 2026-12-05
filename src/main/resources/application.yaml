@@ -160,6 +160,7 @@ webagent:
     allow-unbound-group-chat: ${WEBAGENT_CHANNEL_ALLOW_UNBOUND_GROUP_CHAT:true}
     group-hourly-chat-limit: ${WEBAGENT_CHANNEL_GROUP_HOURLY_CHAT_LIMIT:60}
     group-hourly-ppt-limit: ${WEBAGENT_CHANNEL_GROUP_HOURLY_PPT_LIMIT:5}
+    group-hourly-web-limit: ${WEBAGENT_CHANNEL_GROUP_HOURLY_WEB_LIMIT:3}
     feishu:
       enabled: ${WEBAGENT_CHANNEL_FEISHU_ENABLED:false}
       app-id: ${WEBAGENT_CHANNEL_FEISHU_APP_ID:}

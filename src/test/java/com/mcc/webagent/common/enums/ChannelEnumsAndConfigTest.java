@@ -33,7 +33,7 @@ class ChannelEnumsAndConfigTest {
         assertEquals(ChannelChatScopeEnum.GROUP, ChannelChatScopeEnum.fromCode("group").orElseThrow());
         assertEquals(ChannelIdentityScopeEnum.UNIFIED, ChannelIdentityScopeEnum.fromCode("unified").orElseThrow());
         assertEquals(ChannelIdentityScopeEnum.GROUP_MEMBER, ChannelIdentityScopeEnum.fromCode("group_member").orElseThrow());
-        assertEquals(7, ChannelCommandActionEnum.values().length);
+        assertEquals(8, ChannelCommandActionEnum.values().length);
 
         assertEquals(20018, ErrorCodeEnum.CHANNEL_UNSUPPORTED.getCode());
         assertEquals(20019, ErrorCodeEnum.CHANNEL_BIND_CODE_INVALID.getCode());
@@ -50,6 +50,8 @@ class ChannelEnumsAndConfigTest {
                 RedisKeyConstant.buildChannelGroupChatLimitKey("2026120516", "qq_bot", "g1"));
         assertEquals("channel:group:ppt:2026120516:qq_bot:g1",
                 RedisKeyConstant.buildChannelGroupPptLimitKey("2026120516", "qq_bot", "g1"));
+        assertEquals("channel:group:web:2026120516:qq_bot:g1",
+                RedisKeyConstant.buildChannelGroupWebLimitKey("2026120516", "qq_bot", "g1"));
 
         WebAgentProperties props = new WebAgentProperties();
         assertEquals("https://www.epsilon.beauty", props.getChannel().getPublicBaseUrl());
@@ -63,6 +65,7 @@ class ChannelEnumsAndConfigTest {
         assertTrue(props.getChannel().isAllowUnboundGroupChat());
         assertEquals(60, props.getChannel().getGroupHourlyChatLimit());
         assertEquals(5, props.getChannel().getGroupHourlyPptLimit());
+        assertEquals(3, props.getChannel().getGroupHourlyWebLimit());
         assertFalse(props.getChannel().getFeishu().isEnabled());
         assertFalse(props.getChannel().getQqBot().isEnabled());
     }

@@ -79,7 +79,16 @@ public class ChannelCommandRouter {
 
         String webArg = extractSlashCommandArgument(trimmed, "/web");
         if (webArg != null) {
+            String publishVersionArg = extractSubcommandArgument(webArg, "publish");
+            if (publishVersionArg != null) {
+                return new ChannelCommandDecision(ChannelCommandActionEnum.PUBLISH_WEB_APP, publishVersionArg, trimmed);
+            }
             return new ChannelCommandDecision(ChannelCommandActionEnum.START_WEB_APP, webArg, trimmed);
+        }
+
+        String publishArg = extractSlashCommandArgument(trimmed, "/publish");
+        if (publishArg != null) {
+            return new ChannelCommandDecision(ChannelCommandActionEnum.PUBLISH_WEB_APP, publishArg, trimmed);
         }
 
         if (isPptOutlineDraftState(activeConversation, currentPptStage, currentPptStatus)
@@ -109,6 +118,16 @@ public class ChannelCommandRouter {
             return null;
         }
         return trimmed.substring(cmdLen).trim();
+    }
+
+    /**
+     * 精准匹配子指令前缀（如 {@code /web} 后的 {@code publish}，大小写不敏感）；不匹配返回 {@code null}。
+     */
+    private static String extractSubcommandArgument(String arg, String subcommand) {
+        if (arg == null || arg.isEmpty()) {
+            return null;
+        }
+        return extractSlashCommandArgument(arg.trim(), subcommand);
     }
 
     private static boolean matchesAnyExact(String text, List<String> aliases) {

@@ -33,6 +33,18 @@ class ChannelCommandRouterTest {
         assertEquals(ChannelCommandActionEnum.START_WEB_APP, web.action());
         assertEquals("做一个咖啡店官网", web.argument());
 
+        var webPublish = router.route("/web publish", null, null, null);
+        assertEquals(ChannelCommandActionEnum.PUBLISH_WEB_APP, webPublish.action());
+        assertEquals("", webPublish.argument());
+
+        var webPublishVer = router.route("/web PUBLISH v2", null, null, null);
+        assertEquals(ChannelCommandActionEnum.PUBLISH_WEB_APP, webPublishVer.action());
+        assertEquals("v2", webPublishVer.argument());
+
+        var publishAlias = router.route("/publish 3", null, null, null);
+        assertEquals(ChannelCommandActionEnum.PUBLISH_WEB_APP, publishAlias.action());
+        assertEquals("3", publishAlias.argument());
+
         var help = router.route("帮助", null, null, null);
         assertEquals(ChannelCommandActionEnum.HELP, help.action());
 

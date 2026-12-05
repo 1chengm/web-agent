@@ -29,9 +29,14 @@ public enum ChannelCommandActionEnum {
     START_PPT,
 
     /**
-     * 开启新的 Web 应用构建会话（{@code /web <需求>}，仅私聊开放）。
+     * 开启新的 Web 应用构建会话（{@code /web <需求>}，私聊与群内已绑定成员开放）。
      */
     START_WEB_APP,
+
+    /**
+     * 一键发布当前活跃 Web 应用会话的预览版本（{@code /web publish [v版本号]} / {@code /publish [v版本号]}）。
+     */
+    PUBLISH_WEB_APP,
 
     /**
      * 继续当前 PPT 大纲确认或修改（处于 {@code OUTLINE_DRAFT} 阶段）。
