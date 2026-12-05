@@ -190,34 +190,6 @@ public class ChannelTaskManager {
     }
 
     /**
-     * 在近期活跃任务列表中定位唯一处于 {@code OUTLINE_DRAFT} 且未超过粘性时间窗口的 PPT 任务（超过 1 个时返回 {@code null} 防歧义）。
-     */
-    public static ChannelTaskPO findUniqueRecentOutlineDraftTask(List<ChannelTaskPO> recentTasks, int stickyMinutes) {
-        if (recentTasks == null || recentTasks.isEmpty()) {
-            return null;
-        }
-        OffsetDateTime cutoff = OffsetDateTime.now().minusMinutes(Math.max(1, stickyMinutes));
-        ChannelTaskPO match = null;
-        for (ChannelTaskPO task : recentTasks) {
-            if (task == null || Boolean.TRUE.equals(task.getArchived())) {
-                continue;
-            }
-            if (!AgentModeEnum.PPT.matches(task.getMode())
-                    || !ChannelTaskStatusEnum.OUTLINE_DRAFT.matches(task.getStatus())) {
-                continue;
-            }
-            if (task.getUpdatedAt() != null && task.getUpdatedAt().isBefore(cutoff)) {
-                continue;
-            }
-            if (match != null) {
-                return null;
-            }
-            match = task;
-        }
-        return match;
-    }
-
-    /**
      * 判断近期活跃任务中是否存在尚未确认的 PPT 大纲草稿。
      */
     public static boolean hasAnyOutlineDraft(List<ChannelTaskPO> recentTasks) {

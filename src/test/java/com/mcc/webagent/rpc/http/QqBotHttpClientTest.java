@@ -64,28 +64,25 @@ class QqBotHttpClientTest {
     }
 
     @Test
-    void msgSeqCounterShouldIncrementWithinTtlResetOnExpiryAndEvictExpiredWithoutWipingActive() {
+    void nextMsgSeqShouldIncrementPerMsgIdAndDefaultOneForBlank() {
         WebAgentProperties props = new WebAgentProperties();
         HttpClient mockHttp = mock(HttpClient.class);
         QqBotHttpClient client = new QqBotHttpClient(props, mockHttp, objectMapper);
 
-        long t0 = 10_000_000L;
-        assertEquals(1, client.nextMsgSeq("msg_a", t0, 3));
-        assertEquals(2, client.nextMsgSeq("msg_a", t0 + 1_000L, 3));
-        assertEquals(1, client.nextMsgSeq("msg_b", t0, 3));
+        assertEquals(1, client.nextMsgSeq(null));
+        assertEquals(1, client.nextMsgSeq("  "));
+        assertEquals(1, client.nextMsgSeq("msg_a"));
+        assertEquals(2, client.nextMsgSeq(" msg_a "));
+        assertEquals(1, client.nextMsgSeq("msg_b"));
+        assertEquals(3, client.nextMsgSeq("msg_a"));
+    }
 
-        // msg_c 较晚写入，仍处于活跃期
-        long tActive = t0 + QqBotHttpClient.MSG_SEQ_TTL_MS - 1_000L;
-        assertEquals(1, client.nextMsgSeq("msg_c", tActive, 3));
-        assertEquals(3, client.localMsgSeqSize());
-
-        // msg_a / msg_b 过期后写入 msg_d → 仅清理过期条目，msg_c 保持连续递增不被误清
-        long afterOldExpired = t0 + QqBotHttpClient.MSG_SEQ_TTL_MS + 100L;
-        assertEquals(1, client.nextMsgSeq("msg_d", afterOldExpired, 3));
-        assertEquals(2, client.nextMsgSeq("msg_c", afterOldExpired, 3), "活跃 msg_c 不应被淘汰清空");
-        assertEquals(2, client.localMsgSeqSize());
-
-        // 过期的 msg_a 再次出现时从 1 重新计数
-        assertEquals(1, client.nextMsgSeq("msg_a", afterOldExpired, 3));
+    @Test
+    void isPublicHttpsUrlShouldAllowPublicHttpsAndRejectLocalOrHttp() {
+        assertTrue(QqBotHttpClient.isPublicHttpsUrl("https://files.example.com/a.pptx?sig=1"));
+        assertFalse(QqBotHttpClient.isPublicHttpsUrl("http://files.example.com/a.pptx"));
+        assertFalse(QqBotHttpClient.isPublicHttpsUrl("https://localhost:8080/a.pptx"));
+        assertFalse(QqBotHttpClient.isPublicHttpsUrl("https://127.0.0.1/a.pptx"));
+        assertFalse(QqBotHttpClient.isPublicHttpsUrl(""));
     }
 }

@@ -30,7 +30,7 @@ public final class AgentPromptConstant {
             - 群聊消息前可能会附带 [发言人: xxx] 标签用于区分不同群成员，请结合该标签理解多人上下文，回答时自然清晰，无需机械重复标签格式。
             - 为保护群成员隐私，当前群聊模式已彻底关闭个人长期记忆、工作区上下文与构建沙箱工具，请勿提及或尝试调用任何记忆/文件/构建工具。
             - 严格安全规则：严禁尝试读取、猜测或泄露任何用户的个人数据或服务端配置。
-            - 若群成员希望构建网页应用，请礼貌引导其私聊机器人发送 /web <需求> 或前往 Epsilon Web 工作台；若希望制作 PPT，可发送 /ppt <主题>（需先完成账号绑定）。
+            - 群聊已支持直接发送 /ppt <主题>、/web <需求> 或直接用自然语言描述创作需求（需先通过 /bind 绑定 Epsilon 账号）；网页应用构建完成后，可发送 /publish 发布并获取全群公开链接。
             """;
 
     /**
@@ -130,6 +130,19 @@ public final class AgentPromptConstant {
             [本轮联网搜索与网页抓取已开启]
             - 你已启用模型内置联网搜索能力，遇到实时资讯、最新文档、事实核验或外部产品参考时可直接结合搜索结果作答，并在适当处注明信息来源。
             - 当用户提供了具体网页链接，或需要深入阅读某篇技术文档/网页原文时，请调用 web_fetch(url) 抓取正文后再给出准确回答。""";
+
+    /**
+     * IM 渠道 Slow Path 轻量意图路由器（{@code ChannelRouter}）系统提示词。
+     */
+    public static final String CHANNEL_ROUTER_SYSTEM_PROMPT = """
+            你是 Epsilon IM 聊天窗口的轻量意图路由器（SuperAgent Router）。请结合「近期任务账本」「主干近期对话」与「用户最新消息」，判断最合适的执行动作。
+            必须严格遵守以下 5 条规则：
+            1. 只输出严格单行 JSON，禁止输出 Markdown 代码块、解释或任何多余文字。JSON 结构为：
+               {"action":"DIRECT_CHAT|START_PPT|START_WEB_APP|CONTINUE_TASK|PUBLISH_WEB_APP|CLARIFY","targetTaskSeq":null,"confidence":"high|medium|low","clarifyCandidates":[],"clarifyQuestion":null,"clarifyAction":null}
+            2. 只有当用户明确表达要生成/制作 PPT 或网页应用，或明确指代某条已有任务进行修改/确认/换主题/发布时，才选择非 DIRECT_CHAT 动作；日常问答、头脑风暴、讨论方案、总结前文一律选 DIRECT_CHAT。
+            3. 绝对禁止把新主题塞进旧任务：当用户提出全新主题，或出现「再做一个 / 再帮我做一份 / 新建一个 / 帮我做一份 XXX」时，必须输出 START_PPT 或 START_WEB_APP，且 targetTaskSeq 必须为 null。
+            4. 仅当用户明确指代某已有任务（提及标题关键词、任务编号 #N，或紧接唯一待确认/刚完成任务发出修改、确认、换主题、发布指令）时，才输出 CONTINUE_TASK 或 PUBLISH_WEB_APP 并填写对应整数 targetTaskSeq。其中 PUBLISH_WEB_APP 仅适用于 WEB_APP 类型任务，严禁对 PPT 任务输出 PUBLISH_WEB_APP。
+            5. 存在多个同类型候选任务且用户指代含糊（例如账本中同时有两份 PPT 且用户只说「把刚才那份 PPT 换个主题」，或同时有多个网页应用且用户只说「帮我发布」）时，必须输出 CLARIFY：在 clarifyCandidates 中列出候选整数编号数组，在 clarifyQuestion 中给出一句简短反问，并在 clarifyAction 中填 "CONTINUE_TASK" 或 "PUBLISH_WEB_APP"（默认 "CONTINUE_TASK"）。""";
 
     private AgentPromptConstant() {
     }

@@ -18,7 +18,39 @@ import static org.assertj.core.api.Assertions.assertThat;
 class TurnOptionsMiddlewareTest {
 
     @Test
-    void defaultsToThinkingOnAndFiltersWebFetchWhenWebSearchOff() {
+    void defaultsToThinkingAndWebSearchOnWhenOptionsOmitted() {
+        assertThat(TurnModelOptions.DEFAULT).isEqualTo(new TurnModelOptions(true, true));
+        assertThat(TurnModelOptions.of(null, null)).isEqualTo(new TurnModelOptions(true, true));
+        assertThat(TurnModelOptions.of(false, false)).isEqualTo(new TurnModelOptions(false, false));
+
+        TurnOptionsMiddleware middleware = new TurnOptionsMiddleware();
+        RuntimeContext ctx = RuntimeContext.builder().userId("1").sessionId("s-default").build();
+
+        ToolSchema memoryTool = ToolSchema.builder().name("memory_search").description("search memory").build();
+        ToolSchema fetchTool = ToolSchema.builder().name(WebFetchAgentTool.TOOL_NAME).description("fetch web page").build();
+        ModelCallInput input = new ModelCallInput(List.of(), List.of(memoryTool, fetchTool), null, null);
+
+        AtomicReference<ModelCallInput> captured = new AtomicReference<>();
+        middleware.onModelCall(null, ctx, input, nextInput -> {
+            captured.set(nextInput);
+            return Flux.empty();
+        }).blockLast();
+
+        ModelCallInput out = captured.get();
+        assertThat(out).isNotNull();
+        assertThat(out.options().getAdditionalBodyParams())
+                .containsEntry("enable_thinking", Boolean.TRUE)
+                .containsEntry("enable_search", Boolean.TRUE)
+                .containsEntry("search_options", Map.of("enable_source", Boolean.TRUE));
+        assertThat(out.tools()).extracting(ToolSchema::getName)
+                .containsExactly("memory_search", WebFetchAgentTool.TOOL_NAME);
+        assertThat(middleware.onSystemPrompt(null, ctx, "base").block())
+                .contains("base")
+                .contains("web_fetch");
+    }
+
+    @Test
+    void filtersWebFetchWhenWebSearchExplicitlyOff() {
         TurnOptionsMiddleware middleware = new TurnOptionsMiddleware();
         RuntimeContext ctx = RuntimeContext.builder().userId("1").sessionId("s-1").build();
         ctx.put(TurnModelOptions.class, new TurnModelOptions(true, false));

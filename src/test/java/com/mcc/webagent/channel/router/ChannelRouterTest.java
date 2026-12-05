@@ -1,0 +1,286 @@
+package com.mcc.webagent.channel.router;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mcc.webagent.agent.model.ModelFactory;
+import com.mcc.webagent.common.constant.AgentPromptConstant;
+import com.mcc.webagent.common.enums.AgentModeEnum;
+import com.mcc.webagent.common.enums.ChannelChatScopeEnum;
+import com.mcc.webagent.common.enums.ChannelRouteActionEnum;
+import com.mcc.webagent.common.enums.ChannelTaskStatusEnum;
+import com.mcc.webagent.config.WebAgentProperties;
+import com.mcc.webagent.model.po.ChannelTaskPO;
+import io.agentscope.core.message.Msg;
+import io.agentscope.core.message.TextBlock;
+import io.agentscope.core.model.ChatResponse;
+import io.agentscope.core.model.GenerateOptions;
+import io.agentscope.core.model.Model;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import reactor.core.publisher.Flux;
+
+import java.time.Duration;
+import java.time.OffsetDateTime;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.*;
+
+/**
+ * {@link ChannelRouter} 单元测试：覆盖 7 个扁平一级指令、显式 {@code #编号}（含 {@code #2 发布} 防误重建）、
+ * 唯一近期大纲精确确认、Slow Path 轻量非思考模型调用与防幻觉硬校验及 {@code matchClarifyCandidate}。
+ *
+ * @author web-agent
+ * @since 2026-12-06
+ */
+class ChannelRouterTest {
+
+    private ModelFactory modelFactory;
+    private Model mockModel;
+    private WebAgentProperties properties;
+    private ChannelRouter router;
+
+    @BeforeEach
+    void setUp() {
+        modelFactory = mock(ModelFactory.class);
+        mockModel = mock(Model.class);
+        properties = new WebAgentProperties();
+        properties.getChannel().getRouter().setEnabled(true);
+        properties.getChannel().getRouter().setModelSlot("router");
+        properties.getChannel().getRouter().setTimeoutSeconds(2);
+
+        when(modelFactory.hasSlot("router")).thenReturn(true);
+        when(modelFactory.getModel("router")).thenReturn(mockModel);
+
+        router = new ChannelRouter(modelFactory, properties, new ObjectMapper());
+    }
+
+    @Test
+    void parseQuickCommandShouldRecognizeEmptyBindAndHelpOnly() {
+        assertEquals(ChannelRouteActionEnum.HELP, router.parseQuickCommand("").action());
+        assertEquals(ChannelRouteActionEnum.HELP, router.parseQuickCommand("   ").action());
+        assertEquals(ChannelRouteActionEnum.HELP, router.parseQuickCommand("/help").action());
+
+        ChannelRouteDecision bind = router.parseQuickCommand("/bind   A7K9P2M4 ");
+        assertNotNull(bind);
+        assertEquals(ChannelRouteActionEnum.BIND, bind.action());
+        assertEquals("A7K9P2M4", bind.argument());
+
+        assertNull(router.parseQuickCommand("/ppt 咖啡发布会"));
+        assertNull(router.parseQuickCommand("帮助"));
+    }
+
+    @Test
+    void flatSevenSlashCommandsShouldRouteInZeroMsWithoutCallingLlm() {
+        assertEquals(ChannelRouteActionEnum.NEW_CHAT,
+                router.route("/new", ChannelChatScopeEnum.DM, true, List.of(), List.of()).action());
+        assertEquals(ChannelRouteActionEnum.LIST_TASKS,
+                router.route("/tasks", ChannelChatScopeEnum.GROUP, true, List.of(), List.of()).action());
+
+        ChannelRouteDecision ppt = router.route("/ppt 2026 年度总结", ChannelChatScopeEnum.DM, true, List.of(), List.of());
+        assertEquals(ChannelRouteActionEnum.START_PPT, ppt.action());
+        assertEquals("2026 年度总结", ppt.argument());
+
+        ChannelRouteDecision web = router.route("/web 极简咖啡店官网", ChannelChatScopeEnum.DM, true, List.of(), List.of());
+        assertEquals(ChannelRouteActionEnum.START_WEB_APP, web.action());
+        assertEquals("极简咖啡店官网", web.argument());
+
+        ChannelRouteDecision pubDefault = router.route("/publish", ChannelChatScopeEnum.DM, true, List.of(), List.of());
+        assertEquals(ChannelRouteActionEnum.PUBLISH_WEB_APP, pubDefault.action());
+        assertNull(pubDefault.targetTaskSeq());
+        assertEquals("", pubDefault.argument());
+
+        ChannelRouteDecision pubHashSeq = router.route("/publish #2", ChannelChatScopeEnum.DM, true, List.of(), List.of());
+        assertEquals(ChannelRouteActionEnum.PUBLISH_WEB_APP, pubHashSeq.action());
+        assertEquals(2, pubHashSeq.targetTaskSeq());
+
+        ChannelRouteDecision pubBareSeq = router.route("/publish 3", ChannelChatScopeEnum.DM, true, List.of(), List.of());
+        assertEquals(ChannelRouteActionEnum.PUBLISH_WEB_APP, pubBareSeq.action());
+        assertEquals(3, pubBareSeq.targetTaskSeq());
+
+        // 已删除 /web publish 二级子命令：/web 后整体作为网页需求透传
+        ChannelRouteDecision webArg = router.route("/web publish 做一个博客", ChannelChatScopeEnum.DM, true, List.of(), List.of());
+        assertEquals(ChannelRouteActionEnum.START_WEB_APP, webArg.action());
+        assertEquals("publish 做一个博客", webArg.argument());
+
+        verifyNoInteractions(mockModel);
+    }
+
+    @Test
+    void leadingTaskSeqShouldHandleContinueBareHintAndShortPublishIntentForWebApp() {
+        List<ChannelTaskPO> tasks = List.of(
+                task(1, AgentModeEnum.PPT, "咖啡品牌发布会", ChannelTaskStatusEnum.READY),
+                task(2, AgentModeEnum.WEB_APP, "咖啡活动报名页", ChannelTaskStatusEnum.READY));
+
+        // #2 发布 / #2 上线 指向 WEB_APP 时直接路由 PUBLISH_WEB_APP，防止误触发耗时重建
+        ChannelRouteDecision pub1 = router.route("#2 发布", ChannelChatScopeEnum.DM, true, tasks, List.of());
+        assertEquals(ChannelRouteActionEnum.PUBLISH_WEB_APP, pub1.action());
+        assertEquals(2, pub1.targetTaskSeq());
+
+        ChannelRouteDecision pub2 = router.route("#2 帮我上线", ChannelChatScopeEnum.DM, true, tasks, List.of());
+        assertEquals(ChannelRouteActionEnum.PUBLISH_WEB_APP, pub2.action());
+        assertEquals(2, pub2.targetTaskSeq());
+
+        // #2 改发布按钮 包含修改语义 → 仍走 CONTINUE_TASK
+        ChannelRouteDecision editPublishBtn = router.route("#2 改发布按钮", ChannelChatScopeEnum.DM, true, tasks, List.of());
+        assertEquals(ChannelRouteActionEnum.CONTINUE_TASK, editPublishBtn.action());
+        assertEquals(2, editPublishBtn.targetTaskSeq());
+        assertEquals("改发布按钮", editPublishBtn.argument());
+
+        // #1 发布 指向 PPT（非 WEB_APP）→ 走 CONTINUE_TASK，绝不误路由 PUBLISH_WEB_APP
+        ChannelRouteDecision pptHash = router.route("#1 发布", ChannelChatScopeEnum.DM, true, tasks, List.of());
+        assertEquals(ChannelRouteActionEnum.CONTINUE_TASK, pptHash.action());
+        assertEquals(1, pptHash.targetTaskSeq());
+
+        // 裸 #2 → CONTINUE_TASK 且 argument 为空串（交由上层回复用法指引）
+        ChannelRouteDecision bareSeq = router.route("#2", ChannelChatScopeEnum.DM, true, tasks, List.of());
+        assertEquals(ChannelRouteActionEnum.CONTINUE_TASK, bareSeq.action());
+        assertEquals(2, bareSeq.targetTaskSeq());
+        assertEquals("", bareSeq.argument());
+
+        verifyNoInteractions(mockModel);
+    }
+
+    @Test
+    void uniqueRecentOutlineDraftShouldFastConfirmExactTokensOnly() {
+        ChannelTaskPO outline = task(4, AgentModeEnum.PPT, "Q4 汇报", ChannelTaskStatusEnum.OUTLINE_DRAFT);
+        outline.setUpdatedAt(OffsetDateTime.now().minusMinutes(3));
+
+        ChannelRouteDecision confirm = router.route("确认！", ChannelChatScopeEnum.DM, true, List.of(outline), List.of());
+        assertEquals(ChannelRouteActionEnum.CONTINUE_TASK, confirm.action());
+        assertEquals(4, confirm.targetTaskSeq());
+
+        ChannelRouteDecision ok = router.route("OK", ChannelChatScopeEnum.DM, true, List.of(outline), List.of());
+        assertEquals(ChannelRouteActionEnum.CONTINUE_TASK, ok.action());
+        assertEquals(4, ok.targetTaskSeq());
+
+        verifyNoInteractions(mockModel);
+
+        // 存在 2 个大纲草稿时不触发 0ms 抢占（避免歧义），allowLlmRouter=false 时安全走 DIRECT_CHAT
+        ChannelTaskPO outline2 = task(5, AgentModeEnum.PPT, "年度总结", ChannelTaskStatusEnum.OUTLINE_DRAFT);
+        outline2.setUpdatedAt(OffsetDateTime.now().minusMinutes(1));
+        ChannelRouteDecision ambiguous = router.route("确认", ChannelChatScopeEnum.DM, false, List.of(outline, outline2), List.of());
+        assertEquals(ChannelRouteActionEnum.DIRECT_CHAT, ambiguous.action());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void llmRouterShouldDisableThinkingAndSearchUseCentralPromptAndFallbackSlot() {
+        when(modelFactory.hasSlot("router")).thenReturn(false);
+        when(modelFactory.hasSlot("memory")).thenReturn(true);
+        when(modelFactory.getModel("memory")).thenReturn(mockModel);
+
+        stubModelJson("{\"action\":\"START_PPT\",\"targetTaskSeq\":null,\"confidence\":\"high\",\"clarifyCandidates\":[],\"clarifyQuestion\":null}");
+
+        ChannelRouteDecision decision = router.route(
+                "帮我做一份关于咖啡品牌发布会的 PPT", ChannelChatScopeEnum.GROUP, true, List.of(), List.of());
+
+        assertEquals(ChannelRouteActionEnum.START_PPT, decision.action());
+        assertEquals("帮我做一份关于咖啡品牌发布会的 PPT", decision.argument());
+
+        ArgumentCaptor<List<Msg>> msgsCaptor = ArgumentCaptor.forClass(List.class);
+        ArgumentCaptor<GenerateOptions> optCaptor = ArgumentCaptor.forClass(GenerateOptions.class);
+        verify(mockModel).stream(msgsCaptor.capture(), anyList(), optCaptor.capture());
+
+        assertEquals(AgentPromptConstant.CHANNEL_ROUTER_SYSTEM_PROMPT, msgsCaptor.getValue().get(0).getTextContent());
+        GenerateOptions opts = optCaptor.getValue();
+        assertEquals(0.0, opts.getTemperature());
+        assertEquals(Boolean.FALSE, opts.getAdditionalBodyParams().get("enable_thinking"));
+        assertEquals(Boolean.FALSE, opts.getAdditionalBodyParams().get("enable_search"));
+    }
+
+    @Test
+    void llmGuardrailsShouldBlockPptPublishHallucinationAndHandleClarifyAction() {
+        ChannelTaskPO ppt1 = task(1, AgentModeEnum.PPT, "咖啡品牌发布会", ChannelTaskStatusEnum.READY);
+        ChannelTaskPO web2 = task(2, AgentModeEnum.WEB_APP, "咖啡店官网", ChannelTaskStatusEnum.READY);
+        ChannelTaskPO web3 = task(3, AgentModeEnum.WEB_APP, "活动报名页", ChannelTaskStatusEnum.READY);
+
+        // 1. 仅 PPT 存在时 LLM 幻觉输出 PUBLISH_WEB_APP(1) → 硬校验拦截并降级 DIRECT_CHAT
+        stubModelJson("{\"action\":\"PUBLISH_WEB_APP\",\"targetTaskSeq\":1,\"confidence\":\"high\"}");
+        ChannelRouteDecision blockedSinglePpt = router.route("帮我发布", ChannelChatScopeEnum.DM, true, List.of(ppt1), List.of());
+        assertEquals(ChannelRouteActionEnum.DIRECT_CHAT, blockedSinglePpt.action());
+
+        // 2. 1 个 PPT + 1 个 WEB_APP，LLM 幻觉指向 PPT #1 → 绝不强行误发 #2，降级 DIRECT_CHAT
+        stubModelJson("{\"action\":\"PUBLISH_WEB_APP\",\"targetTaskSeq\":1,\"confidence\":\"high\"}");
+        ChannelRouteDecision blockedWrongSeq = router.route("把咖啡发布会发出去", ChannelChatScopeEnum.DM, true, List.of(ppt1, web2), List.of());
+        assertEquals(ChannelRouteActionEnum.DIRECT_CHAT, blockedWrongSeq.action());
+
+        // 3. 1 个 PPT + 1 个 WEB_APP，LLM 未给编号(null) → 恰好 1 个 WEB_APP 时自动命中 #2
+        stubModelJson("{\"action\":\"PUBLISH_WEB_APP\",\"targetTaskSeq\":null,\"confidence\":\"high\"}");
+        ChannelRouteDecision autoHitSingleWeb = router.route("帮我发布一下网页", ChannelChatScopeEnum.DM, true, List.of(ppt1, web2), List.of());
+        assertEquals(ChannelRouteActionEnum.PUBLISH_WEB_APP, autoHitSingleWeb.action());
+        assertEquals(2, autoHitSingleWeb.targetTaskSeq());
+
+        // 4. 2 个 WEB_APP，LLM 未给编号 → 降级 CLARIFY 且 clarifyAction=PUBLISH_WEB_APP
+        stubModelJson("{\"action\":\"PUBLISH_WEB_APP\",\"targetTaskSeq\":null,\"confidence\":\"high\"}");
+        ChannelRouteDecision multiWebClarify = router.route("帮我发布", ChannelChatScopeEnum.DM, true, List.of(web2, web3), List.of());
+        assertEquals(ChannelRouteActionEnum.CLARIFY, multiWebClarify.action());
+        assertEquals(List.of(2, 3), multiWebClarify.clarifyCandidates());
+        assertEquals(ChannelRouteActionEnum.PUBLISH_WEB_APP, multiWebClarify.clarifyAction());
+
+        // 5. LLM 直接输出 CLARIFY + clarifyAction=PUBLISH_WEB_APP → 原样透传
+        stubModelJson("{\"action\":\"CLARIFY\",\"targetTaskSeq\":null,\"confidence\":\"medium\",\"clarifyCandidates\":[2,3],\"clarifyQuestion\":\"请问你想发布哪一个网页？\",\"clarifyAction\":\"PUBLISH_WEB_APP\"}");
+        ChannelRouteDecision llmClarifyPub = router.route("把那个站上线", ChannelChatScopeEnum.DM, true, List.of(web2, web3), List.of());
+        assertEquals(ChannelRouteActionEnum.CLARIFY, llmClarifyPub.action());
+        assertEquals(List.of(2, 3), llmClarifyPub.clarifyCandidates());
+        assertEquals(ChannelRouteActionEnum.PUBLISH_WEB_APP, llmClarifyPub.clarifyAction());
+        assertEquals("请问你想发布哪一个网页？", llmClarifyPub.clarifyQuestion());
+
+        // 6. CONTINUE_TASK 幻觉不存在编号 → 直接降级 DIRECT_CHAT（不再靠关键词二次猜测）
+        stubModelJson("{\"action\":\"CONTINUE_TASK\",\"targetTaskSeq\":99,\"confidence\":\"high\"}");
+        ChannelRouteDecision badContinue = router.route("改一下第 3 页", ChannelChatScopeEnum.DM, true, List.of(ppt1), List.of());
+        assertEquals(ChannelRouteActionEnum.DIRECT_CHAT, badContinue.action());
+    }
+
+    @Test
+    void lowConfidenceBadJsonAndTimeoutShouldSafelyDegradeToDirectChat() {
+        stubModelJson("{\"action\":\"START_WEB_APP\",\"confidence\":\"low\"}");
+        assertEquals(ChannelRouteActionEnum.DIRECT_CHAT,
+                router.route("也许可以弄个页面", ChannelChatScopeEnum.DM, true, List.of(), List.of()).action());
+
+        stubModelJson("not valid json");
+        assertEquals(ChannelRouteActionEnum.DIRECT_CHAT,
+                router.route("随便聊聊", ChannelChatScopeEnum.DM, true, List.of(), List.of()).action());
+
+        properties.getChannel().getRouter().setTimeoutSeconds(1);
+        when(mockModel.stream(anyList(), anyList(), any(GenerateOptions.class)))
+                .thenReturn(Flux.<ChatResponse>never().delayElements(Duration.ofSeconds(5)));
+        assertEquals(ChannelRouteActionEnum.DIRECT_CHAT,
+                router.route("帮我做 PPT", ChannelChatScopeEnum.DM, true, List.of(), List.of()).action());
+    }
+
+    @Test
+    void matchClarifyCandidateShouldSupportSeqAndUniqueTitleKeyword() {
+        List<ChannelTaskPO> tasks = List.of(
+                task(1, AgentModeEnum.PPT, "咖啡品牌发布会", ChannelTaskStatusEnum.READY),
+                task(3, AgentModeEnum.PPT, "四六级英语复习计划", ChannelTaskStatusEnum.READY));
+
+        assertEquals(1, ChannelRouter.matchClarifyCandidate("#1", List.of(1, 3), tasks));
+        assertEquals(3, ChannelRouter.matchClarifyCandidate("3", List.of(1, 3), tasks));
+        assertEquals(3, ChannelRouter.matchClarifyCandidate("第 3 个", List.of(1, 3), tasks));
+        assertEquals(1, ChannelRouter.matchClarifyCandidate("咖啡", List.of(1, 3), tasks));
+        assertNull(ChannelRouter.matchClarifyCandidate("#2", List.of(1, 3), tasks));
+    }
+
+    private void stubModelJson(String json) {
+        ChatResponse response = ChatResponse.builder()
+                .content(List.of(TextBlock.builder().text(json).build()))
+                .build();
+        when(mockModel.stream(anyList(), anyList(), any(GenerateOptions.class)))
+                .thenReturn(Flux.just(response));
+    }
+
+    private static ChannelTaskPO task(int seq, AgentModeEnum mode, String title, ChannelTaskStatusEnum status) {
+        ChannelTaskPO po = new ChannelTaskPO();
+        po.setId((long) seq);
+        po.setTaskSeq(seq);
+        po.setMode(mode.getCode());
+        po.setTitle(title);
+        po.setStatus(status.getCode());
+        po.setArchived(Boolean.FALSE);
+        po.setUpdatedAt(OffsetDateTime.now());
+        return po;
+    }
+}

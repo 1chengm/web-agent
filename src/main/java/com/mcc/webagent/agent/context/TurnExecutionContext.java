@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * @param attachmentIds         本轮用户挂载的参考文档产物 ID 列表（可为空）
  * @param selections            本轮用户在画布中可视化点选的元素/块定位列表（可为空）
  * @param enableThinking        是否开启模型深度思考（默认 {@code true}）
- * @param enableWebSearch       是否开启模型内置联网搜索与 {@code web_fetch} 抓取（默认 {@code false}）
+ * @param enableWebSearch       是否开启模型内置联网搜索与 {@code web_fetch} 抓取（默认 {@code true}）
  * @param eventMapper           SSE 事件映射器
  * @param stopRequested         停止中断标志位
  * @param agentUserKey          AgentScope 记忆/状态隔离键（群聊为 {@code group:{channel}:{groupId}}，DM/Web 回退 {@code String.valueOf(userId)}）
@@ -93,7 +93,7 @@ public record TurnExecutionContext(
             AgentEventMapper eventMapper,
             AtomicBoolean stopRequested) {
         this(userId, conversationId, turnId, sessionId, mode, siteId, userContent,
-                attachmentIds, selections, true, false, eventMapper, stopRequested,
+                attachmentIds, selections, true, true, eventMapper, stopRequested,
                 null, ChannelTypeEnum.WEB, ChannelChatScopeEnum.DM, false, null);
     }
 
@@ -109,7 +109,7 @@ public record TurnExecutionContext(
             AgentEventMapper eventMapper,
             AtomicBoolean stopRequested) {
         this(userId, conversationId, turnId, sessionId, mode, siteId, userContent,
-                attachmentIds, Collections.emptyList(), true, false, eventMapper, stopRequested,
+                attachmentIds, Collections.emptyList(), true, true, eventMapper, stopRequested,
                 null, ChannelTypeEnum.WEB, ChannelChatScopeEnum.DM, false, null);
     }
 
@@ -124,7 +124,7 @@ public record TurnExecutionContext(
             AgentEventMapper eventMapper,
             AtomicBoolean stopRequested) {
         this(userId, conversationId, turnId, sessionId, mode, siteId, userContent,
-                Collections.emptyList(), Collections.emptyList(), true, false, eventMapper, stopRequested,
+                Collections.emptyList(), Collections.emptyList(), true, true, eventMapper, stopRequested,
                 null, ChannelTypeEnum.WEB, ChannelChatScopeEnum.DM, false, null);
     }
 

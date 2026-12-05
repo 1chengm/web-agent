@@ -1,8 +1,6 @@
 package com.mcc.webagent.service.impl;
 
 import com.mcc.webagent.agent.event.TurnCompletionResult;
-import com.mcc.webagent.channel.guard.ChannelIngressGuard;
-import com.mcc.webagent.channel.router.ChannelCommandRouter;
 import com.mcc.webagent.channel.util.PptOutlineFormatter;
 import com.mcc.webagent.common.enums.AgentModeEnum;
 import com.mcc.webagent.common.enums.ChannelChatScopeEnum;
@@ -105,7 +103,7 @@ class ChannelTaskDeliveryHelper {
     }
 
     /**
-     * 解析 {@code /web publish [#seq] [vN]} 指令并发布目标网页应用分支。
+     * 处理 {@code /publish [#seq]} 指令及路由命中的网页应用发布请求。
      */
     void handlePublishWebAppCommand(
             ChannelAdapterStrategy adapter,
@@ -114,18 +112,12 @@ class ChannelTaskDeliveryHelper {
             boolean isGroup,
             Long ownerUserId,
             List<ChannelTaskPO> recentTasks,
+            Integer explicitSeq,
             String rawArg) {
-        Integer explicitSeq = ChannelCommandRouter.parseExplicitTaskSeq(rawArg);
-        String remainingVersionArg = ChannelCommandRouter.stripTaskSeqTokens(rawArg);
-
-        Integer targetVersion = null;
-        if (StringUtils.hasText(remainingVersionArg)) {
-            targetVersion = ChannelCommandRouter.parsePublishVersion(remainingVersionArg);
-            if (targetVersion == null) {
-                safeReplyText(adapter, inbound,
-                        "版本号格式有误，请发送 /web publish（发布最新预览版）或 /web publish #编号 v1。");
-                return;
-            }
+        if (explicitSeq == null && StringUtils.hasText(rawArg)) {
+            safeReplyText(adapter, inbound,
+                    "参数格式有误，请发送 /publish（发布最近一个网页应用）或 /publish #编号。");
+            return;
         }
 
         if (explicitSeq != null) {
@@ -135,13 +127,13 @@ class ChannelTaskDeliveryHelper {
                         "未找到编号为 #" + explicitSeq + " 的网页应用任务，请发送 /tasks 查看任务列表。");
                 return;
             }
-            publishWebAppTask(adapter, inbound, isGroup, ownerUserId, explicitTask, targetVersion);
+            publishWebAppTask(adapter, inbound, isGroup, ownerUserId, explicitTask);
             return;
         }
 
         ChannelTaskPO latestWeb = ChannelTaskManager.findLatestTaskByMode(recentTasks, AgentModeEnum.WEB_APP);
         if (latestWeb != null) {
-            publishWebAppTask(adapter, inbound, isGroup, ownerUserId, latestWeb, targetVersion);
+            publishWebAppTask(adapter, inbound, isGroup, ownerUserId, latestWeb);
             return;
         }
 
@@ -157,15 +149,14 @@ class ChannelTaskDeliveryHelper {
             ChannelInboundMessageDTO inbound,
             boolean isGroup,
             Long ownerUserId,
-            ChannelTaskPO task,
-            Integer targetVersion) {
+            ChannelTaskPO task) {
         ConversationDTO branchConv = findActiveBranchConversationOrArchive(
                 adapter, inbound, ownerUserId, task,
                 "任务 #" + task.getTaskSeq() + " 关联的网页应用会话已在工作台被删除，已自动归档。");
         if (branchConv == null) {
             return;
         }
-        publishWebAppConversation(adapter, inbound, isGroup, ownerUserId, task, branchConv, targetVersion);
+        publishWebAppConversation(adapter, inbound, isGroup, ownerUserId, task, branchConv);
     }
 
     ConversationDTO findActiveBranchConversationOrArchive(
@@ -214,8 +205,7 @@ class ChannelTaskDeliveryHelper {
             boolean isGroup,
             Long ownerUserId,
             ChannelTaskPO task,
-            ConversationDTO webConv,
-            Integer targetVersion) {
+            ConversationDTO webConv) {
         SiteDTO site = siteService.findByConversationId(webConv.getId());
         if (site == null || site.getId() == null) {
             safeReplyText(adapter, inbound, "未找到该任务关联的网页应用，请确认应用已完成构建。");
@@ -224,7 +214,7 @@ class ChannelTaskDeliveryHelper {
 
         try {
             PublishResultVO published = publishService.publish(
-                    new SiteVersionParam(ownerUserId, site.getId(), targetVersion));
+                    new SiteVersionParam(ownerUserId, site.getId(), null));
             String fullPublishUrl = toAbsolutePublicUrl(published.getPublishUrl());
             Integer liveVersion = published.getCurrentVersion();
             String seqPrefix = (task != null && task.getTaskSeq() != null)
@@ -270,8 +260,8 @@ class ChannelTaskDeliveryHelper {
                     + "• 直接 @我 提问：常驻主干连续群聊（无需绑定，后台做 PPT/网页期间照常对话）\n"
                     + "• /ppt <主题> 或自然语言：新建独立 PPT 任务卡（需先 /bind）\n"
                     + "• /web <需求> 或自然语言：新建独立网页应用任务卡（需先 /bind）\n"
-                    + "• /tasks（任务列表）：查看本群近期任务编号（#1、#2…），可直接用 #编号 续改\n"
-                    + "• /web publish [#编号] [v版本号]：一键发布网页应用获取全群免登公开链接（需先 /bind）\n"
+                    + "• /tasks：查看本群近期任务编号（#1、#2…），可直接用 #编号 续改或 /publish #编号 发布\n"
+                    + "• /publish [#编号]：一键发布网页应用获取全群免登公开链接（需先 /bind）\n"
                     + "• /new：重置本群主干对话并归档任务列表\n"
                     + "• /bind <8位绑定码>：绑定或切换 Epsilon 账号\n"
                     + "• /help：查看本帮助\n"
@@ -281,8 +271,8 @@ class ChannelTaskDeliveryHelper {
                 + "• 直接发文字：智能对话与自动路由（共享你的个人长期记忆，可直接说做 PPT / 做网页 / 改某任务）\n"
                 + "• /ppt <主题>：新建独立 PPT 任务，确认大纲后直传 .pptx 与精修链接\n"
                 + "• /web <需求>：新建独立网页应用预览版\n"
-                + "• /tasks（任务列表）：查看近期任务编号（#1、#2…），支持 #编号 精准续改或发布\n"
-                + "• /web publish [#编号] [v版本号]：一键发布网页应用并获取免登公开链接\n"
+                + "• /tasks：查看近期任务编号（#1、#2…），支持 #编号 精准续改或 /publish #编号 发布\n"
+                + "• /publish [#编号]：一键发布网页应用并获取免登公开链接\n"
                 + "• /new：重置对话并归档当前任务列表\n"
                 + "• /bind <8位绑定码>：绑定或无缝切换 Epsilon 账号\n"
                 + "• /help：查看本帮助\n"
@@ -354,7 +344,7 @@ class ChannelTaskDeliveryHelper {
         String safeQuestion = StringUtils.hasText(question) ? question.trim() : "当前有多个候选任务，请问你要操作哪一个？";
         StringBuilder reply = new StringBuilder(256);
         reply.append(safeQuestion)
-                .append("（").append(ChannelIngressGuard.CLARIFY_TTL_SECONDS).append(" 秒内直接回复编号如 #")
+                .append("（").append(ChannelIngressServiceImpl.CLARIFY_TTL_SECONDS).append(" 秒内直接回复编号如 #")
                 .append(candidateTasks.get(0).getTaskSeq())
                 .append(" 或 ").append(candidateTasks.get(0).getTaskSeq()).append(" 即可继续）\n");
         for (ChannelTaskPO task : candidateTasks) {
@@ -376,7 +366,7 @@ class ChannelTaskDeliveryHelper {
         String title = resolveTaskDisplayTitle(task, null, "未命名任务");
         String hint = isWebApp
                 ? "请在 #" + task.getTaskSeq() + " 后附上修改需求（例如：#" + task.getTaskSeq()
-                        + " 把主按钮改成暖橙色），或发送 /web publish #" + task.getTaskSeq() + " 一键发布。"
+                        + " 把主按钮改成暖橙色），或发送 /publish #" + task.getTaskSeq() + " 一键发布。"
                 : "请在 #" + task.getTaskSeq() + " 后附上修改需求（例如：#" + task.getTaskSeq()
                         + " 换成深蓝科技主题），或回复「确认」生成完整 PPT。";
         safeReplyText(adapter, inbound,
@@ -445,8 +435,8 @@ class ChannelTaskDeliveryHelper {
             int ver = result.builtSiteVersionInTurn();
             String seqTag = (task != null && task.getTaskSeq() != null) ? ("【任务 #" + task.getTaskSeq() + "】") : "";
             String publishHint = (task != null && task.getTaskSeq() != null)
-                    ? ("/web publish #" + task.getTaskSeq() + "（或直接回复 /web publish）")
-                    : "/web publish";
+                    ? ("/publish #" + task.getTaskSeq() + "（或直接回复 /publish）")
+                    : "/publish";
 
             if (isGroup) {
                 String reply = baseText

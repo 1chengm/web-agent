@@ -87,10 +87,9 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
 ```
 
 - **`controller/`（纯薄 REST 入口）**：仅做参数接收、IP/Cookie 提取、调用 Service 与封装统一 `Result<T>`。全项目统一使用 `GET` / `POST` 语义，禁止直接操作 Mapper 或拼接业务逻辑。
-- **`channel/`（IM 入站长连接网关、防护门卫与 Fast/Slow 双层路由）**：
-  - `channel/gateway/`（与 `controller/` 同级）：`FeishuWsGateway`（飞书官方 `oapi-sdk` 长连接 WS）、`QqBotGatewayClient`（QQ 开放平台 WebSocket Gateway 状态机），均实现 `SmartLifecycle` 走纯出站长连接（零 Webhook 暴露），经有界 `channelExecutor` 异步调用 `ChannelIngressService`；
-  - `channel/guard/`：`ChannelIngressGuard`（JVM 有界 TTL 事件去重、64 分段 `ReentrantLock` 窗口锁、120s JVM `PendingClarifyState` 缓存、Redis Hash `channel:group:limit:*` 群小时限流，仅依赖 `config`、`common` 与 `StringRedisTemplate`，严禁依赖 `service.*` 或 `mapper.*`）；
-  - `channel/router/`：`ChannelCommandRouter`（0ms Fast Path 确定性指令路由：`/bind` / `/help` / `/new` / `/tasks` / `/ppt` / `/web` / `/web publish [#seq]`、唯一近期 `OUTLINE_DRAFT` 精确短确认词及统一 `#seq` 正则收口）与 `ChannelIntentRouter`（Slow Path 轻量非思考 JSON 分类路由，`router -> memory -> chat` 槽位降级，遵循「Model Proposes, Code Decides」硬校验，仅依赖 `agent/model`、`config`、`common`、`model`，严禁依赖 `service.*` 或 `mapper.*`）；
+- **`channel/`（IM 入站长连接网关、统一路由器与纯工具）**：
+  - `channel/gateway/`（与 `controller/` 同级）：公共基类 `AbstractChannelWsGateway`（统一 `SmartLifecycle` 启停与 `dispatchAsync`）、`FeishuWsGateway`（飞书官方 `oapi-sdk` 长连接 WS，Java 21 虚拟线程非阻塞拉起）、`QqWsGateway`（QQ 开放平台 WebSocket Gateway 状态机），纯出站建连（零 Webhook 暴露），经有界 `channelExecutor` 异步调用 `ChannelIngressService`；
+  - `channel/router/`：唯一统一路由器 `ChannelRouter` + 不可变决策 `ChannelRouteDecision`（0ms 扁平一级指令 `/bind` / `/help` / `/new` / `/tasks` / `/ppt` / `/web` / `/publish`、显式 `#编号`（含 `#编号 发布` 防误重建）、唯一近期 `OUTLINE_DRAFT` 精确确认词 + Slow Path 轻量非思考 LLM 分类，系统提示词收敛在 `AgentPromptConstant.CHANNEL_ROUTER_SYSTEM_PROMPT`，遵循「Model Proposes, Code Decides」硬校验，严禁依赖 `service.*` 或 `mapper.*`）；
   - `channel/util/`：`GroupSpeakerLabelUtils`（3 级降级群聊发言人标签与防注入清洗）、`PptOutlineFormatter`（权威大纲 IM 格式化器）、`ChannelContextFormatter`（主干近期原文 `<channel_recent_context>`、增量 `<recent_trunk_delta>`、主干任务账本 `<recent_channel_tasks>` 与用户/Router 视图渲染纯工具类）。
 - **`service/` & `service/impl/`（业务编排与事务边界）**：负责完整用例编排、事务管理（`@Transactional`）、跨 Manager / Strategy / ACL 协作（含 `ChannelBindServiceImpl`、SuperAgent 主干-分支编排总控 `ChannelIngressServiceImpl` 与产物交付协作者 `ChannelTaskDeliveryHelper`）。
 - **`manager/`（通用数据与底层能力沉淀）**：封装跨 Service 复用的数据库读写、对象存储、文档解析与 Agent 状态操作（含 `ChannelBindingManager`、`ChannelTaskManager`、`AgentStateManager`）。**铁律：Manager 层严禁反向依赖 Service 层**。
@@ -98,7 +97,7 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
   - `GitHubOAuthHttpClient`：GitHub OAuth 2.0 授权跳转、换 Token、拉用户与主验证邮箱；
   - `QqOAuthHttpClient`：QQ 互联 OAuth 2.0 授权跳转、换 Token（兼容 JSON/JSONP/表单）、`openid`/`unionid` 拉取与 `get_user_info`；
   - `FeishuBotHttpClient`：飞书开放平台出站消息回复、`im/v1/files` 文件直传与 `bot/v3/info` 查询；
-  - `QqBotHttpClient`：QQ 机器人 OpenAPI v2 `getAppAccessToken`（JVM 内存缓存 + 401 自动失效刷新）、`GET /gateway`（`Authorization: QQBot <token>`）、有界 TTL JVM 内存递增 `msg_seq`（TTL 10 分钟，优先淘汰过期条目）、单聊/群聊消息与富媒体 `file_type=4` 上传（公网 HTTPS 优先走 `url`）；
+  - `QqBotHttpClient`：QQ 机器人 OpenAPI v2 `getAppAccessToken`（JVM 内存缓存 + 401 自动失效刷新）、`GET /gateway`（`Authorization: QQBot <token>`）、复用 `ExpiringCache<AtomicInteger>` 递增 `msg_seq`（TTL 10 分钟、容量 10,000）、单聊/群聊消息与富媒体 `file_type=4` 上传（公网 HTTPS 优先走 `url`）；
   - `ResendMailHttpClient`：Resend HTTP API 邮件发送；
   - `ExternalAvatarHttpClient`：严格 HTTPS + 公网 DNS/IP 防 SSRF + 手控重定向 + 5MB 上限的外链头像下载。
 - **`strategy/`（策略模式 + Executor 路由）**：以统一策略接口 + 自动装配的执行器消除 `if-else` 分支：
@@ -155,7 +154,7 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
 - **官方持久化**：采用 `agentscope-extensions-jdbc:2.0.5`（`JdbcDistributedStore` / `JdbcBaseStore` / `JdbcAgentStateStore`）直接复用主库 PostgreSQL `DataSource`，官方表 `agentscope_store` 与 `agentscope_*_state` 由扩展自动维护；
 - **动态模型槽位（`webagent.models.slots.*`）**：通过 `ModelFactory` 按槽位动态创建 DashScope 或 OpenAI 兼容客户端，当前默认配置 `chat` / `builder` / `memory` / `ppt` / `router` 五个槽位（其中 `router` 专用于 IM Slow Path 非思考轻量意图路由，默认 `deepseek-v4.1-flash-1017` 并继承 `chat` 网关与密钥），单轮多槽位用量汇总写入 `chat_turn.usage_detail`。
 - **中间件（`agent/middleware/`）**：
-  - `TurnOptionsMiddleware`：透传单轮深度思考/联网选项；
+  - `TurnOptionsMiddleware`：透传单轮深度思考与联网搜索选项（Web 与 IM 全端默认均开启思考 + 联网搜索，IM Router 分类模型单独显式关闭）；
   - `ToolArgsCaptureMiddleware`：捕获工具调用参数用于审计与前端展示；
   - `BuilderCircuitBreakerMiddleware`：构建沙箱连续失败熔断保护。
 
@@ -178,19 +177,19 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
 - **实时编辑与导出**：支持前端大纲修改、单页内容微调（`PptCanvasSlideUpdateProcessor`）、Agent 指令重写单页（`PptAgentSlideRewriteProcessor`）、实时切换主题（`PptThemeSwitchProcessor`），并通过 `PoiPptxExportStrategy` + 8 类 `PptBlockRenderStrategy` 原生导出可编辑 `.pptx`。
 
 ### 5.5 IM 多渠道 SuperAgent Router 与主干-分支连续上下文架构（v0.6.0）
-- **零公网 Webhook 暴露与轻量化入站门卫（`ChannelIngressGuard`）**：飞书走官方 `oapi-sdk:2.8.2` 长连接 WS（`FeishuWsGateway`），QQ 走 OpenAPI v2 WebSocket Gateway 状态机（`QqBotGatewayClient`），均纯出站建连；全部入站事件经 `ChannelIngressGuard` 完成 JVM 有界 TTL 幂等去重（15 分钟 TTL、上限 10,000 条）与 64 分段 `ReentrantLock` 窗口串行锁保护后进入 `ChannelIngressServiceImpl`。
+- **零公网 Webhook 暴露与极简入站网关（`AbstractChannelWsGateway` + `ExpiringCache`）**：飞书走官方 `oapi-sdk:2.8.2` 长连接 WS（`FeishuWsGateway`，Java 21 虚拟线程启动），QQ 走 OpenAPI v2 WebSocket Gateway 状态机（`QqWsGateway`），均继承 `AbstractChannelWsGateway` 纯出站建连；`ChannelIngressServiceImpl` 直接持有通用有界 `ExpiringCache` 完成 15 分钟事件去重（上限 10,000）与 120s CLARIFY 态缓存（上限 2,000），无阻塞窗口锁（由 DB 唯一键与 `TURN_ACTIVE_CONFLICT` 兜底并发），全部 IM 对话/创作轮次默认开启思考 + 联网搜索。
 - **常驻 `CHAT` 主干 + `channel_task` 单一真相源双轨模型**：
   - 每个 IM 聊天窗口（DM / Group）通过 `channel_conversation_binding.trunk_conversation_id` 永久绑定 1 条常驻 `CHAT` 主干会话（仅 `/new` 时清空并归档任务）；
   - 严格守住「**1 独立作品 = 1 任务卡 `#seq` = 1 独立分支 `chat_conversation`**」铁律（`channel_task`）：发起新 PPT / Web 应用自动创建全新分支会话并分配 `#1`、`#2`…，绝不覆盖主干与其他作品；后台分支运行期间主干仍可并发闲聊互不阻塞；
   - **上下文流动与单一真相源**：新建分支时从主干 Inline 注入最近 `10` 条原文（`≤3000` 字，包装 `<channel_recent_context>` 且不污染落库正文）；续接分支时仅附带上次执行后的主干增量 `<recent_trunk_delta>`（`id > last_trunk_msg_id`，`≤4` 条 / `1200` 字）；分支完成 PPT 大纲 / PPT `READY` / Web 预览 / Web 发布里程碑时，由 `ChannelTaskDeliveryHelper` **仅更新 `channel_task`**（状态、标题、摘要、公开链接），常驻主干 `CHAT` 每轮对话按需将当前窗口活跃 `channel_task` 格式化为 `<recent_channel_tasks>` 拼入 `promptPrefix`，零 `AgentState` 改写、零缓存驱逐、零并发竞态。
-- **Fast / Slow 双层路由与「Model Proposes, Code Decides」安全门禁**：
-  - **120s `CLARIFY` 续接**：多任务指代歧义时反问候选清单并暂存至 `ChannelIngressGuard` JVM 有界 TTL 缓存（120s，零 Redis/JSON 序列化），用户回复 `#1` / `1` / 标题关键词自动取出原请求执行；
-  - **0ms Fast Path（`ChannelCommandRouter`）**：优先处理 `/bind`、`/help`、`/new`、`/tasks`（`任务列表`）、`/ppt`、`/web`、`/web publish [#seq] [vN]`、前缀 `#seq`、唯一 15 分钟内 `OUTLINE_DRAFT` 精确短确认词（如「确认」「开始生成」「生成」「ok」），统一收口 `#seq` 正则，并将未绑定/停用群友 **0ms 硬拦截直通主干 `CHAT`**（绝不触发 Slow Path Router）；
-  - **~300ms Slow Path（`ChannelIntentRouter`）**：仅对已绑定用户的模糊自然语言触发，关闭 `enable_thinking` 与 `enable_search`、`temperature=0.0`，按 `router -> memory -> chat` 槽位回退；所有 `targetTaskSeq`、发布目标模式、低置信度与超时均由 Java 核心硬校验与安全降级。
+- **统一 `ChannelRouter` 与「Model Proposes, Code Decides」安全门禁**：
+  - **120s `CLARIFY` 续接**：多任务指代歧义时反问候选清单并暂存至 `ExpiringCache`（120s，附带模型标注的 `clarifyAction: CONTINUE_TASK | PUBLISH_WEB_APP`），用户回复 `#1` / `1` / 标题关键词自动取出原请求执行；
+  - **0ms Fast Path**：仅保留 7 个扁平一级斜杠指令（`/bind`、`/help`、`/new`、`/tasks`、`/ppt`、`/web`、`/publish [#编号]`）、显式前缀 `#编号`（指向 `WEB_APP` 且附简洁发布意图如 `#2 发布` 时直通发布防误重建）、以及唯一 15 分钟内 `OUTLINE_DRAFT` 精确确认词（`确认`、`确认生成`、`开始生成`、`生成`、`可以`、`好的`、`ok`、`yes`）；未绑定/停用群友 `allowLlmRouter=false`，0ms 硬拦截直通主干 `CHAT`；
+  - **~300ms Slow Path**：仅对已绑定用户的模糊自然语言触发，系统提示词统一收敛于 `AgentPromptConstant.CHANNEL_ROUTER_SYSTEM_PROMPT`，显式关闭 `enable_thinking` 与 `enable_search`、`temperature=0.0`，按 `router -> memory -> chat` 槽位回退；所有 `targetTaskSeq`、发布目标 `WEB_APP` 类型校验、低置信度与超时均由 Java 核心硬校验与安全降级。
 - **全渠道统一反向 `/bind` 8 位绑定码 & 双键记忆隔离**：
   - 用户在 Web 个人中心「账号安全」Tab 调用 `POST /api/channels/bind-code` 获取一次性 8 位去易混字符绑定码（32^8 ≈ 1.1 万亿空间 + Redis TTL 300s），在飞书或 QQ 私聊/群聊发送 `/bind <code>` 通过 Lua `GET + DEL` 原子绑定或无缝换绑（换绑/解绑自动物理清理旧 DM 指针）；
-  - **私聊（DM）**：必须先 `/bind`，会话同步至 Web 左侧栏（带飞书/QQ 徽标与 15 秒切屏节流同步），启用个人 `MEMORY.md`；支持 `chat`、`/ppt`、`/web`、`/web publish [#seq]`、`/tasks` 及自然语言直达；
-  - **群聊（Group）**：归属独立配置的**系统群聊服务账号**（`webagent.channel.group-bot-user-id`），`agent_user_key = "group:{channel}:{groupId}"` 且彻底关闭长期记忆/记忆工具/工作区上下文/Transcript；普通 `chat` 免绑定开放并注入 3 级降级 `speakerLabel`；已绑定群成员可在群内协同创作 PPT 与网页应用并一键 `/web publish [#seq]` 获取全群免登公开链接（群聊交付绝不下发会 403 的 `/c/{convId}`）；群小时频控统一收纳至单个 Redis Hash `channel:group:limit:{yyyyMMddHH}:{channel}:{groupId}`（field 为 `chat` / `ppt` / `web`，2h TTL）。
+  - **私聊（DM）**：必须先 `/bind`，会话同步至 Web 左侧栏（带飞书/QQ 徽标与 15 秒切屏节流同步），启用个人 `MEMORY.md`；支持 `chat`、`/ppt`、`/web`、`/publish [#seq]`、`/tasks` 及自然语言直达；
+  - **群聊（Group）**：归属独立配置的**系统群聊服务账号**（`webagent.channel.group-bot-user-id`），`agent_user_key = "group:{channel}:{groupId}"` 且彻底关闭长期记忆/记忆工具/工作区上下文/Transcript；普通 `chat` 免绑定开放并注入 3 级降级 `speakerLabel`；已绑定群成员可在群内协同创作 PPT 与网页应用并一键 `/publish [#seq]` 获取全群免登公开链接（群聊交付绝不下发会 403 的 `/c/{convId}`）；群小时频控统一收纳至单个 Redis Hash `channel:group:limit:{yyyyMMddHH}:{channel}:{groupId}`（field 为 `chat` / `ppt` / `web`，2h TTL）。
 - **Redis Key 全景（`RedisKeyConstant` 共 9 个前缀，其中 IM 仅 2 个）**：
   - 通用与认证（7 个）：`turn:events:{turnId}`、`sandbox:lock:user:{userId}`、`auth:email:code:*`、`auth:email:cooldown:*`、`auth:email:daily:email:*`、`auth:email:daily:ip:*`、`oauth:state:{state}`；
   - IM 渠道（2 个）：`channel:bind:code:{code}`（Web→IM 一次性绑定码）、`channel:group:limit:{yyyyMMddHH}:{channel}:{groupId}`（群小时 Hash 频控）。
@@ -270,8 +269,8 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
 web-agent/
 ├── src/main/java/com/mcc/webagent/
 │   ├── agent/          # AgentScope Harness：mode / sandbox / builder / tool / middleware / memory / event / model / context
-│   ├── channel/        # IM 入站长连接网关、门卫与路由：gateway（FeishuWsGateway、QqBotGatewayClient）/ guard（ChannelIngressGuard）/ router（ChannelCommandRouter、ChannelIntentRouter）/ util（GroupSpeakerLabelUtils、PptOutlineFormatter、ChannelContextFormatter）
-│   ├── common/         # constant / enums / exception / result / util（BeanCopyUtils、JwtUtils、ArtifactDownloadSignUtils、PasswordHashUtils、MailTemplateUtils 等）
+│   ├── channel/        # IM 入站长连接网关与统一路由：gateway（AbstractChannelWsGateway、FeishuWsGateway、QqWsGateway）/ router（ChannelRouter、ChannelRouteDecision）/ util（GroupSpeakerLabelUtils、PptOutlineFormatter、ChannelContextFormatter）
+│   ├── common/         # constant / enums / exception / result / util（ExpiringCache、BeanCopyUtils、JwtUtils、ArtifactDownloadSignUtils、PasswordHashUtils、MailTemplateUtils 等）
 │   ├── config/         # WebAgentProperties、WebMvcConfig、AuthTokenInterceptor、AuditMetaObjectHandler、ExternalHttpClientConfig、AgentScopeConfig、MinioConfig、Jackson2Config、SiteLinkConfig、PgJsonbTypeHandler、AsyncConfig
 │   ├── controller/     # 10 个纯薄 REST 控制器（含 ChannelBindController）
 │   ├── manager/        # UserAccountManager、ChannelBindingManager、ChannelTaskManager、TurnPersistenceManager、PptDeckManager、PptCatalogManager、DocumentIngestManager、AgentStateManager、MinioObjectStorageManager
@@ -310,7 +309,7 @@ web-agent/
 | **RBAC 权限控制** | 已完整建好 6 表并默认分配 `USER` / `ADMIN` 角色，`UserVO.roles` 已透传前端 | Phase 2 引入管理后台或计费套餐时，基于 `permissions` / `role_permissions` 增加注解/拦截器级细粒度鉴权 |
 | **更多登录方式** | 已上线 邮箱密码 / 邮箱验证码 / GitHub / QQ 互联；手机号登录暂缓（受国内个人开发者短信签名政策限制） | 后续按需评估阿里云「号码认证服务（短信认证）」+ 人机校验，或办理个体户后一次性解锁微信扫码 + 企业短信 |
 | **云端构建沙箱** | 当前单机 Docker DooD + `UserSandboxLock` 并发限制 | 流量增长后通过 `SandboxSpecFactory` 平滑切换至阿里云 AgentRun + NAS 弹性沙箱 |
-| **自动化验证** | 后端 `.\mvnw.cmd test` 240 用例 + 前端 Vitest 119 用例全部自动化通过 | 同步更新 `e2e-tests/` Playwright 端到端用例适配邮箱认证与 IM 绑定流程 |
+| **自动化验证** | 后端 `.\mvnw.cmd test` 238 用例 + 前端 Vitest 119 用例全部自动化通过 | 同步更新 `e2e-tests/` Playwright 端到端用例适配邮箱认证与 IM 绑定流程 |
 
 ---
 

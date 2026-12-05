@@ -65,7 +65,7 @@ export const useTurnStore = defineStore('turn', () => {
   }
 
   const enableThinking = ref<boolean>(readStoredBool(THINKING_STORAGE_KEY, true));
-  const enableWebSearch = ref<boolean>(readStoredBool(WEB_SEARCH_STORAGE_KEY, false));
+  const enableWebSearch = ref<boolean>(readStoredBool(WEB_SEARCH_STORAGE_KEY, true));
 
   function setEnableThinking(value: boolean): void {
     enableThinking.value = value;

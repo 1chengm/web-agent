@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.common.enums.ChannelChatScopeEnum;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.exception.BusinessException;
+import com.mcc.webagent.common.util.ExpiringCache;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.model.param.QqSendMessageParam;
 import com.mcc.webagent.model.param.QqUploadMediaParam;
@@ -23,11 +24,9 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -56,8 +55,8 @@ public class QqBotHttpClient {
     private static final int DEFAULT_TOKEN_EXPIRES_SECONDS = 7200;
     private static final int TOKEN_REFRESH_LEAD_SECONDS = 120;
     private static final int MIN_TOKEN_CACHE_SECONDS = 60;
-    static final long MSG_SEQ_TTL_MS = Duration.ofMinutes(10).toMillis();
-    static final int LOCAL_SEQ_MAP_CAP = 10_000;
+    private static final long MSG_SEQ_TTL_MS = Duration.ofMinutes(10).toMillis();
+    private static final int LOCAL_SEQ_MAP_CAP = 10_000;
     private static final int MSG_TYPE_RICH_MEDIA = 7;
     private static final int DEFAULT_FILE_TYPE_GENERIC = 4;
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(20);
@@ -70,14 +69,11 @@ public class QqBotHttpClient {
     @Qualifier("jackson2ObjectMapper")
     private final ObjectMapper objectMapper;
 
-    private final ConcurrentHashMap<String, MsgSeqEntry> localMsgSeqMap = new ConcurrentHashMap<>(64);
+    private final ExpiringCache<AtomicInteger> msgSeqCache = new ExpiringCache<>(LOCAL_SEQ_MAP_CAP);
     private final Object tokenRefreshLock = new Object();
     private volatile CachedToken cachedToken;
 
     private record CachedToken(String value, long expiresAtEpochSec) {
-    }
-
-    private record MsgSeqEntry(AtomicInteger counter, long expiresAtMs) {
     }
 
     /**
@@ -184,47 +180,14 @@ public class QqBotHttpClient {
     }
 
     /**
-     * 按 {@code msg_id} 生成严格递增的被动回复序号 {@code msg_seq}（有界带过期清理的 JVM 内存计数器，TTL 10 分钟）。
+     * 按 {@code msg_id} 生成严格递增的被动回复序号 {@code msg_seq}（基于 {@link ExpiringCache}，TTL 10 分钟、上限 10,000）。
      */
     public int nextMsgSeq(String msgId) {
-        return nextMsgSeq(msgId, System.currentTimeMillis(), LOCAL_SEQ_MAP_CAP);
-    }
-
-    int nextMsgSeq(String msgId, long nowMs, int maxCapacity) {
         if (!StringUtils.hasText(msgId)) {
             return 1;
         }
-        String normalizedId = msgId.trim();
-        evictExpiredOrOldestMsgSeq(nowMs, maxCapacity);
-        MsgSeqEntry entry = localMsgSeqMap.compute(normalizedId, (key, existing) -> {
-            if (existing == null || existing.expiresAtMs() <= nowMs) {
-                return new MsgSeqEntry(new AtomicInteger(0), nowMs + MSG_SEQ_TTL_MS);
-            }
-            return existing;
-        });
-        return entry.counter().incrementAndGet();
-    }
-
-    int localMsgSeqSize() {
-        return localMsgSeqMap.size();
-    }
-
-    private void evictExpiredOrOldestMsgSeq(long nowMs, int maxCapacity) {
-        if (localMsgSeqMap.size() < maxCapacity) {
-            return;
-        }
-        localMsgSeqMap.entrySet().removeIf(entry -> entry.getValue().expiresAtMs() <= nowMs);
-        int currentSize = localMsgSeqMap.size();
-        if (currentSize < maxCapacity) {
-            return;
-        }
-        int targetToRemove = Math.max(1, currentSize - maxCapacity + Math.max(1, maxCapacity / 10));
-        localMsgSeqMap.entrySet().stream()
-                .sorted(Comparator.comparingLong(e -> e.getValue().expiresAtMs()))
-                .limit(targetToRemove)
-                .map(Map.Entry::getKey)
-                .toList()
-                .forEach(localMsgSeqMap::remove);
+        return msgSeqCache.computeIfAbsentOrExpired(msgId.trim(), MSG_SEQ_TTL_MS, () -> new AtomicInteger(0))
+                .incrementAndGet();
     }
 
     /**

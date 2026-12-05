@@ -13,13 +13,11 @@ import okhttp3.OkHttpClient;
 import okhttp3.WebSocket;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.mockito.Mockito;
 
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.util.Base64;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ScheduledExecutorService;
@@ -29,38 +27,18 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 /**
- * {@link QqBotGatewayClient} 协议帧构建/解析、状态机与 {@link QqBotHttpClient} 鉴权/序号/富媒体上传单元测试。
+ * {@link QqWsGateway} 状态机（Hello/Identify/Resume/Heartbeat/Dispatch/Reconnect/InvalidSession）、
+ * 退避计算及 {@link QqBotHttpClient} 鉴权/富媒体上传回归单元测试。
  *
  * @author web-agent
- * @since 2026-12-05
+ * @since 2026-12-06
  */
-class QqBotGatewayClientTest {
+class QqWsGatewayTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Test
-    void shouldBuildIdentifyResumeAndHeartbeatPayloads() throws Exception {
-        String payload = QqBotGatewayClient.buildIdentifyJson(objectMapper, "tok-abc");
-        JsonNode root = objectMapper.readTree(payload);
-        assertEquals(2, root.path("op").asInt());
-        assertEquals("QQBot tok-abc", root.path("d").path("token").asText());
-        assertEquals(1 << 25, root.path("d").path("intents").asInt());
-
-        String resume = QqBotGatewayClient.buildResumeJson(objectMapper, "tok-abc", "sess-1", 42L);
-        JsonNode resumeRoot = objectMapper.readTree(resume);
-        assertEquals(6, resumeRoot.path("op").asInt());
-        assertEquals("QQBot tok-abc", resumeRoot.path("d").path("token").asText());
-        assertEquals("sess-1", resumeRoot.path("d").path("session_id").asText());
-        assertEquals(42L, resumeRoot.path("d").path("seq").asLong());
-
-        String hb = QqBotGatewayClient.buildHeartbeatJson(objectMapper, 42L);
-        JsonNode hbRoot = objectMapper.readTree(hb);
-        assertEquals(1, hbRoot.path("op").asInt());
-        assertEquals(42L, hbRoot.path("d").asLong());
-    }
-
-    @Test
-    void shouldParseC2cAndGroupAtPayloadsWithOptionalNickname() {
+    void shouldParseC2cGroupAtAndAttachmentOnlyDispatchEvents() throws Exception {
         String c2cJson = """
                 {
                   "op": 0, "s": 12, "t": "C2C_MESSAGE_CREATE",
@@ -71,7 +49,7 @@ class QqBotGatewayClientTest {
                   }
                 }
                 """;
-        Optional<ChannelInboundMessageDTO> c2c = QqBotGatewayClient.parseDispatchEvent(objectMapper, "app_qq", c2cJson);
+        Optional<ChannelInboundMessageDTO> c2c = QqWsGateway.parseDispatchEvent("app_qq", objectMapper.readTree(c2cJson));
         assertTrue(c2c.isPresent());
         assertEquals(ChannelTypeEnum.QQ_BOT, c2c.get().getChannelType());
         assertEquals(ChannelChatScopeEnum.DM, c2c.get().getChatScope());
@@ -91,7 +69,7 @@ class QqBotGatewayClientTest {
                   }
                 }
                 """;
-        Optional<ChannelInboundMessageDTO> grp = QqBotGatewayClient.parseDispatchEvent(objectMapper, "app_qq", groupJson);
+        Optional<ChannelInboundMessageDTO> grp = QqWsGateway.parseDispatchEvent("app_qq", objectMapper.readTree(groupJson));
         assertTrue(grp.isPresent());
         assertEquals(ChannelChatScopeEnum.GROUP, grp.get().getChatScope());
         assertEquals("m_openid_9", grp.get().getExternalUserId());
@@ -99,7 +77,6 @@ class QqBotGatewayClientTest {
         assertEquals("产品小王", grp.get().getExternalNickname());
         assertEquals("/ppt 季度复盘", grp.get().getTextContent());
 
-        // 仅附件无文字时标记 unsupportedMessageType
         String attachmentOnlyJson = """
                 {
                   "op": 0, "s": 14, "t": "C2C_MESSAGE_CREATE",
@@ -111,13 +88,13 @@ class QqBotGatewayClientTest {
                   }
                 }
                 """;
-        Optional<ChannelInboundMessageDTO> img = QqBotGatewayClient.parseDispatchEvent(objectMapper, "app_qq", attachmentOnlyJson);
+        Optional<ChannelInboundMessageDTO> img = QqWsGateway.parseDispatchEvent("app_qq", objectMapper.readTree(attachmentOnlyJson));
         assertTrue(img.isPresent());
         assertTrue(img.get().isUnsupportedMessageType());
     }
 
     @Test
-    void shouldHandleHelloDispatchAndBackoffCalculation() throws Exception {
+    void shouldRunFullGatewayStateMachineIdentifyHeartbeatResumeAndBackoff() throws Exception {
         WebAgentProperties props = new WebAgentProperties();
         props.getChannel().getQqBot().setAppId("app_qq");
         props.getChannel().getQqBot().setClientSecret("sec_qq");
@@ -133,20 +110,33 @@ class QqBotGatewayClientTest {
         }).when(channelExecutor).submit(any(Runnable.class));
         ScheduledExecutorService scheduler = mock(ScheduledExecutorService.class);
 
-        QqBotGatewayClient gateway = new QqBotGatewayClient(
+        QqWsGateway gateway = new QqWsGateway(
                 props, httpClient, ingressService, okHttpClient, objectMapper, channelExecutor, scheduler);
 
-        WebSocket ws = mock(WebSocket.class);
-        gateway.handleGatewayFrame(ws, "{\"op\":10,\"d\":{\"heartbeat_interval\":30000}}");
+        // 禁用态 start 不应启动
+        props.getChannel().getQqBot().setEnabled(false);
+        gateway.start();
+        assertFalse(gateway.isRunning());
 
-        ArgumentCaptor<String> sentCaptor = ArgumentCaptor.forClass(String.class);
-        verify(ws).send(sentCaptor.capture());
-        JsonNode identify = objectMapper.readTree(sentCaptor.getValue());
-        assertEquals(2, identify.path("op").asInt());
+        // 1. OP 10 Hello → 发送 OP 2 Identify (QQBot <token>, intents = 1 << 25)
+        WebSocket ws1 = mock(WebSocket.class);
+        gateway.handleGatewayFrame(ws1, "{\"op\":10,\"d\":{\"heartbeat_interval\":30000}}");
+
+        ArgumentCaptor<String> sent1 = ArgumentCaptor.forClass(String.class);
+        verify(ws1).send(sent1.capture());
+        JsonNode identify = objectMapper.readTree(sent1.getValue());
+        assertEquals(QqWsGateway.OP_IDENTIFY, identify.path("op").asInt());
         assertEquals("QQBot tok-live", identify.path("d").path("token").asText());
+        assertEquals(QqWsGateway.INTENT_GROUP_AND_C2C, identify.path("d").path("intents").asInt());
 
-        gateway.handleGatewayFrame(ws, "{\"op\":0,\"s\":1,\"t\":\"READY\",\"d\":{\"session_id\":\"sid-99\"}}");
-        gateway.handleGatewayFrame(ws, """
+        // 2. OP 1 Heartbeat 在收到 seq 前 d 为 null（验证 null-safe 序列化）
+        clearInvocations(ws1);
+        gateway.handleGatewayFrame(ws1, "{\"op\":1}");
+        verify(ws1).send(argThat((String s) -> s != null && s.contains("\"op\":1") && s.contains("\"d\":null")));
+
+        // 3. OP 0 READY + C2C_MESSAGE_CREATE → 派发入站并记录 sessionId/lastSeq
+        gateway.handleGatewayFrame(ws1, "{\"op\":0,\"s\":1,\"t\":\"READY\",\"d\":{\"session_id\":\"sid-99\"}}");
+        gateway.handleGatewayFrame(ws1, """
                 {"op":0,"s":2,"t":"C2C_MESSAGE_CREATE","d":{"id":"m2","content":"你好","author":{"user_openid":"u2"}}}
                 """);
         verify(ingressService).handleInbound(argThat(msg ->
@@ -154,17 +144,37 @@ class QqBotGatewayClientTest {
                         && "u2".equals(msg.getExternalUserId())
                         && "你好".equals(msg.getTextContent())));
 
-        assertEquals(2L, QqBotGatewayClient.computeBackoffSeconds(0));
-        assertEquals(4L, QqBotGatewayClient.computeBackoffSeconds(1));
-        assertEquals(8L, QqBotGatewayClient.computeBackoffSeconds(2));
-        assertEquals(16L, QqBotGatewayClient.computeBackoffSeconds(3));
-        assertEquals(30L, QqBotGatewayClient.computeBackoffSeconds(4));
-        assertEquals(30L, QqBotGatewayClient.computeBackoffSeconds(10));
+        // 4. OP 7 Reconnect 后新连接收到 OP 10 Hello → 发送 OP 6 Resume (sid-99, seq=2)
+        gateway.handleGatewayFrame(ws1, "{\"op\":7}");
+        verify(ws1).close(eq(1000), anyString());
+
+        WebSocket ws2 = mock(WebSocket.class);
+        gateway.handleGatewayFrame(ws2, "{\"op\":10,\"d\":{\"heartbeat_interval\":30000}}");
+        ArgumentCaptor<String> sent2 = ArgumentCaptor.forClass(String.class);
+        verify(ws2).send(sent2.capture());
+        JsonNode resume = objectMapper.readTree(sent2.getValue());
+        assertEquals(QqWsGateway.OP_RESUME, resume.path("op").asInt());
+        assertEquals("sid-99", resume.path("d").path("session_id").asText());
+        assertEquals(2L, resume.path("d").path("seq").asLong());
+
+        // 5. OP 9 Invalid Session (resumable=false) 清除 sessionId → 下次 Hello 回到 Identify
+        gateway.handleGatewayFrame(ws2, "{\"op\":9,\"d\":false}");
+        WebSocket ws3 = mock(WebSocket.class);
+        gateway.handleGatewayFrame(ws3, "{\"op\":10,\"d\":{\"heartbeat_interval\":30000}}");
+        verify(ws3).send(argThat((String s) -> s != null && s.contains("\"op\":2")));
+
+        // 6. 退避时间：2 -> 4 -> 8 -> 16 -> 30 -> 30
+        assertEquals(2L, QqWsGateway.computeBackoffSeconds(0));
+        assertEquals(4L, QqWsGateway.computeBackoffSeconds(1));
+        assertEquals(8L, QqWsGateway.computeBackoffSeconds(2));
+        assertEquals(16L, QqWsGateway.computeBackoffSeconds(3));
+        assertEquals(30L, QqWsGateway.computeBackoffSeconds(4));
+        assertEquals(30L, QqWsGateway.computeBackoffSeconds(10));
     }
 
     @Test
     @SuppressWarnings("unchecked")
-    void shouldUseQqBotAuthHeaderIncrementSeqAndPreferHttpsUrlOverBase64() throws Exception {
+    void shouldUseQqBotAuthHeaderAndPreferHttpsUrlForMediaUpload() throws Exception {
         WebAgentProperties props = new WebAgentProperties();
         props.getChannel().getQqBot().setEnabled(true);
         props.getChannel().getQqBot().setAppId("app_qq");
@@ -192,20 +202,8 @@ class QqBotGatewayClientTest {
                 .thenReturn(tokenResp, gatewayResp, uploadResp, sendResp);
 
         QqBotHttpClient client = new QqBotHttpClient(props, mockHttp, objectMapper);
+        assertEquals("wss://api.sgroup.qq.com/websocket", client.getGatewayUrl());
 
-        String wsUrl = client.getGatewayUrl();
-        assertEquals("wss://api.sgroup.qq.com/websocket", wsUrl);
-
-        // JVM 本地递增序号
-        assertEquals(1, client.nextMsgSeq("msg_x"));
-        assertEquals(2, client.nextMsgSeq("msg_x"));
-
-        // 公网 HTTPS 校验
-        assertTrue(QqBotHttpClient.isPublicHttpsUrl("https://www.epsilon.beauty/api/artifacts/1/public-download/9999999999/abc/deck-1.pptx"));
-        assertFalse(QqBotHttpClient.isPublicHttpsUrl("http://localhost:8080/api/artifacts/1/public-download/9999999999/abc/deck-1.pptx"));
-        assertFalse(QqBotHttpClient.isPublicHttpsUrl("https://127.0.0.1/test.pptx"));
-
-        // 公网 HTTPS 优先走 url 传输，不触发 Base64
         String outId = client.uploadAndSendFile(QqUploadMediaParam.builder()
                 .chatScope(ChannelChatScopeEnum.GROUP)
                 .targetId("grp_1")
@@ -218,15 +216,8 @@ class QqBotGatewayClientTest {
 
         ArgumentCaptor<HttpRequest> reqCaptor = ArgumentCaptor.forClass(HttpRequest.class);
         verify(mockHttp, times(4)).send(reqCaptor.capture(), any());
-        // 第 2 次请求是 GET /gateway，必须携带 Authorization: QQBot tok-123
-        HttpRequest gatewayReq = reqCaptor.getAllValues().get(1);
-        assertEquals("QQBot tok-123", gatewayReq.headers().firstValue("Authorization").orElse(""));
-        assertTrue(gatewayReq.uri().toString().endsWith("/gateway"));
-        // 第 3 次请求是上传文件，第 4 次请求是发 msg_type=7
+        assertEquals("QQBot tok-123", reqCaptor.getAllValues().get(1).headers().firstValue("Authorization").orElse(""));
         assertTrue(reqCaptor.getAllValues().get(2).uri().toString().endsWith("/v2/groups/grp_1/files"));
         assertTrue(reqCaptor.getAllValues().get(3).uri().toString().endsWith("/v2/groups/grp_1/messages"));
-
-        // 验证非 HTTPS 场景支持 Base64 字段路径不抛异常
-        assertNotNull(Base64.getEncoder().encodeToString("pptx".getBytes(StandardCharsets.UTF_8)));
     }
 }

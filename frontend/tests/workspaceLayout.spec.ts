@@ -185,21 +185,21 @@ describe('Sidebar, Composer & WorkspaceView Layout (Features #27–#28)', () => 
       global: { plugins: [router] },
     });
 
-    // Deep thinking defaults ON; Web search defaults OFF and toggles cleanly
+    // Deep thinking and web search both default ON and toggle cleanly
     const thinkingBtn = wrapper.find('[data-testid="toggle-thinking-btn"]');
     const webSearchBtn = wrapper.find('[data-testid="toggle-web-search-btn"]');
     expect(thinkingBtn.exists()).toBe(true);
     expect(thinkingBtn.attributes('aria-pressed')).toBe('true');
     expect(webSearchBtn.exists()).toBe(true);
-    expect(webSearchBtn.attributes('aria-pressed')).toBe('false');
+    expect(webSearchBtn.attributes('aria-pressed')).toBe('true');
     await thinkingBtn.trigger('click');
     expect(turnStore.enableThinking).toBe(false);
     await thinkingBtn.trigger('click');
     expect(turnStore.enableThinking).toBe(true);
     await webSearchBtn.trigger('click');
-    expect(turnStore.enableWebSearch).toBe(true);
-    await webSearchBtn.trigger('click');
     expect(turnStore.enableWebSearch).toBe(false);
+    await webSearchBtn.trigger('click');
+    expect(turnStore.enableWebSearch).toBe(true);
 
     // Draft capsules (web_app and PPT are both enabled; deep_research remains upcoming)
     await wrapper.find('[data-testid="mode-capsule-web_app"]').trigger('click');

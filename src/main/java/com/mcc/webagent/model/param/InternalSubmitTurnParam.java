@@ -54,7 +54,7 @@ public class InternalSubmitTurnParam {
     private Boolean enableThinking;
 
     /**
-     * 是否开启联网搜索（默认 {@code false}）。
+     * 是否开启联网搜索（默认 {@code true}）。
      */
     private Boolean enableWebSearch;
 

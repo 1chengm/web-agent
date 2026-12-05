@@ -128,7 +128,7 @@ describe('useTurnStore & src/utils/blocks.ts', () => {
           content: 'Revised Second Q',
           messageId: 12,
           enableThinking: true,
-          enableWebSearch: false,
+          enableWebSearch: true,
         }),
       }),
     );

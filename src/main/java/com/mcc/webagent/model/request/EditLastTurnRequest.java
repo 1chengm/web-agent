@@ -32,7 +32,7 @@ public class EditLastTurnRequest {
     private Boolean enableThinking;
 
     /**
-     * 是否开启模型内置联网搜索与网页抓取（默认 {@code false}）。
+     * 是否开启模型内置联网搜索与网页抓取（默认 {@code true}）。
      */
     private Boolean enableWebSearch;
 }

@@ -2,7 +2,7 @@ package com.mcc.webagent;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.agent.memory.SharedUserMemoryStore;
-import com.mcc.webagent.channel.router.ChannelIntentRouter;
+import com.mcc.webagent.channel.router.ChannelRouter;
 import com.mcc.webagent.common.util.JwtUtils;
 import com.mcc.webagent.config.AuthTokenInterceptor;
 import com.mcc.webagent.config.WebAgentProperties;
@@ -116,7 +116,7 @@ class WebAgentApplicationTests {
     private ChannelBindService channelBindService;
 
     @Autowired
-    private ChannelIntentRouter channelIntentRouter;
+    private ChannelRouter channelRouter;
 
     @Autowired
     @Qualifier("jackson2ObjectMapper")
@@ -151,7 +151,7 @@ class WebAgentApplicationTests {
         assertThat(oauthService).isNotNull();
         assertThat(emailVerificationService).isNotNull();
         assertThat(channelBindService).isNotNull();
-        assertThat(channelIntentRouter).isNotNull();
+        assertThat(channelRouter).isNotNull();
         assertThat(properties.getChannel().getFeishu().isEnabled()).isFalse();
         assertThat(properties.getChannel().getQqBot().isEnabled()).isFalse();
         assertThat(properties.getChannel().getRouter().isEnabled()).isFalse();

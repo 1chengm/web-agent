@@ -140,7 +140,7 @@ public final class ChannelContextFormatter {
                 continue;
             }
             if (count == 0) {
-                sb.append("当前聊天窗口近期任务（可直接回复 #编号 续改或发布）：\n");
+                sb.append("当前聊天窗口近期任务（可直接回复 #编号 续改，或 /publish #编号 发布）：\n");
             } else {
                 sb.append('\n');
             }

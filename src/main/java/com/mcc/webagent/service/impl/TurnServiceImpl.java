@@ -132,7 +132,7 @@ public class TurnServiceImpl implements TurnService {
                 ? visualSelectionService.sanitize(request.getSelections())
                 : Collections.emptyList();
         boolean enableThinking = request.getEnableThinking() == null || request.getEnableThinking();
-        boolean enableWebSearch = Boolean.TRUE.equals(request.getEnableWebSearch());
+        boolean enableWebSearch = request.getEnableWebSearch() == null || request.getEnableWebSearch();
         return launchTurn(
                 userId, convDTO, mode, handler, request.getContent(),
                 boundAttachments, sanitizedSelections, null, enableThinking, enableWebSearch, null, null);
@@ -152,7 +152,7 @@ public class TurnServiceImpl implements TurnService {
         Map<String, Object> senderBlock = persistenceManager.buildSenderBlock(
                 param.getSenderLabel(), param.getSenderChannel());
         boolean enableThinking = param.getEnableThinking() == null || param.getEnableThinking();
-        boolean enableWebSearch = Boolean.TRUE.equals(param.getEnableWebSearch());
+        boolean enableWebSearch = param.getEnableWebSearch() == null || param.getEnableWebSearch();
         return launchTurn(
                 param.getUserId(),
                 convDTO,
@@ -219,7 +219,7 @@ public class TurnServiceImpl implements TurnService {
         persistenceManager.rewindMessagesFrom(convDTO, lastUserMsg.getId());
 
         boolean enableThinking = request.getEnableThinking() == null || request.getEnableThinking();
-        boolean enableWebSearch = Boolean.TRUE.equals(request.getEnableWebSearch());
+        boolean enableWebSearch = request.getEnableWebSearch() == null || request.getEnableWebSearch();
         return launchTurn(
                 userId, convDTO, mode, handler, request.getContent(),
                 inheritedAttachmentIds, inheritedSelections, null, enableThinking, enableWebSearch, null, null);

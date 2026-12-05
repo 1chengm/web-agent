@@ -1,102 +1,189 @@
 package com.mcc.webagent.channel.gateway;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.lark.oapi.event.model.Header;
+import com.lark.oapi.service.im.v1.model.EventMessage;
+import com.lark.oapi.service.im.v1.model.EventSender;
+import com.lark.oapi.service.im.v1.model.MentionEvent;
+import com.lark.oapi.service.im.v1.model.P2MessageReceiveV1;
+import com.lark.oapi.service.im.v1.model.P2MessageReceiveV1Data;
+import com.lark.oapi.service.im.v1.model.UserId;
 import com.mcc.webagent.common.enums.ChannelChatScopeEnum;
 import com.mcc.webagent.common.enums.ChannelTypeEnum;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.model.dto.ChannelInboundMessageDTO;
 import com.mcc.webagent.rpc.http.FeishuBotHttpClient;
 import com.mcc.webagent.service.ChannelIngressService;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.Mockito;
+import org.mockito.ArgumentCaptor;
 
-import java.util.List;
-import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
 
 /**
- * {@link FeishuWsGateway} 入站解析、群聊 {@code @} 清洗、非文本标记、机器人自回环过滤与禁用态零启动单元测试。
+ * {@link FeishuWsGateway} 单元测试：验证真实 SDK 事件解析、群聊 {@code @bot} 校验与剥离、
+ * 保留人类 {@code @name}、非文本标记、机器人自回环过滤与禁用态零启动。
  *
  * @author web-agent
- * @since 2026-12-05
+ * @since 2026-12-06
  */
 class FeishuWsGatewayTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
+    private WebAgentProperties properties;
+    private FeishuBotHttpClient httpClient;
+    private ChannelIngressService ingressService;
+    private ExecutorService channelExecutor;
+    private FeishuWsGateway gateway;
 
-    @Test
-    void shouldCleanBotMentionAndPreserveOtherHumanMentionNames() {
-        List<FeishuWsGateway.MentionMeta> mentions = List.of(
-                new FeishuWsGateway.MentionMeta("@_user_1", "ou_bot", "Epsilon", true),
-                new FeishuWsGateway.MentionMeta("@_user_2", "ou_alice", "Alice", false));
-        String cleaned = FeishuWsGateway.cleanGroupText(
-                "@_user_1 帮 @_user_2 总结这份会议纪要", mentions);
-        assertEquals("帮 @Alice 总结这份会议纪要", cleaned);
+    @BeforeEach
+    void setUp() {
+        properties = new WebAgentProperties();
+        properties.getChannel().getFeishu().setAppId("cli_abc");
+        httpClient = mock(FeishuBotHttpClient.class);
+        ingressService = mock(ChannelIngressService.class);
+        channelExecutor = mock(ExecutorService.class);
+        doAnswer(inv -> {
+            ((Runnable) inv.getArgument(0)).run();
+            return null;
+        }).when(channelExecutor).submit(any(Runnable.class));
+
+        gateway = new FeishuWsGateway(properties, httpClient, ingressService, objectMapper, channelExecutor);
+        gateway.cachedBotOpenId = "ou_bot";
     }
 
     @Test
-    void shouldParseTextPayloadAndFlagUnsupportedNonTextMessage() {
-        Optional<ChannelInboundMessageDTO> textMsg = FeishuWsGateway.buildInboundFromEventFields(
-                objectMapper, "cli_abc", "evt_1", "user", "ou_123", "on_999",
+    void shouldCleanBotMentionPreserveHumanMentionAndDispatchGroupText() {
+        MentionEvent botMention = mention("@_user_1", "ou_bot", "Epsilon");
+        MentionEvent humanMention = mention("@_user_2", "ou_alice", "Alice");
+
+        P2MessageReceiveV1 event = buildEvent(
+                "cli_abc", "evt_1", "user", "ou_123", "on_999",
                 "om_888", "oc_grp1", "group", "text",
-                "{\"text\":\"@_user_1 /ppt 季度复盘\"}",
-                List.of(new FeishuWsGateway.MentionMeta("@_user_1", "ou_bot", "Epsilon", true)));
+                "{\"text\":\"@_user_1 帮 @_user_2 总结这份会议纪要\"}",
+                new MentionEvent[]{botMention, humanMention});
 
-        assertTrue(textMsg.isPresent());
-        assertEquals(ChannelTypeEnum.FEISHU, textMsg.get().getChannelType());
-        assertEquals(ChannelChatScopeEnum.GROUP, textMsg.get().getChatScope());
-        assertEquals("oc_grp1", textMsg.get().getExternalGroupId());
-        assertEquals("ou_123", textMsg.get().getExternalUserId());
-        assertEquals("on_999", textMsg.get().getUnionId());
-        assertEquals("/ppt 季度复盘", textMsg.get().getTextContent());
-        assertFalse(textMsg.get().isUnsupportedMessageType());
+        gateway.handleReceiveEvent(event);
 
-        // 非文本消息标记 unsupportedMessageType = true
-        Optional<ChannelInboundMessageDTO> imageMsg = FeishuWsGateway.buildInboundFromEventFields(
-                objectMapper, "cli_abc", "evt_img", "user", "ou_123", null,
+        ArgumentCaptor<ChannelInboundMessageDTO> captor = ArgumentCaptor.forClass(ChannelInboundMessageDTO.class);
+        verify(ingressService).handleInbound(captor.capture());
+        ChannelInboundMessageDTO dto = captor.getValue();
+        assertEquals(ChannelTypeEnum.FEISHU, dto.getChannelType());
+        assertEquals(ChannelChatScopeEnum.GROUP, dto.getChatScope());
+        assertEquals("oc_grp1", dto.getExternalGroupId());
+        assertEquals("ou_123", dto.getExternalUserId());
+        assertEquals("on_999", dto.getUnionId());
+        assertEquals("帮 @Alice 总结这份会议纪要", dto.getTextContent());
+        assertFalse(dto.isUnsupportedMessageType());
+    }
+
+    @Test
+    void shouldIgnoreGroupMessageNotMentioningBotAndFilterBotSelfLoop() {
+        // 群聊只 @ 其他人，未 @ 本机器人 → 静默忽略
+        P2MessageReceiveV1 otherMention = buildEvent(
+                "cli_abc", "evt_other", "user", "ou_123", null,
+                "om_1", "oc_grp1", "group", "text",
+                "{\"text\":\"@_user_1 你好\"}",
+                new MentionEvent[]{mention("@_user_1", "ou_someone_else", "Bob")});
+        gateway.handleReceiveEvent(otherMention);
+
+        // 机器人自发消息（senderType = app）→ 过滤防自回环
+        P2MessageReceiveV1 botSelf = buildEvent(
+                "cli_abc", "evt_bot", "app", "ou_bot", null,
+                "om_2", "oc_grp1", "group", "text",
+                "{\"text\":\"hi\"}",
+                new MentionEvent[]{mention("@_user_1", "ou_bot", "Epsilon")});
+        gateway.handleReceiveEvent(botSelf);
+
+        verifyNoInteractions(ingressService);
+    }
+
+    @Test
+    void shouldFlagUnsupportedNonTextDmMessage() {
+        P2MessageReceiveV1 imageEvent = buildEvent(
+                "cli_abc", "evt_img", "user", "ou_123", null,
                 "om_890", "oc_p2p1", "p2p", "image",
-                "{\"image_key\":\"img_v3_xxx\"}", List.of());
-        assertTrue(imageMsg.isPresent());
-        assertEquals(ChannelChatScopeEnum.DM, imageMsg.get().getChatScope());
-        assertTrue(imageMsg.get().isUnsupportedMessageType());
-        assertEquals("ou_123", imageMsg.get().resolveBindingChatId());
-        assertEquals("oc_p2p1", imageMsg.get().getExternalChatId());
+                "{\"image_key\":\"img_v3_xxx\"}",
+                null);
 
-        // 过滤机器人自身发出的消息防回环
-        Optional<ChannelInboundMessageDTO> botSelf = FeishuWsGateway.buildInboundFromEventFields(
-                objectMapper, "cli_abc", "evt_2", "app", "ou_bot", null,
-                "om_889", "oc_grp1", "group", "text", "{\"text\":\"hi\"}", List.of());
-        assertTrue(botSelf.isEmpty());
+        gateway.handleReceiveEvent(imageEvent);
+
+        ArgumentCaptor<ChannelInboundMessageDTO> captor = ArgumentCaptor.forClass(ChannelInboundMessageDTO.class);
+        verify(ingressService).handleInbound(captor.capture());
+        ChannelInboundMessageDTO dto = captor.getValue();
+        assertEquals(ChannelChatScopeEnum.DM, dto.getChatScope());
+        assertTrue(dto.isUnsupportedMessageType());
+        assertEquals("ou_123", dto.resolveBindingChatId());
+        assertEquals("oc_p2p1", dto.getExternalChatId());
     }
 
     @Test
-    void shouldNotStartWhenDisabledInProperties() {
-        WebAgentProperties props = new WebAgentProperties();
-        props.getChannel().getFeishu().setEnabled(false);
-
-        FeishuBotHttpClient httpClient = Mockito.mock(FeishuBotHttpClient.class);
-        ChannelIngressService ingressService = Mockito.mock(ChannelIngressService.class);
-        ExecutorService executor = Mockito.mock(ExecutorService.class);
-
-        FeishuWsGateway gateway = new FeishuWsGateway(props, httpClient, ingressService, objectMapper, executor);
+    void shouldNotStartWhenDisabledInPropertiesAndNormalizeSdkDomain() {
+        properties.getChannel().getFeishu().setEnabled(false);
         gateway.start();
-
         assertFalse(gateway.isRunning());
-        Mockito.verifyNoInteractions(httpClient, ingressService, executor);
+        verifyNoInteractions(httpClient, ingressService, channelExecutor);
         gateway.stop();
+
+        assertEquals("https://open.feishu.cn", FeishuBotHttpClient.resolveSdkDomain("https://open.feishu.cn/open-apis"));
+        assertEquals("https://open.feishu.cn", FeishuBotHttpClient.resolveSdkDomain("https://open.feishu.cn/open-apis/"));
+        assertEquals("https://open.larksuite.com", FeishuBotHttpClient.resolveSdkDomain("https://open.larksuite.com/open-apis"));
+        assertEquals("https://open.feishu.cn", FeishuBotHttpClient.resolveSdkDomain(""));
     }
 
-    @Test
-    void shouldNormalizeFeishuSdkDomainProperly() {
-        assertEquals("https://open.feishu.cn",
-                FeishuBotHttpClient.resolveSdkDomain("https://open.feishu.cn/open-apis"));
-        assertEquals("https://open.feishu.cn",
-                FeishuBotHttpClient.resolveSdkDomain("https://open.feishu.cn/open-apis/"));
-        assertEquals("https://open.larksuite.com",
-                FeishuBotHttpClient.resolveSdkDomain("https://open.larksuite.com/open-apis"));
-        assertEquals("https://open.feishu.cn",
-                FeishuBotHttpClient.resolveSdkDomain(""));
+    private static MentionEvent mention(String key, String openId, String name) {
+        UserId uid = new UserId();
+        uid.setOpenId(openId);
+        MentionEvent m = new MentionEvent();
+        m.setKey(key);
+        m.setId(uid);
+        m.setName(name);
+        return m;
+    }
+
+    private static P2MessageReceiveV1 buildEvent(
+            String appId,
+            String eventId,
+            String senderType,
+            String openId,
+            String unionId,
+            String msgId,
+            String chatId,
+            String chatType,
+            String msgType,
+            String content,
+            MentionEvent[] mentions) {
+        Header header = new Header();
+        header.setAppId(appId);
+        header.setEventId(eventId);
+
+        UserId uid = new UserId();
+        uid.setOpenId(openId);
+        uid.setUnionId(unionId);
+
+        EventSender sender = new EventSender();
+        sender.setSenderType(senderType);
+        sender.setSenderId(uid);
+
+        EventMessage message = new EventMessage();
+        message.setMessageId(msgId);
+        message.setChatId(chatId);
+        message.setChatType(chatType);
+        message.setMessageType(msgType);
+        message.setContent(content);
+        message.setMentions(mentions);
+
+        P2MessageReceiveV1Data data = new P2MessageReceiveV1Data();
+        data.setSender(sender);
+        data.setMessage(message);
+
+        P2MessageReceiveV1 event = new P2MessageReceiveV1();
+        event.setHeader(header);
+        event.setEvent(data);
+        return event;
     }
 }
