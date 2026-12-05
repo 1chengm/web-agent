@@ -3,6 +3,8 @@
 FROM maven:3.9.9-eclipse-temurin-21 AS build
 WORKDIR /build
 COPY .mvn/ci-settings.xml .mvn/ci-settings.xml
+# 必须复制 lombok.config，确保 Lombok 将 @Qualifier 拷贝到 @RequiredArgsConstructor 构造器参数上
+COPY lombok.config .
 COPY pom.xml .
 COPY src ./src
 RUN mvn -B -s .mvn/ci-settings.xml -DskipTests package

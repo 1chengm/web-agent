@@ -1,6 +1,6 @@
 # Epsilon（web-agent）系统架构设计文档（v4.2 · 当前代码实态版）
 
-> **对应代码版本**：`v0.5.0`（2026-12-05）  
+> **对应代码版本**：`v0.5.1`（2026-12-05）  
 > **线上地址**：`https://www.epsilon.beauty`（兜底 IP：`http://118.24.57.135`）  
 > **代码仓库**：`https://cnb.cool/1chengm/web-agent`  
 > **关联文档**：[文档总目录](README.md) · [认证、RBAC、邮件与 OAuth 专题](auth-rbac-oauth.md) · [PostgreSQL Schema](schema.sql) · [CNB CI/CD 部署指南](deploy/cicd.md)
