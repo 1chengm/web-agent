@@ -458,12 +458,51 @@ create table if not exists channel_conversation_binding (
     external_chat_id       varchar(128) not null,            -- 私聊填 external_user_id，群聊填 external_group_id
     owner_user_id          bigint       not null references users (id),
     active_conversation_id bigint       references chat_conversation (id),
+    trunk_conversation_id  bigint       references chat_conversation (id),
     created_at             timestamptz  not null default now(),
     updated_at             timestamptz  not null default now()
 );
 
 create unique index if not exists uk_channel_chat_binding
     on channel_conversation_binding (channel_type, app_id, chat_scope, external_chat_id);
+
+alter table channel_conversation_binding
+    add column if not exists trunk_conversation_id bigint references chat_conversation (id);
+
+-- =====================================================================
+-- 3.8 channel_task —— IM 窗口轻量任务账本（1 作品 = 1 任务卡 #seq = 1 独立分支会话）
+-- =====================================================================
+create table if not exists channel_task (
+    id                   bigserial    primary key,
+    channel_type         varchar(32)  not null,            -- feishu / qq_bot / telegram
+    app_id               varchar(128) not null default '',
+    chat_scope           varchar(16)  not null,            -- dm / group
+    external_chat_id     varchar(128) not null,            -- 私聊填 external_user_id，群聊填 external_group_id
+    task_seq             int          not null,            -- 窗口内从 1 递增短编号（#1, #2...）
+    owner_user_id        bigint       not null references users (id),
+    creator_external_uid varchar(128) not null default '',
+    creator_label        varchar(64)  not null default '',
+    mode                 varchar(32)  not null,            -- ppt / web_app
+    conversation_id      bigint       not null references chat_conversation (id),
+    title                varchar(200) not null default '未命名任务',
+    status               varchar(32)  not null,            -- RUNNING / OUTLINE_DRAFT / PREVIEW / READY / PUBLISHED / FAILED
+    latest_summary       text,
+    public_url           text,
+    last_trunk_msg_id    bigint,
+    archived             boolean      not null default false,
+    created_at           timestamptz  not null default now(),
+    updated_at           timestamptz  not null default now()
+);
+
+create unique index if not exists uk_channel_task_window_seq
+    on channel_task (channel_type, app_id, chat_scope, external_chat_id, task_seq);
+
+create unique index if not exists uk_channel_task_conversation
+    on channel_task (conversation_id);
+
+create index if not exists idx_channel_task_window_active
+    on channel_task (channel_type, app_id, chat_scope, external_chat_id, updated_at desc)
+    where archived = false;
 
 -- =====================================================================
 -- 4. M4 扩展表（MVP 暂不启用，保留设计供后续按需放开）

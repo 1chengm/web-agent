@@ -308,6 +308,7 @@ public class WebAgentProperties {
         private int groupHourlyWebLimit = 3;
         private Feishu feishu = new Feishu();
         private QqBot qqBot = new QqBot();
+        private Router router = new Router();
 
         /**
          * 飞书机器人长连接与 OpenAPI 配置。
@@ -331,6 +332,23 @@ public class WebAgentProperties {
             private String tokenUrl = "https://bots.qq.com/app/getAppAccessToken";
             private String apiBaseUrl = "https://api.sgroup.qq.com";
             private boolean sandbox = false;
+        }
+
+        /**
+         * IM SuperAgent Fast/Slow 双层意图路由与主干-分支上下文预算配置。
+         */
+        @Data
+        public static class Router {
+            private boolean enabled = true;
+            private String modelSlot = "router";
+            private int timeoutSeconds = 5;
+            private int trunkInlineMessages = 10;
+            private int trunkInlineMaxChars = 3000;
+            private int deltaMaxMessages = 4;
+            private int deltaMaxChars = 1200;
+            private int maxRecentTasks = 5;
+            private int clarifyTtlSeconds = 120;
+            private int outlineStickyMinutes = 15;
         }
     }
 }

@@ -1,6 +1,7 @@
 package com.mcc.webagent.service.impl;
 
 import com.mcc.webagent.common.constant.RedisKeyConstant;
+import com.mcc.webagent.common.enums.ChannelChatScopeEnum;
 import com.mcc.webagent.common.enums.ChannelIdentityScopeEnum;
 import com.mcc.webagent.common.enums.ChannelTypeEnum;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
@@ -8,12 +9,14 @@ import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.common.util.BeanCopyUtils;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.manager.ChannelBindingManager;
+import com.mcc.webagent.manager.ChannelTaskManager;
 import com.mcc.webagent.manager.UserAccountManager;
 import com.mcc.webagent.model.dto.ChannelBindConsumeResultDTO;
 import com.mcc.webagent.model.param.ChannelBindByCodeParam;
 import com.mcc.webagent.model.param.ChannelBindUpsertParam;
 import com.mcc.webagent.model.param.ChannelChatBindingParam;
 import com.mcc.webagent.model.param.ChannelIdentityQueryParam;
+import com.mcc.webagent.model.param.ChannelTaskWindowParam;
 import com.mcc.webagent.model.po.ChannelUserIdentityPO;
 import com.mcc.webagent.model.po.UserPO;
 import com.mcc.webagent.model.vo.ChannelBindCodeVO;
@@ -71,6 +74,7 @@ public class ChannelBindServiceImpl implements ChannelBindService {
             String.class);
 
     private final ChannelBindingManager channelBindingManager;
+    private final ChannelTaskManager channelTaskManager;
     private final UserAccountManager userAccountManager;
     private final WebAgentProperties properties;
     private final ObjectProvider<StringRedisTemplate> redisTemplateProvider;
@@ -171,8 +175,7 @@ public class ChannelBindServiceImpl implements ChannelBindService {
         boolean switchedFromPrevious = false;
         if (prevByExt != null) {
             channelBindingManager.deleteIdentity(prevByExt.getId());
-            channelBindingManager.deleteDmChatBinding(
-                    ChannelChatBindingParam.forDm(channelCode, appId, extUserId));
+            clearDmWindowState(channelCode, appId, extUserId);
             switchedFromPrevious = true;
         }
 
@@ -181,8 +184,7 @@ public class ChannelBindServiceImpl implements ChannelBindService {
         if (prevByUser != null) {
             channelBindingManager.deleteIdentity(prevByUser.getId());
             if (StringUtils.hasText(prevByUser.getExternalUserId())) {
-                channelBindingManager.deleteDmChatBinding(
-                        ChannelChatBindingParam.forDm(channelCode, appId, prevByUser.getExternalUserId()));
+                clearDmWindowState(channelCode, appId, prevByUser.getExternalUserId());
             }
         }
 
@@ -215,9 +217,15 @@ public class ChannelBindServiceImpl implements ChannelBindService {
 
         channelBindingManager.deleteIdentity(target.getId());
         if (StringUtils.hasText(target.getExternalUserId())) {
-            channelBindingManager.deleteDmChatBinding(ChannelChatBindingParam.forDm(
-                    target.getChannelType(), target.getAppId(), target.getExternalUserId()));
+            clearDmWindowState(target.getChannelType(), target.getAppId(), target.getExternalUserId());
         }
+    }
+
+    private void clearDmWindowState(String channelType, String appId, String externalUserId) {
+        channelBindingManager.deleteDmChatBinding(
+                ChannelChatBindingParam.forDm(channelType, appId, externalUserId));
+        channelTaskManager.archiveWindowTasks(ChannelTaskWindowParam.of(
+                channelType, appId, ChannelChatScopeEnum.DM.getCode(), externalUserId));
     }
 
     private StringRedisTemplate getRequiredRedis() {

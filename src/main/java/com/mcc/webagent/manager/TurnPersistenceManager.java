@@ -23,6 +23,7 @@ import com.mcc.webagent.mapper.PptDeckMapper;
 import com.mcc.webagent.mapper.ToolCallLogMapper;
 import com.mcc.webagent.model.dto.ConversationDTO;
 import com.mcc.webagent.model.dto.PptSlideDTO;
+import com.mcc.webagent.model.param.MessageDeltaQueryParam;
 import com.mcc.webagent.model.po.ArtifactPO;
 import com.mcc.webagent.model.po.ChatConversationPO;
 import com.mcc.webagent.model.po.ChatMessagePO;
@@ -514,6 +515,125 @@ public class TurnPersistenceManager {
                         .eq(ChatMessagePO::getConversationId, conversationId)
                         .lt(ChatMessagePO::getId, beforeMessageId)
                         .orderByAsc(ChatMessagePO::getId));
+    }
+
+    /**
+     * 查询指定会话最近 {@code limit} 条消息，并按时间正序（{@code id ASC}）返回（供主干 Inline 注入与 Router 上下文使用）。
+     *
+     * @param conversationId 会话 ID
+     * @param limit          最大消息条数
+     * @return 按时间正序排列的近期消息列表
+     */
+    public List<ChatMessagePO> listRecentMessages(Long conversationId, int limit) {
+        if (conversationId == null || conversationId <= 0L || limit <= 0) {
+            return Collections.emptyList();
+        }
+        int safeLimit = Math.min(limit, ChatConstant.MAX_MESSAGE_LIMIT);
+        List<ChatMessagePO> rows = messageMapper.selectList(
+                new LambdaQueryWrapper<ChatMessagePO>()
+                        .eq(ChatMessagePO::getConversationId, conversationId)
+                        .orderByDesc(ChatMessagePO::getId)
+                        .last("LIMIT " + safeLimit));
+        if (rows == null || rows.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<ChatMessagePO> ordered = new java.util.ArrayList<>(rows);
+        Collections.reverse(ordered);
+        return ordered;
+    }
+
+    /**
+     * 查询指定会话中 {@code id > afterMessageId} 的最新若干条增量消息并按时间正序返回
+     * （当 {@code afterMessageId == null} 时直接返回空列表）。
+     *
+     * @param param 增量消息查询参数对象
+     * @return 按时间正序排列的增量消息列表
+     */
+    public List<ChatMessagePO> listMessagesAfterId(MessageDeltaQueryParam param) {
+        if (param == null
+                || param.getConversationId() == null
+                || param.getConversationId() <= 0L
+                || param.getAfterMessageId() == null
+                || param.getAfterMessageId() < 0L
+                || param.getLimit() <= 0) {
+            return Collections.emptyList();
+        }
+        int safeLimit = Math.min(param.getLimit(), ChatConstant.MAX_MESSAGE_LIMIT);
+        List<ChatMessagePO> rows = messageMapper.selectList(
+                new LambdaQueryWrapper<ChatMessagePO>()
+                        .eq(ChatMessagePO::getConversationId, param.getConversationId())
+                        .gt(ChatMessagePO::getId, param.getAfterMessageId())
+                        .orderByDesc(ChatMessagePO::getId)
+                        .last("LIMIT " + safeLimit));
+        if (rows == null || rows.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<ChatMessagePO> ordered = new java.util.ArrayList<>(rows);
+        Collections.reverse(ordered);
+        return ordered;
+    }
+
+    /**
+     * 查询指定会话最新一条消息的主键 ID（无消息时返回 {@code 0L}）。
+     *
+     * @param conversationId 会话 ID
+     * @return 最新消息 ID，无消息时返回 {@code 0L}
+     */
+    public Long findLatestMessageId(Long conversationId) {
+        if (conversationId == null || conversationId <= 0L) {
+            return 0L;
+        }
+        List<ChatMessagePO> rows = messageMapper.selectList(
+                new LambdaQueryWrapper<ChatMessagePO>()
+                        .select(ChatMessagePO::getId)
+                        .eq(ChatMessagePO::getConversationId, conversationId)
+                        .orderByDesc(ChatMessagePO::getId)
+                        .last("LIMIT 1"));
+        if (rows == null || rows.isEmpty() || rows.get(0) == null || rows.get(0).getId() == null) {
+            return 0L;
+        }
+        return rows.get(0).getId();
+    }
+
+    /**
+     * 向常驻主干会话写入一条分支任务里程碑回流摘要消息（{@code role = ASSISTANT}、{@code turnId = null}、
+     * {@code finishReason = STOP}），并原子递增 {@code message_count} 与刷新 {@code last_message_at}（不修改会话标题）。
+     *
+     * @param conversationId 目标主干会话 ID
+     * @param noteText       精简里程碑摘要正文
+     * @return 新写入消息的主键 ID，入参非法时返回 {@code null}
+     */
+    public Long insertMilestoneNoteMessage(Long conversationId, String noteText) {
+        if (conversationId == null || conversationId <= 0L || noteText == null || noteText.isBlank()) {
+            return null;
+        }
+        String trimmed = noteText.trim();
+        OffsetDateTime now = OffsetDateTime.now();
+
+        Map<String, Object> textBlock = new LinkedHashMap<>(4);
+        textBlock.put("type", MessageBlockTypeEnum.TEXT.getCode());
+        textBlock.put("source", EventSourceEnum.MAIN.getCode());
+        textBlock.put("text", trimmed);
+
+        ChatMessagePO noteMsg = new ChatMessagePO();
+        noteMsg.setConversationId(conversationId);
+        noteMsg.setTurnId(null);
+        noteMsg.setRole(MessageRoleEnum.ASSISTANT.getCode());
+        noteMsg.setBlocks(List.of(textBlock));
+        noteMsg.setTextPreview(truncatePreview(trimmed));
+        noteMsg.setFinishReason(FinishReasonEnum.STOP.getCode());
+        noteMsg.setInherited(Boolean.FALSE);
+        noteMsg.setCreatedAt(now);
+        messageMapper.insert(noteMsg);
+
+        conversationMapper.update(
+                null,
+                new LambdaUpdateWrapper<ChatConversationPO>()
+                        .eq(ChatConversationPO::getId, conversationId)
+                        .setSql("message_count = COALESCE(message_count, 0) + 1")
+                        .set(ChatConversationPO::getLastMessageAt, now)
+                        .set(ChatConversationPO::getUpdatedAt, now));
+        return noteMsg.getId();
     }
 
     /**

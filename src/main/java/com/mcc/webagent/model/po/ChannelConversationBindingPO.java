@@ -34,6 +34,8 @@ public class ChannelConversationBindingPO {
 
     private Long activeConversationId;
 
+    private Long trunkConversationId;
+
     @TableField(fill = FieldFill.INSERT)
     private OffsetDateTime createdAt;
 

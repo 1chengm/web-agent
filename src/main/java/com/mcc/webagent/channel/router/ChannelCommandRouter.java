@@ -9,14 +9,16 @@ import org.springframework.stereotype.Component;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
- * IM 渠道纯确定性指令路由器（0ms 零额外 LLM 调用）：
+ * IM 渠道纯确定性指令路由器（Fast Path，0ms 零额外 LLM 调用）：
  * <ol>
  *   <li>显式斜杠与中文快捷指令：{@code /bind}、{@code /help}（{@code 帮助}）、{@code /new}（{@code 新对话}/{@code 开启新话题}）、
- *       {@code /ppt}、{@code /web}；</li>
- *   <li>当活跃会话为 {@code PPT} 且处于 {@code OUTLINE / OUTLINE_DRAFT} 时，匹配确认词或改大纲词返回
- *       {@link ChannelCommandActionEnum#CONTINUE_PPT_OUTLINE}；</li>
+ *       {@code /tasks}（{@code 任务列表}/{@code 近期任务}/{@code 查看任务}）、{@code /ppt}、{@code /web}、{@code /web publish}；</li>
+ *   <li>当活跃会话为 {@code PPT} 且处于 {@code OUTLINE / OUTLINE_DRAFT} 时，先执行新主题防误截守卫（命中新任务触发词放行给 Slow Path Router），
+ *       否则匹配确认词或改大纲词返回 {@link ChannelCommandActionEnum#CONTINUE_PPT_OUTLINE}；</li>
  *   <li>其余统一返回 {@link ChannelCommandActionEnum#CONTINUE_CURRENT}。</li>
  * </ol>
  *
@@ -28,6 +30,12 @@ public class ChannelCommandRouter {
 
     private static final List<String> HELP_ALIASES = List.of("帮助", "使用帮助", "指令帮助");
     private static final List<String> NEW_CHAT_ALIASES = List.of("新对话", "开启新话题", "重新开始", "重置对话");
+    private static final List<String> TASK_LIST_ALIASES = List.of("任务列表", "近期任务", "查看任务");
+
+    private static final List<String> NEW_TASK_GUARD_KEYWORDS = List.of(
+            "再做", "再帮我做", "新建一个", "新做一个", "新做一份", "另外做",
+            "重新做一个", "重新做一份", "做个网页", "做个网站", "做一个网页", "做一个网站",
+            "建个网站", "建一个网站");
 
     private static final List<String> OUTLINE_CONFIRM_KEYWORDS = List.of(
             "确认", "可以", "好的", "没问题", "开始生成", "直接生成", "生成吧", "按这个", "就这样",
@@ -37,6 +45,9 @@ public class ChannelCommandRouter {
             "大纲", "第", "页", "修改", "改一下", "改成", "改为", "调整", "删除", "删掉", "去掉",
             "增加", "加一页", "新增", "补充", "替换", "换个", "主题", "风格", "重做", "重写",
             "合并", "拆分", "顺序", "标题", "要点");
+
+    private static final Pattern EXPLICIT_TASK_SEQ_PATTERN =
+            Pattern.compile("(?<![a-zA-Z0-9_/])[#＃]([1-9]\\d{0,4})(?![0-9a-fA-F])");
 
     /**
      * 基于入站文本与当前活跃会话/PPT 阶段状态执行确定性指令路由。
@@ -70,6 +81,11 @@ public class ChannelCommandRouter {
         String newArg = extractSlashCommandArgument(trimmed, "/new");
         if (newArg != null || matchesAnyExact(trimmed, NEW_CHAT_ALIASES)) {
             return new ChannelCommandDecision(ChannelCommandActionEnum.NEW_CHAT, "", trimmed);
+        }
+
+        String tasksArg = extractSlashCommandArgument(trimmed, "/tasks");
+        if (tasksArg != null || matchesAnyExact(trimmed, TASK_LIST_ALIASES)) {
+            return new ChannelCommandDecision(ChannelCommandActionEnum.LIST_TASKS, "", trimmed);
         }
 
         String pptArg = extractSlashCommandArgument(trimmed, "/ppt");
@@ -153,8 +169,33 @@ public class ChannelCommandRouter {
                 && PptStageEnum.OUTLINE.matches(currentPptStage);
     }
 
+    /**
+     * 解析文本中显式指明的任务编号（如 {@code #2}、{@code #2 换成深蓝科技}、{@code /web publish #2 v1}）；
+     * 不匹配或非正整数时返回 {@code null}。
+     */
+    public static Integer parseExplicitTaskSeq(String rawText) {
+        if (rawText == null || rawText.isBlank()) {
+            return null;
+        }
+        Matcher matcher = EXPLICIT_TASK_SEQ_PATTERN.matcher(rawText);
+        if (!matcher.find()) {
+            return null;
+        }
+        try {
+            int seq = Integer.parseInt(matcher.group(1));
+            return seq > 0 ? seq : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
     private static boolean matchesPptOutlineContinuation(String text) {
         String lower = text.toLowerCase(Locale.ROOT);
+        for (String guard : NEW_TASK_GUARD_KEYWORDS) {
+            if (lower.contains(guard)) {
+                return false;
+            }
+        }
         if ("好".equals(lower) || "生成".equals(lower)) {
             return true;
         }

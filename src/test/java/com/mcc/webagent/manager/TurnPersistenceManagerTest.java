@@ -17,13 +17,17 @@ import com.mcc.webagent.mapper.PptDeckMapper;
 import com.mcc.webagent.mapper.ToolCallLogMapper;
 import com.mcc.webagent.model.dto.PptOutlineDTO;
 import com.mcc.webagent.model.dto.PptSlideDTO;
+import com.mcc.webagent.model.param.MessageDeltaQueryParam;
 import com.mcc.webagent.model.po.ArtifactPO;
+import com.mcc.webagent.model.po.ChatConversationPO;
+import com.mcc.webagent.model.po.ChatMessagePO;
 import com.mcc.webagent.model.po.ChatTurnPO;
 import com.mcc.webagent.model.po.PptDeckPO;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
 import java.util.List;
@@ -38,7 +42,9 @@ import static org.mockito.Mockito.when;
 
 class TurnPersistenceManagerTest {
 
+    private ChatConversationMapper convMapper;
     private ChatTurnMapper turnMapper;
+    private ChatMessageMapper msgMapper;
     private ArtifactMapper artifactMapper;
     private PptDeckMapper pptDeckMapper;
     private TurnPersistenceManager manager;
@@ -46,6 +52,8 @@ class TurnPersistenceManagerTest {
     @BeforeAll
     static void initMybatisPlusCache() {
         MapperBuilderAssistant assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "");
+        TableInfoHelper.initTableInfo(assistant, ChatConversationPO.class);
+        TableInfoHelper.initTableInfo(assistant, ChatMessagePO.class);
         TableInfoHelper.initTableInfo(assistant, ChatTurnPO.class);
         TableInfoHelper.initTableInfo(assistant, ArtifactPO.class);
         TableInfoHelper.initTableInfo(assistant, PptDeckPO.class);
@@ -53,9 +61,9 @@ class TurnPersistenceManagerTest {
 
     @BeforeEach
     void setUp() {
-        ChatConversationMapper convMapper = Mockito.mock(ChatConversationMapper.class);
+        convMapper = Mockito.mock(ChatConversationMapper.class);
         turnMapper = Mockito.mock(ChatTurnMapper.class);
-        ChatMessageMapper msgMapper = Mockito.mock(ChatMessageMapper.class);
+        msgMapper = Mockito.mock(ChatMessageMapper.class);
         ToolCallLogMapper logMapper = Mockito.mock(ToolCallLogMapper.class);
         artifactMapper = Mockito.mock(ArtifactMapper.class);
         pptDeckMapper = Mockito.mock(PptDeckMapper.class);
@@ -131,5 +139,50 @@ class TurnPersistenceManagerTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCodeEnum.FORBIDDEN);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void trunkMessageReadsAndMilestoneNoteWritePreserveOrderAndDoNotTouchTitle() {
+        ChatMessagePO m2 = new ChatMessagePO();
+        m2.setId(20L);
+        ChatMessagePO m1 = new ChatMessagePO();
+        m1.setId(10L);
+        when(msgMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(m2, m1));
+
+        List<ChatMessagePO> recent = manager.listRecentMessages(88L, 10);
+        assertThat(recent).extracting(ChatMessagePO::getId).containsExactly(10L, 20L);
+
+        List<ChatMessagePO> delta = manager.listMessagesAfterId(MessageDeltaQueryParam.of(88L, 5L, 4));
+        assertThat(delta).extracting(ChatMessagePO::getId).containsExactly(10L, 20L);
+        assertThat(manager.listMessagesAfterId(MessageDeltaQueryParam.of(88L, null, 4))).isEmpty();
+
+        when(msgMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(m2));
+        assertThat(manager.findLatestMessageId(88L)).isEqualTo(20L);
+        when(msgMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of());
+        assertThat(manager.findLatestMessageId(88L)).isEqualTo(0L);
+
+        Mockito.doAnswer(inv -> {
+            ChatMessagePO inserted = inv.getArgument(0);
+            inserted.setId(99L);
+            return 1;
+        }).when(msgMapper).insert(any(ChatMessagePO.class));
+
+        Long noteId = manager.insertMilestoneNoteMessage(88L, "任务 #1 咖啡 PPT 已导出完成");
+        assertThat(noteId).isEqualTo(99L);
+
+        ArgumentCaptor<ChatMessagePO> msgCaptor = ArgumentCaptor.forClass(ChatMessagePO.class);
+        verify(msgMapper).insert(msgCaptor.capture());
+        assertThat(msgCaptor.getValue().getRole()).isEqualTo("assistant");
+        assertThat(msgCaptor.getValue().getTurnId()).isNull();
+        assertThat(msgCaptor.getValue().getFinishReason()).isEqualTo("stop");
+        assertThat(msgCaptor.getValue().getBlocks()).hasSize(1);
+        assertThat(msgCaptor.getValue().getBlocks().get(0)).containsEntry("type", "text");
+
+        ArgumentCaptor<LambdaUpdateWrapper<ChatConversationPO>> convCaptor =
+                ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(convMapper).update(isNull(), convCaptor.capture());
+        String sqlSet = convCaptor.getValue().getSqlSet();
+        assertThat(sqlSet).contains("message_count").contains("last_message_at").doesNotContain("title");
     }
 }

@@ -88,6 +88,16 @@ public final class RedisKeyConstant {
      */
     public static final String CHANNEL_GROUP_WEB_LIMIT_PREFIX = "channel:group:web:";
 
+    /**
+     * IM 渠道多任务歧义反问（CLARIFY）120s 暂存键前缀，完整格式：channel:clarify:{channel}:{appId}:{scope}:{chatId}:{extUserId}。
+     */
+    public static final String CHANNEL_CLARIFY_PREFIX = "channel:clarify:";
+
+    /**
+     * IM 常驻主干会话忙时暂存里程碑摘要队列键前缀，完整格式：channel:trunk:pending:{trunkConversationId}。
+     */
+    public static final String CHANNEL_TRUNK_PENDING_NOTES_PREFIX = "channel:trunk:pending:";
+
     private RedisKeyConstant() {
     }
 
@@ -212,5 +222,26 @@ public final class RedisKeyConstant {
      */
     public static String buildChannelGroupWebLimitKey(String yyyyMMddHH, String channelType, String externalGroupId) {
         return CHANNEL_GROUP_WEB_LIMIT_PREFIX + yyyyMMddHH + ":" + channelType + ":" + externalGroupId;
+    }
+
+    /**
+     * 构造 IM 多任务歧义澄清（CLARIFY）状态 Redis 键。
+     */
+    public static String buildChannelClarifyKey(
+            String channelType,
+            String appId,
+            String chatScope,
+            String externalChatId,
+            String externalUserId) {
+        String safeAppId = appId != null ? appId : "";
+        return CHANNEL_CLARIFY_PREFIX + channelType + ":" + safeAppId + ":" + chatScope + ":"
+                + externalChatId + ":" + externalUserId;
+    }
+
+    /**
+     * 构造常驻主干会话里程碑待回流摘要暂存 Redis 键。
+     */
+    public static String buildChannelTrunkPendingNotesKey(Long trunkConversationId) {
+        return CHANNEL_TRUNK_PENDING_NOTES_PREFIX + trunkConversationId;
     }
 }

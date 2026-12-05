@@ -24,6 +24,11 @@ public enum ChannelCommandActionEnum {
     NEW_CHAT,
 
     /**
+     * 查看当前聊天窗口内的活跃任务账本列表（{@code /tasks} / {@code 任务列表}）。
+     */
+    LIST_TASKS,
+
+    /**
      * 开启新的 PPT 生成会话（{@code /ppt <主题>}）。
      */
     START_PPT,

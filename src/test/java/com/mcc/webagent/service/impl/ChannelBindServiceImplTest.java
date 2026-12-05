@@ -7,11 +7,13 @@ import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.manager.ChannelBindingManager;
+import com.mcc.webagent.manager.ChannelTaskManager;
 import com.mcc.webagent.manager.UserAccountManager;
 import com.mcc.webagent.model.dto.ChannelBindConsumeResultDTO;
 import com.mcc.webagent.model.param.ChannelBindByCodeParam;
 import com.mcc.webagent.model.param.ChannelBindUpsertParam;
 import com.mcc.webagent.model.param.ChannelChatBindingParam;
+import com.mcc.webagent.model.param.ChannelTaskWindowParam;
 import com.mcc.webagent.model.po.ChannelUserIdentityPO;
 import com.mcc.webagent.model.po.UserPO;
 import com.mcc.webagent.model.vo.ChannelBindCodeVO;
@@ -57,6 +59,9 @@ class ChannelBindServiceImplTest {
     private ChannelBindingManager channelBindingManager;
 
     @Mock
+    private ChannelTaskManager channelTaskManager;
+
+    @Mock
     private UserAccountManager userAccountManager;
 
     @Mock
@@ -74,7 +79,8 @@ class ChannelBindServiceImplTest {
     @BeforeEach
     void setUp() {
         props = new WebAgentProperties();
-        service = new ChannelBindServiceImpl(channelBindingManager, userAccountManager, props, redisTemplateProvider);
+        service = new ChannelBindServiceImpl(
+                channelBindingManager, channelTaskManager, userAccountManager, props, redisTemplateProvider);
         lenient().when(redisTemplateProvider.getIfAvailable()).thenReturn(redisTemplate);
         lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
     }
@@ -142,8 +148,10 @@ class ChannelBindServiceImplTest {
         verify(redisTemplate).delete(failKey);
         verify(channelBindingManager).deleteIdentity(9L);
         verify(channelBindingManager).deleteDmChatBinding(ChannelChatBindingParam.forDm("feishu", "cli_1", "ou_A"));
+        verify(channelTaskManager).archiveWindowTasks(ChannelTaskWindowParam.of("feishu", "cli_1", "dm", "ou_A"));
         verify(channelBindingManager).deleteIdentity(11L);
         verify(channelBindingManager).deleteDmChatBinding(ChannelChatBindingParam.forDm("feishu", "cli_1", "ou_OLD"));
+        verify(channelTaskManager).archiveWindowTasks(ChannelTaskWindowParam.of("feishu", "cli_1", "dm", "ou_OLD"));
         verify(channelBindingManager).insertIdentity(any(ChannelBindUpsertParam.class));
     }
 
@@ -261,5 +269,6 @@ class ChannelBindServiceImplTest {
 
         verify(channelBindingManager).deleteIdentity(33L);
         verify(channelBindingManager).deleteDmChatBinding(ChannelChatBindingParam.forDm("feishu", "cli_1", "ou_88"));
+        verify(channelTaskManager).archiveWindowTasks(ChannelTaskWindowParam.of("feishu", "cli_1", "dm", "ou_88"));
     }
 }

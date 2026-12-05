@@ -2,12 +2,14 @@ package com.mcc.webagent;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.agent.memory.SharedUserMemoryStore;
+import com.mcc.webagent.channel.router.ChannelIntentRouter;
 import com.mcc.webagent.common.util.JwtUtils;
 import com.mcc.webagent.config.AuthTokenInterceptor;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.manager.ObjectStorageManager;
 import com.mcc.webagent.mapper.ArtifactMapper;
 import com.mcc.webagent.mapper.ChannelConversationBindingMapper;
+import com.mcc.webagent.mapper.ChannelTaskMapper;
 import com.mcc.webagent.mapper.ChannelUserIdentityMapper;
 import com.mcc.webagent.mapper.ChatConversationMapper;
 import com.mcc.webagent.mapper.ChatMessageMapper;
@@ -89,6 +91,9 @@ class WebAgentApplicationTests {
     @MockitoBean
     private ChannelConversationBindingMapper channelConversationBindingMapper;
 
+    @MockitoBean
+    private ChannelTaskMapper channelTaskMapper;
+
     @Autowired
     private WebAgentProperties properties;
 
@@ -111,6 +116,9 @@ class WebAgentApplicationTests {
     private ChannelBindService channelBindService;
 
     @Autowired
+    private ChannelIntentRouter channelIntentRouter;
+
+    @Autowired
     @Qualifier("jackson2ObjectMapper")
     private ObjectMapper jackson2ObjectMapper;
 
@@ -128,7 +136,8 @@ class WebAgentApplicationTests {
 
     @Test
     void contextLoads() {
-        assertThat(properties.getModels().getSlots()).containsKeys("chat", "builder", "memory", "ppt");
+        assertThat(properties.getModels().getSlots()).containsKeys("chat", "builder", "memory", "ppt", "router");
+        assertThat(properties.getModels().getSlots().get("router").getModel()).isEqualTo("deepseek-v4.1-flash-1017");
         WebAgentProperties.ModelSlot chatSlot = properties.getModels().getSlots().get("chat");
         assertThat(chatSlot.getProvider()).isNotBlank();
         assertThat(chatSlot.getModel()).isNotBlank();
@@ -142,8 +151,10 @@ class WebAgentApplicationTests {
         assertThat(oauthService).isNotNull();
         assertThat(emailVerificationService).isNotNull();
         assertThat(channelBindService).isNotNull();
+        assertThat(channelIntentRouter).isNotNull();
         assertThat(properties.getChannel().getFeishu().isEnabled()).isFalse();
         assertThat(properties.getChannel().getQqBot().isEnabled()).isFalse();
+        assertThat(properties.getChannel().getRouter().isEnabled()).isFalse();
         assertThat(jackson2ObjectMapper).isNotNull();
         assertThat(jackson3JsonMapper).isNotNull();
         assertThat(distributedStore).isNull();

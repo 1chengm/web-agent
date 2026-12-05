@@ -17,3 +17,5 @@ webagent:
       enabled: false
     qq-bot:
       enabled: false
+    router:
+      enabled: false

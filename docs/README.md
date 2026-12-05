@@ -1,6 +1,6 @@
 # Epsilon（web-agent）文档索引
 
-> 当前代码版本：**`v0.4.2`**（2026-12-05）  
+> 当前代码版本：**`v0.6.0`**（2026-12-05）  
 > 线上地址：`https://www.epsilon.beauty` · 仓库：`https://cnb.cool/1chengm/web-agent`
 
 ---
@@ -9,9 +9,9 @@
 
 | 文档 | 内容说明 |
 | :--- | :--- |
-| [agent-architecture.md](agent-architecture.md) | **系统总架构文档（v4.2）**：三大模式（`chat` / `web_app` / `ppt`）、IM 多渠道接入（飞书官方长连接 + QQ 机器人）、运行时拓扑、后端分层与编码规约（`controller / channel/gateway / service / manager / rpc/http / strategy / processor / agent` + 零 `@Autowired` + 审计自动填充）、全量 16 表与 REST API 索引、技术栈版本矩阵与目录结构 |
+| [agent-architecture.md](agent-architecture.md) | **系统总架构文档（v4.3）**：三大模式（`chat` / `web_app` / `ppt`）、IM 多渠道 SuperAgent Router 与主干-分支连续上下文（飞书官方长连接 + QQ 机器人）、运行时拓扑、后端分层与编码规约（`controller / channel/gateway / service / manager / rpc/http / strategy / processor / agent` + 零 `@Autowired` + 审计自动填充）、全量 17 表与 REST API 索引、技术栈版本矩阵与目录结构 |
 | [auth-rbac-oauth.md](auth-rbac-oauth.md) | **认证、RBAC、邮件与 OAuth 2.0 专题**：6 表 RBAC/OAuth 数据模型、无状态 JJWT、邮箱验证码 Redis Lua 风控、Epsilon 品牌化邮件模板、GitHub & QQ 互联接入明细、新渠道 4 步扩展规范及生产 `.env` 排错手册 |
-| [schema.sql](schema.sql) | **PostgreSQL 15+ 完整建表脚本**：6 张认证/RBAC/OAuth 表 + 8 张核心业务表 + 2 张 IM 渠道映射/会话绑定表 + 幂等增量 SQL 与角色种子数据 |
+| [schema.sql](schema.sql) | **PostgreSQL 15+ 完整建表脚本**：6 张认证/RBAC/OAuth 表 + 8 张核心业务表 + 3 张 IM 渠道映射/窗口指针/任务账本表 + 幂等增量 SQL 与角色种子数据 |
 | [deploy/cicd.md](deploy/cicd.md) | **CNB CI/CD 与生产运维指南**：三镜像构建（`backend` / `frontend` / `builder`）、HTTPS 1Panel 证书自动启用、`v*` Tag 自动发布与回滚命令 |
 | [nginx-sites.conf](nginx-sites.conf) | **宿主机直装静态 Nginx 参考配置**（容器部署实际生效配置位于 `frontend/nginx.conf`、`frontend/nginx-app-locations.inc` 与 `frontend/nginx-ssl.conf.template`） |
 
@@ -28,3 +28,4 @@
 | [plans/2026-11-28-ppt-generation-module-plan.md](plans/2026-11-28-ppt-generation-module-plan.md) | PPT 生成模块初始设计方案（已落地） |
 | [plans/2026-11-28-visual-element-editing-plan.md](plans/2026-11-28-visual-element-editing-plan.md) | WebApp 画布可视化元素点选编辑设计方案（已落地） |
 | [plans/2026-12-05-im-channel-router-integration-plan.md](plans/2026-12-05-im-channel-router-integration-plan.md) | IM 多渠道（飞书官方长连接 + QQ 开放平台机器人）V1 接入实施计划（已落地） |
+| [plans/2026-12-05-im-superagent-router-trunk-plan.md](plans/2026-12-05-im-superagent-router-trunk-plan.md) | IM 多渠道 SuperAgent Fast/Slow 意图路由与主干-分支连续上下文（v0.6.0）实施计划（已落地） |

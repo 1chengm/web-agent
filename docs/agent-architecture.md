@@ -1,6 +1,6 @@
-# Epsilon（web-agent）系统架构设计文档（v4.2 · 当前代码实态版）
+# Epsilon（web-agent）系统架构设计文档（v4.3 · 当前代码实态版）
 
-> **对应代码版本**：`v0.5.2`（2026-12-05）  
+> **对应代码版本**：`v0.6.0`（2026-12-05）  
 > **线上地址**：`https://www.epsilon.beauty`（兜底 IP：`http://118.24.57.135`）  
 > **代码仓库**：`https://cnb.cool/1chengm/web-agent`  
 > **关联文档**：[文档总目录](README.md) · [认证、RBAC、邮件与 OAuth 专题](auth-rbac-oauth.md) · [PostgreSQL Schema](schema.sql) · [CNB CI/CD 部署指南](deploy/cicd.md)
@@ -37,7 +37,7 @@ flowchart TD
     Nginx["Frontend Nginx（80/443 HTTPS + 1Panel 证书 + SSE 无缓冲 + 静态站 CSP）"]
     Authz["Spring /internal/site-authz（无状态 Cookie JWT 校验）"]
     API["Spring Boot 4.1.1 / Java 21（统一无状态 JWT + HttpOnly Cookie）"]
-    Gw["IM 入站网关 channel/gateway/* + ChannelCommandRouter + ChannelIngressService"]
+    Gw["IM 入站网关 channel/gateway/* + Fast/Slow Router + ChannelIngressService"]
     ChannelStrat["IM 出站策略 strategy/channel/*（Feishu / QQ Bot / 预留 Telegram）"]
     ACL["防腐层 rpc/http/*（GitHub / QQ 互联 / Feishu Bot / QQ Bot / Resend / SSRF 安全头像拉取）"]
     Mail["邮件策略 strategy/mail/*（SMTP 阿里云邮件推送 / Resend / Console）"]
@@ -46,8 +46,8 @@ flowchart TD
     PptPipe["PPT 责任链流水线 processor/ppt/* + Apache POI / Qwen-Image"]
     Sandbox["Docker 构建沙箱 StdinDockerSandbox（webapp:site-{id} / 非 root agent）"]
     Publish["PublishService（纯 Java 校验 + MinIO 归档 + 原子 current 软链）"]
-    PG[("PostgreSQL 15+（16 张业务/RBAC/渠道表 + AgentScope JDBC 官方表）")]
-    Redis[("Redis（SSE 流 + 邮箱验证码 Lua 限流 + OAuth state + IM 绑定码/去重/窗口锁/群频控 + 沙箱锁）")]
+    PG[("PostgreSQL 15+（17 张业务/RBAC/渠道表 + AgentScope JDBC 官方表）")]
+    Redis[("Redis（SSE 流 + 邮箱验证码 Lua 限流 + OAuth state + IM 绑定码/去重/窗口锁/群频控/CLARIFY 120s/主干待回流队列 + 沙箱锁）")]
     MinIO[("MinIO（头像 / dist+src 归档 / PPTX / 参考文档 / 配图）")]
     Disk[("/data/sites/{uid}/{siteId}/v{n} + current 原子软链")]
 
@@ -87,12 +87,12 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
 ```
 
 - **`controller/`（纯薄 REST 入口）**：仅做参数接收、IP/Cookie 提取、调用 Service 与封装统一 `Result<T>`。全项目统一使用 `GET` / `POST` 语义，禁止直接操作 Mapper 或拼接业务逻辑。
-- **`channel/`（IM 入站长连接网关与确定性路由）**：
+- **`channel/`（IM 入站长连接网关与 Fast/Slow 双层路由）**：
   - `channel/gateway/`（与 `controller/` 同级）：`FeishuWsGateway`（飞书官方 `oapi-sdk` 长连接 WS）、`QqBotGatewayClient`（QQ 开放平台 WebSocket Gateway 状态机），均实现 `SmartLifecycle` 走纯出站长连接（零 Webhook 暴露），经有界 `channelExecutor` 异步调用 `ChannelIngressService`；
-  - `channel/router/`：`ChannelCommandRouter`（0ms 纯 Java 确定性指令路由：`/bind` / `/help` / `/new` / `/ppt` / `/web` / PPT `OUTLINE_DRAFT` 粘性确认）；
-  - `channel/util/`：`GroupSpeakerLabelUtils`（3 级降级群聊发言人标签与防注入清洗）、`PptOutlineFormatter`（权威大纲 IM 格式化器）。
-- **`service/` & `service/impl/`（业务编排与事务边界）**：负责完整用例编排、事务管理（`@Transactional`）、跨 Manager / Strategy / ACL 协作（含 `ChannelBindServiceImpl` 与 `ChannelIngressServiceImpl`）。
-- **`manager/`（通用数据与底层能力沉淀）**：封装跨 Service 复用的数据库读写、对象存储、文档解析与 Agent 状态操作（含 `ChannelBindingManager`）。**铁律：Manager 层严禁反向依赖 Service 层**。
+  - `channel/router/`：`ChannelCommandRouter`（0ms Fast Path 确定性指令路由：`/bind` / `/help` / `/new` / `/tasks` / `/ppt` / `/web` / `/web publish [#seq]` / `#seq` 解析与新主题防误截守卫）与 `ChannelIntentRouter`（Slow Path 轻量非思考 JSON 分类路由，`router -> memory -> chat` 槽位降级，遵循「Model Proposes, Code Decides」硬校验，仅依赖 `agent/model`、`config`、`common`、`model`，严禁依赖 `service.*` 或 `mapper.*`）；
+  - `channel/util/`：`GroupSpeakerLabelUtils`（3 级降级群聊发言人标签与防注入清洗）、`PptOutlineFormatter`（权威大纲 IM 格式化器）、`ChannelContextFormatter`（主干近期原文 `<channel_recent_context>`、增量 `<recent_trunk_delta>` 与任务账本渲染纯工具类）。
+- **`service/` & `service/impl/`（业务编排与事务边界）**：负责完整用例编排、事务管理（`@Transactional`）、跨 Manager / Strategy / ACL 协作（含 `ChannelBindServiceImpl` 与升级为 SuperAgent 主干-分支双轨总控的 `ChannelIngressServiceImpl`）。
+- **`manager/`（通用数据与底层能力沉淀）**：封装跨 Service 复用的数据库读写、对象存储、文档解析与 Agent 状态操作（含 `ChannelBindingManager`、`ChannelTaskManager`、`AgentStateManager`）。**铁律：Manager 层严禁反向依赖 Service 层**。
 - **`rpc/http/`（外部 HTTP 防腐层 ACL）**：彻底隔离第三方 HTTP 端点、请求头、JSON/JSONP/表单编解码与协议错误处理，不向 Service/Strategy 泄漏第三方协议细节，**严禁依赖任何 `service.*`**。当前包含：
   - `GitHubOAuthHttpClient`：GitHub OAuth 2.0 授权跳转、换 Token、拉用户与主验证邮箱；
   - `QqOAuthHttpClient`：QQ 互联 OAuth 2.0 授权跳转、换 Token（兼容 JSON/JSONP/表单）、`openid`/`unionid` 拉取与 `get_user_info`；
@@ -152,7 +152,7 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
 
 ### 5.1 AgentScope 2.0.5 集成与模型槽位
 - **官方持久化**：采用 `agentscope-extensions-jdbc:2.0.5`（`JdbcDistributedStore` / `JdbcBaseStore` / `JdbcAgentStateStore`）直接复用主库 PostgreSQL `DataSource`，官方表 `agentscope_store` 与 `agentscope_*_state` 由扩展自动维护；
-- **动态模型槽位（`webagent.models.slots.*`）**：通过 `ModelFactory` 按槽位动态创建 DashScope 或 OpenAI 兼容客户端，当前默认配置 `chat` / `builder` / `memory` / `ppt` 四个槽位（生产接入阿里云百炼 OpenAI 兼容网关，`qwen4-max` + `qwen3.8-flash`），单轮多槽位用量汇总写入 `chat_turn.usage_detail`。
+- **动态模型槽位（`webagent.models.slots.*`）**：通过 `ModelFactory` 按槽位动态创建 DashScope 或 OpenAI 兼容客户端，当前默认配置 `chat` / `builder` / `memory` / `ppt` / `router` 五个槽位（其中 `router` 专用于 IM Slow Path 非思考轻量意图路由，默认 `deepseek-v4.1-flash-1017` 并继承 `chat` 网关与密钥），单轮多槽位用量汇总写入 `chat_turn.usage_detail`。
 - **中间件（`agent/middleware/`）**：
   - `TurnOptionsMiddleware`：透传单轮深度思考/联网选项；
   - `ToolArgsCaptureMiddleware`：捕获工具调用参数用于审计与前端展示；
@@ -176,18 +176,26 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
 - **大纲与并发分页**：`PptOutlineGenerateProcessor` → `PptSlidesGenerateProcessor`（默认 6 页并发 + 自动单页修复）→ `PptImageResolveProcessor`（默认 4 路并发调用 `QwenImageStrategy` `qwen-image-3.0-pro` 或降级 `PlaceholderImageStrategy`，配图归档至 MinIO）；
 - **实时编辑与导出**：支持前端大纲修改、单页内容微调（`PptCanvasSlideUpdateProcessor`）、Agent 指令重写单页（`PptAgentSlideRewriteProcessor`）、实时切换主题（`PptThemeSwitchProcessor`），并通过 `PoiPptxExportStrategy` + 8 类 `PptBlockRenderStrategy` 原生导出可编辑 `.pptx`。
 
-### 5.5 IM 多渠道接入架构（飞书长连接 + QQ 机器人）
+### 5.5 IM 多渠道 SuperAgent Router 与主干-分支连续上下文架构（v0.6.0）
 - **零公网 Webhook 暴露**：飞书走官方 `oapi-sdk:2.8.2` 长连接 WS（`FeishuWsGateway`），QQ 走 OpenAPI v2 WebSocket Gateway 状态机（`QqBotGatewayClient`），均纯出站建连；全部入站事件经 Redis `SETNX` 幂等去重与按窗口短粒度串行锁（Lua 原子释放）进入 `ChannelIngressServiceImpl`。
-- **全渠道统一反向 `/bind` 8 位绑定码**：用户在 Web 个人中心「账号安全」Tab 调用 `POST /api/channels/bind-code` 获取一次性 8 位去易混字符绑定码（Redis TTL 300s），在飞书或 QQ 私聊/群聊发送 `/bind <code>` 完成原子绑定或无缝换绑（支持按 `(channel, externalUserId)` 试错冷却频控，换绑/解绑自动物理清理旧 DM 活跃会话指针）。
-- **双键记忆隔离与权限交付矩阵**：
-  - **私聊（DM）**：必须先 `/bind`，会话归属绑定用户本人并同步至其 Web 左侧栏（带飞书/QQ 渠道徽标与 15 秒切屏节流同步），启用个人 `MEMORY.md`；开放 `chat`、`/ppt <主题>`（真实大纲确认 → `.pptx` 原文件 + HMAC 签名直链 + `/c/{convId}` 精修链接）、`/web <需求>`（仅预览不自动发布 → 摘要 + `/c/{convId}`）。
-  - **群聊（Group）**：归属独立配置的**系统群聊服务账号**（`webagent.channel.group-bot-user-id`），`agent_user_key = "group:{channel}:{groupId}"` 且彻底关闭长期记忆、记忆工具、工作区上下文与 Transcript；普通 `chat` 免绑定开放（受 `allow-unbound-group-chat` 与群小时频控保护）并注入 3 级降级 `speakerLabel`；`/ppt` 及大纲协作必须已 `/bind` 且交付 `.pptx` + HMAC 直链（绝不下发 `/c/{convId}`），且当群活跃 PPT 已 `READY` 后未绑定用户发闲聊会自动新建/切回群 `chat` 会话不穿透 `PptModeHandler`；群聊 `/web` 礼貌引导私聊或 Web 工作台；重任务（`web_app` / `ppt`）受理后立即秒回占位 ACK。
-- **无状态 HMAC `.pptx` 签名下载**：`GET /api/artifacts/{id}/public-download/{filename}?exp=&sig=` 使用域分离派生密钥常量时间验签，严格仅放行 `status == READY && kind == ppt_file` 产物。
-- **关键配置段（`webagent.channel.*`）**：`public-base-url`、`bind-code-ttl-seconds`、`bind-max-fail-attempts`、`bind-fail-cooldown-seconds`、`download-sign-ttl-seconds`、`download-sign-secret`、`group-bot-user-id`、`allow-unbound-group-chat`、`group-hourly-chat-limit`、`group-hourly-ppt-limit`、`feishu.{enabled,app-id,app-secret,api-base-url}`、`qq-bot.{enabled,app-id,client-secret,token-url,api-base-url,sandbox}`。
+- **常驻 `CHAT` 主干 + 轻量任务账本（`channel_task`）双轨模型**：
+  - 每个 IM 聊天窗口（DM / Group）通过 `channel_conversation_binding.trunk_conversation_id` 永久绑定 1 条常驻 `CHAT` 主干会话（仅 `/new` 时清空并归档任务）；
+  - 严格守住「**1 独立作品 = 1 任务卡 `#seq` = 1 独立分支 `chat_conversation`**」铁律（`channel_task`）：发起新 PPT / Web 应用自动创建全新分支会话并分配 `#1`、`#2`…，绝不覆盖主干与其他作品；后台分支运行期间主干仍可并发闲聊互不阻塞；
+  - **上下文双向流动**：新建分支时从主干 Inline 注入最近 `10` 条原文（`≤3000` 字，包装 `<channel_recent_context>` 且不污染落库正文）；续接分支时仅附带上次执行后的主干增量 `<recent_trunk_delta>`（`id > last_trunk_msg_id`，`≤4` 条 / `1200` 字）；分支完成 PPT 大纲 / PPT `READY` / Web 预览 / Web 发布里程碑时，自动更新 `channel_task`、写入主干消息流（`insertMilestoneNoteMessage`）并在主干空闲时追加 `AgentState`（严格 `USER + ASSISTANT` 成对防 LLM 400）+ 驱逐 `HarnessAgentExecutor` JVM 缓存（主干忙碌时入 Redis `channel:trunk:pending:{trunkConvId}` 队列，下一次 Chat 轮次提交前自动排空）。
+- **Fast / Slow 双层路由与「Model Proposes, Code Decides」安全门禁**：
+  - **120s `CLARIFY` 续接**：多任务指代歧义时反问候选清单并写入 Redis（`channel:clarify:...`，TTL 120s），用户回复 `#1` / `1` / 标题关键词自动取出原请求执行；
+  - **0ms Fast Path（`ChannelCommandRouter`）**：优先处理 `/bind`、`/help`、`/new`、`/tasks`（`任务列表`）、`/ppt`、`/web`、`/web publish [#seq] [vN]`、前缀 `#seq`、唯一 15 分钟内 `OUTLINE_DRAFT` 粘性确认（含新主题防误截守卫），并将未绑定/停用群友 **0ms 硬拦截直通主干 `CHAT`**（绝不触发 Slow Path Router）；
+  - **~300ms Slow Path（`ChannelIntentRouter`）**：仅对已绑定用户的模糊自然语言触发，关闭 `enable_thinking` 与 `enable_search`、`temperature=0.0`，按 `router -> memory -> chat` 槽位回退；所有 `targetTaskSeq`、发布目标模式、低置信度与超时均由 Java 核心硬校验与安全降级。
+- **全渠道统一反向 `/bind` 8 位绑定码 & 双键记忆隔离**：
+  - 用户在 Web 个人中心「账号安全」Tab 调用 `POST /api/channels/bind-code` 获取一次性 8 位去易混字符绑定码（Redis TTL 300s），在飞书或 QQ 私聊/群聊发送 `/bind <code>` 完成原子绑定或无缝换绑（含试错冷却频控，换绑/解绑自动物理清理旧 DM 指针）；
+  - **私聊（DM）**：必须先 `/bind`，会话同步至 Web 左侧栏（带飞书/QQ 徽标与 15 秒切屏节流同步），启用个人 `MEMORY.md`；支持 `chat`、`/ppt`、`/web`、`/web publish [#seq]`、`/tasks` 及自然语言直达；
+  - **群聊（Group）**：归属独立配置的**系统群聊服务账号**（`webagent.channel.group-bot-user-id`），`agent_user_key = "group:{channel}:{groupId}"` 且彻底关闭长期记忆/记忆工具/工作区上下文/Transcript；普通 `chat` 免绑定开放（受群小时频控保护）并注入 3 级降级 `speakerLabel`；已绑定群成员可在群内协同创作 PPT 与网页应用（受 `group-hourly-ppt-limit` / `group-hourly-web-limit` 保护）并一键 `/web publish [#seq]` 获取全群免登公开链接（群聊交付绝不下发会 403 的 `/c/{convId}`）。
+- **无状态 HMAC `.pptx` 签名下载**：`GET /api/artifacts/{id}/public-download/{filename}?exp=&sig=`（兼容路径段防 QQ 富媒体截断 query）使用域分离派生密钥常量时间验签，严格仅放行 `status == READY && kind == ppt_file` 产物。
+- **关键配置段（`webagent.channel.*`）**：`public-base-url`、`bind-code-ttl-seconds`、`bind-max-fail-attempts`、`bind-fail-cooldown-seconds`、`download-sign-ttl-seconds`、`download-sign-secret`、`group-bot-user-id`、`allow-unbound-group-chat`、`group-hourly-chat-limit`、`group-hourly-ppt-limit`、`group-hourly-web-limit`、`router.{enabled,model-slot,timeout-seconds,trunk-inline-messages,trunk-inline-max-chars,delta-max-messages,delta-max-chars,max-recent-tasks,clarify-ttl-seconds,outline-sticky-minutes}`、`feishu.*`、`qq-bot.*`。
 - **生产上线前手工清单**：
-  1. 在 PostgreSQL 手工执行 `docs/schema.sql` 增量 SQL（`chat_conversation` 3 列 + `channel_user_identity` + `channel_conversation_binding`）；
+  1. 在 PostgreSQL 手工执行 `docs/schema.sql` 增量 SQL（`chat_conversation` 3 列 + `channel_user_identity` + `channel_conversation_binding`（含 `trunk_conversation_id`）+ `channel_task`）；
   2. 预置专用系统群聊服务账号，将其 `users.id` 写入 `WEBAGENT_CHANNEL_GROUP_BOT_USER_ID`；
-  3. 飞书开发者后台启用「使用长连接接收事件」，订阅 `im.message.receive_v1` 并开通 `im:message` / `im:message:send_as_bot` / `im:message.p2p_msg:readonly` / `im:message.group_at_msg:readonly` / `im:resource`；
+  3. 飞书开发者后台启用「使用长连接接收事件」，订阅 `im.message.receive_v1` 并开通所需消息/资源权限；
   4. QQ 开放平台获取 `AppID` / `AppSecret` 并配置公网出口 IP 白名单；
   5. 当前双出站长连接依赖单实例部署（与 `docker-compose.prod.yml` 一致），未来多副本扩容前需补充选主单活锁。
 
@@ -195,7 +203,7 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
 
 ## 6. 数据模型与 REST API 全览
 
-### 6.1 数据库表清单（共 16 张业务/认证/渠道表 + AgentScope JDBC 官方表，详见 [schema.sql](schema.sql)）
+### 6.1 数据库表清单（共 17 张业务/认证/渠道表 + AgentScope JDBC 官方表，详见 [schema.sql](schema.sql)）
 
 | 分组 | 表名 | 职责 |
 | :--- | :--- | :--- |
@@ -210,7 +218,8 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
 | | `chat_message` | 展示消息与结构化 `blocks jsonb`（含文本、思考、工具、产物卡、可选群聊 `sender` 块） |
 | | `tool_call_log` | 工具调用审计日志（含调用方 `source`） |
 | **IM 渠道** | `channel_user_identity` | IM 外部身份 ↔ `users.id` 1:N 映射表（支持飞书 `unified` / QQ `dm` 与 `group_member` / 预留 Telegram，含逻辑删除部分唯一索引） |
-| | `channel_conversation_binding` | IM 聊天窗口（DM/Group）↔ 当前活跃 `chat_conversation.id` 指针表 |
+| | `channel_conversation_binding` | IM 聊天窗口（DM/Group）↔ 常驻主干 `trunk_conversation_id`（及兼容 `active_conversation_id`）指针表 |
+| | `channel_task` | IM 窗口轻量任务账本表（1 作品 = 1 任务卡 `#seq` = 1 独立分支 `conversation_id`，含状态、摘要、公开链接、主干增量水位 `last_trunk_msg_id` 与归档标志） |
 | **站点与产物** | `site` | 多应用站点实体（一会话一站点，`current_version` / `preview_version`） |
 | | `artifact` | 统一 MinIO 对象索引（`web_app` / `ppt` / `document` / `image` 等） |
 | | `deploy_version` | 站点预览、发布与回滚历史（关联 `dist` 与 `src` artifact） |
@@ -257,11 +266,11 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
 web-agent/
 ├── src/main/java/com/mcc/webagent/
 │   ├── agent/          # AgentScope Harness：mode / sandbox / builder / tool / middleware / memory / event / model / context
-│   ├── channel/        # IM 入站长连接网关与工具：gateway（FeishuWsGateway、QqBotGatewayClient）/ router（ChannelCommandRouter）/ util（GroupSpeakerLabelUtils、PptOutlineFormatter）
+│   ├── channel/        # IM 入站长连接网关与路由：gateway（FeishuWsGateway、QqBotGatewayClient）/ router（ChannelCommandRouter、ChannelIntentRouter）/ util（GroupSpeakerLabelUtils、PptOutlineFormatter、ChannelContextFormatter）
 │   ├── common/         # constant / enums / exception / result / util（BeanCopyUtils、JwtUtils、ArtifactDownloadSignUtils、PasswordHashUtils、MailTemplateUtils 等）
 │   ├── config/         # WebAgentProperties、WebMvcConfig、AuthTokenInterceptor、AuditMetaObjectHandler、ExternalHttpClientConfig、AgentScopeConfig、MinioConfig、Jackson2Config、SiteLinkConfig、PgJsonbTypeHandler、AsyncConfig
 │   ├── controller/     # 10 个纯薄 REST 控制器（含 ChannelBindController）
-│   ├── manager/        # UserAccountManager、ChannelBindingManager、TurnPersistenceManager、PptDeckManager、PptCatalogManager、DocumentIngestManager、AgentStateManager、MinioObjectStorageManager
+│   ├── manager/        # UserAccountManager、ChannelBindingManager、ChannelTaskManager、TurnPersistenceManager、PptDeckManager、PptCatalogManager、DocumentIngestManager、AgentStateManager、MinioObjectStorageManager
 │   ├── mapper/         # MyBatis-Plus Mapper 接口
 │   ├── model/          # request / param / dto / po / vo
 │   ├── processor/      # 通用 Pipeline 责任链框架 + processor/ppt/*
@@ -297,7 +306,7 @@ web-agent/
 | **RBAC 权限控制** | 已完整建好 6 表并默认分配 `USER` / `ADMIN` 角色，`UserVO.roles` 已透传前端 | Phase 2 引入管理后台或计费套餐时，基于 `permissions` / `role_permissions` 增加注解/拦截器级细粒度鉴权 |
 | **更多登录方式** | 已上线 邮箱密码 / 邮箱验证码 / GitHub / QQ 互联；手机号登录暂缓（受国内个人开发者短信签名政策限制） | 后续按需评估阿里云「号码认证服务（短信认证）」+ 人机校验，或办理个体户后一次性解锁微信扫码 + 企业短信 |
 | **云端构建沙箱** | 当前单机 Docker DooD + `UserSandboxLock` 并发限制 | 流量增长后通过 `SandboxSpecFactory` 平滑切换至阿里云 AgentRun + NAS 弹性沙箱 |
-| **自动化验证** | 后端 `.\mvnw.cmd test` 212 用例 + 前端 Vitest 119 用例全部自动化通过 | 同步更新 `e2e-tests/` Playwright 端到端用例适配邮箱认证与 IM 绑定流程 |
+| **自动化验证** | 后端 `.\mvnw.cmd test` 236 用例 + 前端 Vitest 119 用例全部自动化通过 | 同步更新 `e2e-tests/` Playwright 端到端用例适配邮箱认证与 IM 绑定流程 |
 
 ---
 

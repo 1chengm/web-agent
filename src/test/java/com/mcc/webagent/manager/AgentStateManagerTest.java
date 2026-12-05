@@ -196,6 +196,48 @@ class AgentStateManagerTest {
         verify(stateStore).save(eq(groupKey), eq("chat-99"), eq("agent_state"), any(AgentState.class));
     }
 
+    @Test
+    void appendSummaryNoteShouldMaintainStrictUserAssistantAlternation() {
+        String groupKey = "group:qq_bot:g1";
+
+        // 场景 A：空状态追加后应写入 [USER, ASSISTANT] 两条严格交替消息
+        when(stateStore.get(groupKey, "chat-10", "agent_state", AgentState.class))
+                .thenReturn(Optional.empty());
+        manager.appendSummaryNote(groupKey, "chat-10", "产品Alice 已发布咖啡页 v1");
+
+        ArgumentCaptor<AgentState> emptyCaptor = ArgumentCaptor.forClass(AgentState.class);
+        verify(stateStore).save(eq(groupKey), eq("chat-10"), eq("agent_state"), emptyCaptor.capture());
+        List<Msg> emptyCtx = emptyCaptor.getValue().getContext();
+        assertThat(emptyCtx).hasSize(2);
+        assertThat(emptyCtx.get(0).getRole()).isEqualTo(MsgRole.USER);
+        assertThat(emptyCtx.get(0).getTextContent()).contains("[系统任务记录]").contains("产品Alice 已发布咖啡页 v1");
+        assertThat(emptyCtx.get(1).getRole()).isEqualTo(MsgRole.ASSISTANT);
+        assertThat(emptyCtx.get(1).getTextContent()).isNotBlank();
+
+        // 场景 B：已有 [USER, ASSISTANT] 与 summary 时，追加后为 4 条交替消息且不破坏原 summary
+        AgentState existing = AgentState.builder()
+                .userId(groupKey)
+                .sessionId("chat-11")
+                .summary("existing-summary")
+                .context(List.of(userMsg("第一问"), assistantMsg("第一答")))
+                .build();
+        when(stateStore.get(groupKey, "chat-11", "agent_state", AgentState.class))
+                .thenReturn(Optional.of(existing));
+
+        manager.appendSummaryNote(groupKey, "chat-11", "任务 #1 咖啡 PPT 已导出完成");
+
+        ArgumentCaptor<AgentState> existingCaptor = ArgumentCaptor.forClass(AgentState.class);
+        verify(stateStore).save(eq(groupKey), eq("chat-11"), eq("agent_state"), existingCaptor.capture());
+        AgentState saved = existingCaptor.getValue();
+        assertThat(saved.getSummary()).isEqualTo("existing-summary");
+        assertThat(saved.getContext()).hasSize(4);
+        assertThat(saved.getContext().get(0).getRole()).isEqualTo(MsgRole.USER);
+        assertThat(saved.getContext().get(1).getRole()).isEqualTo(MsgRole.ASSISTANT);
+        assertThat(saved.getContext().get(2).getRole()).isEqualTo(MsgRole.USER);
+        assertThat(saved.getContext().get(2).getTextContent()).contains("任务 #1 咖啡 PPT 已导出完成");
+        assertThat(saved.getContext().get(3).getRole()).isEqualTo(MsgRole.ASSISTANT);
+    }
+
     private static Msg userMsg(String text) {
         return Msg.builder().role(MsgRole.USER).textContent(text).build();
     }

@@ -37,6 +37,8 @@ public class AgentStateManager {
 
     private static final Logger logger = LoggerFactory.getLogger(AgentStateManager.class);
     static final String AGENT_STATE_KEY = "agent_state";
+    private static final String SUMMARY_NOTE_USER_PREFIX = "[系统任务记录] ";
+    private static final String SUMMARY_NOTE_ASSISTANT_ACK = "已同步记录上述任务进展，后续对话我将直接衔接该背景信息。";
 
     private final ObjectProvider<DistributedStore> distributedStoreProvider;
 
@@ -193,6 +195,44 @@ public class AgentStateManager {
         List<Msg> rebuilt = rebuildMessagesFromHistory(remainingMessages);
         String summary = currentOpt.map(AgentState::getSummary).orElse(null);
         saveState(stateStore, agentUserKey, sessionId, summary, rebuilt);
+    }
+
+    /**
+     * 向主干会话 {@link AgentState#getContext()} 追加一条分支任务里程碑记录：
+     * 严格以 {@code USER + ASSISTANT} 成对交替写入，兼容空上下文与末尾为 {@code ASSISTANT} 的场景，
+     * 彻底规避大模型 API 角色交替校验 400 报错；保留原有 {@code summary} 不被覆盖。
+     * <p>调用方须紧接着驱逐对应 {@code HarnessAgent} 的 JVM 内存状态缓存以立即生效。</p>
+     *
+     * @param agentUserKey AgentScope 隔离键（DM 为 userId 字符串，群聊为 {@code group:{channel}:{groupId}}）
+     * @param sessionId    主干会话 AgentScope sessionId
+     * @param summaryNote  精简里程碑摘要内容
+     */
+    public void appendSummaryNote(String agentUserKey, String sessionId, String summaryNote) {
+        if (agentUserKey == null || agentUserKey.isBlank()
+                || sessionId == null || sessionId.isBlank()
+                || summaryNote == null || summaryNote.isBlank()) {
+            return;
+        }
+        AgentStateStore stateStore = resolveStateStore();
+        if (stateStore == null) {
+            return;
+        }
+        Optional<AgentState> currentOpt = stateStore.get(agentUserKey, sessionId, AGENT_STATE_KEY, AgentState.class);
+        List<Msg> context = currentOpt
+                .map(AgentState::getContext)
+                .map(ArrayList::new)
+                .orElseGet(ArrayList::new);
+        String summary = currentOpt.map(AgentState::getSummary).orElse(null);
+
+        context.add(Msg.builder()
+                .role(MsgRole.USER)
+                .textContent(SUMMARY_NOTE_USER_PREFIX + summaryNote.trim())
+                .build());
+        context.add(Msg.builder()
+                .role(MsgRole.ASSISTANT)
+                .textContent(SUMMARY_NOTE_ASSISTANT_ACK)
+                .build());
+        saveState(stateStore, agentUserKey, sessionId, summary, context);
     }
 
     private AgentStateStore resolveStateStore() {

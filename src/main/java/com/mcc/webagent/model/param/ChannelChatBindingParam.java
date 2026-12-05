@@ -30,6 +30,8 @@ public class ChannelChatBindingParam {
 
     private Long activeConversationId;
 
+    private Long trunkConversationId;
+
     /**
      * 构造私聊（DM）窗口指针定位参数（用于换绑/解绑时物理清理旧 DM 指针）。
      */

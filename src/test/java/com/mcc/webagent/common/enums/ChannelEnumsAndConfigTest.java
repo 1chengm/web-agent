@@ -33,7 +33,13 @@ class ChannelEnumsAndConfigTest {
         assertEquals(ChannelChatScopeEnum.GROUP, ChannelChatScopeEnum.fromCode("group").orElseThrow());
         assertEquals(ChannelIdentityScopeEnum.UNIFIED, ChannelIdentityScopeEnum.fromCode("unified").orElseThrow());
         assertEquals(ChannelIdentityScopeEnum.GROUP_MEMBER, ChannelIdentityScopeEnum.fromCode("group_member").orElseThrow());
-        assertEquals(8, ChannelCommandActionEnum.values().length);
+        assertEquals(9, ChannelCommandActionEnum.values().length);
+        assertEquals(ChannelCommandActionEnum.LIST_TASKS, ChannelCommandActionEnum.valueOf("LIST_TASKS"));
+        assertEquals(ChannelTaskStatusEnum.OUTLINE_DRAFT, ChannelTaskStatusEnum.fromCode("OUTLINE_DRAFT").orElseThrow());
+        assertEquals(ChannelTaskStatusEnum.PUBLISHED, ChannelTaskStatusEnum.fromCode("published").orElseThrow());
+        assertEquals(ChannelIntentActionEnum.CONTINUE_TASK, ChannelIntentActionEnum.fromCode("continue_task").orElseThrow());
+        assertEquals(ChannelIntentActionEnum.CLARIFY, ChannelIntentActionEnum.fromCode("CLARIFY").orElseThrow());
+        assertEquals("router", ModelSlotEnum.ROUTER.getCode());
 
         assertEquals(20018, ErrorCodeEnum.CHANNEL_UNSUPPORTED.getCode());
         assertEquals(20019, ErrorCodeEnum.CHANNEL_BIND_CODE_INVALID.getCode());
@@ -52,6 +58,10 @@ class ChannelEnumsAndConfigTest {
                 RedisKeyConstant.buildChannelGroupPptLimitKey("2026120516", "qq_bot", "g1"));
         assertEquals("channel:group:web:2026120516:qq_bot:g1",
                 RedisKeyConstant.buildChannelGroupWebLimitKey("2026120516", "qq_bot", "g1"));
+        assertEquals("channel:clarify:qq_bot:app1:group:g1:u1",
+                RedisKeyConstant.buildChannelClarifyKey("qq_bot", "app1", "group", "g1", "u1"));
+        assertEquals("channel:trunk:pending:99",
+                RedisKeyConstant.buildChannelTrunkPendingNotesKey(99L));
 
         WebAgentProperties props = new WebAgentProperties();
         assertEquals("https://www.epsilon.beauty", props.getChannel().getPublicBaseUrl());
@@ -68,5 +78,16 @@ class ChannelEnumsAndConfigTest {
         assertEquals(3, props.getChannel().getGroupHourlyWebLimit());
         assertFalse(props.getChannel().getFeishu().isEnabled());
         assertFalse(props.getChannel().getQqBot().isEnabled());
+
+        assertTrue(props.getChannel().getRouter().isEnabled());
+        assertEquals("router", props.getChannel().getRouter().getModelSlot());
+        assertEquals(5, props.getChannel().getRouter().getTimeoutSeconds());
+        assertEquals(10, props.getChannel().getRouter().getTrunkInlineMessages());
+        assertEquals(3000, props.getChannel().getRouter().getTrunkInlineMaxChars());
+        assertEquals(4, props.getChannel().getRouter().getDeltaMaxMessages());
+        assertEquals(1200, props.getChannel().getRouter().getDeltaMaxChars());
+        assertEquals(5, props.getChannel().getRouter().getMaxRecentTasks());
+        assertEquals(120, props.getChannel().getRouter().getClarifyTtlSeconds());
+        assertEquals(15, props.getChannel().getRouter().getOutlineStickyMinutes());
     }
 }

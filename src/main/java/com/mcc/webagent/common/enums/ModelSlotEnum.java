@@ -26,7 +26,12 @@ public enum ModelSlotEnum {
     /**
      * PPT 大纲规划与逐页内容生成模型槽位。
      */
-    PPT("ppt");
+    PPT("ppt"),
+
+    /**
+     * IM 渠道 Slow Path 轻量意图分类路由模型槽位（非思考、低延迟、JSON 输出）。
+     */
+    ROUTER("router");
 
     private final String code;
 

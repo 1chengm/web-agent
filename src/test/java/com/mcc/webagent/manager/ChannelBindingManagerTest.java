@@ -170,4 +170,31 @@ class ChannelBindingManagerTest {
         assertEquals("7", webConv.resolveAgentUserKey());
         assertEquals(ChannelTypeEnum.WEB, webConv.resolveSourceChannel());
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldUpsertAndClearTrunkConversationPointerKeepingActiveCompat() {
+        when(chatBindingMapper.selectOne(any())).thenReturn(null);
+        ChannelConversationBindingPO created = manager.upsertTrunkBinding(ChannelChatBindingParam.builder()
+                .channelType(ChannelTypeEnum.QQ_BOT.getCode())
+                .appId("app1")
+                .chatScope(ChannelChatScopeEnum.GROUP.getCode())
+                .externalChatId("grp9")
+                .ownerUserId(900L)
+                .trunkConversationId(301L)
+                .build());
+        assertEquals(301L, created.getTrunkConversationId());
+        assertEquals(301L, created.getActiveConversationId());
+        verify(chatBindingMapper).insert(any(ChannelConversationBindingPO.class));
+
+        manager.clearTrunkConversation(88L);
+        ArgumentCaptor<LambdaUpdateWrapper<ChannelConversationBindingPO>> captor =
+                ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(chatBindingMapper).update(isNull(), captor.capture());
+        String sqlSet = captor.getValue().getSqlSet();
+        assertNotNull(sqlSet);
+        assertTrue(sqlSet.contains("trunk_conversation_id"));
+        assertTrue(sqlSet.contains("active_conversation_id"));
+        assertTrue(sqlSet.contains("updated_at"));
+    }
 }
