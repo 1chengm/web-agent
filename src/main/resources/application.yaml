@@ -154,7 +154,8 @@ webagent:
       endpoint: ${WEBAGENT_PPT_IMAGE_ENDPOINT:}
       api-key: ${WEBAGENT_PPT_IMAGE_API_KEY:}
       concurrency: ${WEBAGENT_PPT_IMAGE_CONCURRENCY:2}
-      timeout-seconds: ${WEBAGENT_PPT_IMAGE_TIMEOUT_SECONDS:90}
+      timeout-seconds: ${WEBAGENT_PPT_IMAGE_TIMEOUT_SECONDS:45}
+      stage-timeout-seconds: ${WEBAGENT_PPT_IMAGE_STAGE_TIMEOUT_SECONDS:180}
       stagger-delay-ms: ${WEBAGENT_PPT_IMAGE_STAGGER_DELAY_MS:1000}
       serial-compensation-enabled: ${WEBAGENT_PPT_IMAGE_SERIAL_COMPENSATION_ENABLED:true}
   channel:

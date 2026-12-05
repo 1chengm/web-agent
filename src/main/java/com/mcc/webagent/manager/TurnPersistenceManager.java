@@ -287,6 +287,22 @@ public class TurnPersistenceManager {
     }
 
     /**
+     * 查询指定会话当前处于 {@code RUNNING} 状态的最新活跃轮次（无活跃轮次返回 {@code null}）。
+     */
+    public ChatTurnPO findActiveTurnByConversation(Long conversationId) {
+        if (conversationId == null || conversationId <= 0L) {
+            return null;
+        }
+        List<ChatTurnPO> rows = turnMapper.selectList(
+                new LambdaQueryWrapper<ChatTurnPO>()
+                        .eq(ChatTurnPO::getConversationId, conversationId)
+                        .eq(ChatTurnPO::getStatus, TurnStatusEnum.RUNNING.getCode())
+                        .orderByDesc(ChatTurnPO::getId)
+                        .last("LIMIT 1"));
+        return (rows == null || rows.isEmpty()) ? null : rows.get(0);
+    }
+
+    /**
      * 写入新的运行中轮次记录并记录本轮执行前的 AgentState 上下文水位。
      */
     public ChatTurnPO insertRunningTurn(

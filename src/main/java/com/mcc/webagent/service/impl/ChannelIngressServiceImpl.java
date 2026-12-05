@@ -310,6 +310,7 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
     private void orchestrateWindowMessage(WindowContext ctx) {
         TrunkState trunkState = loadOrHealTrunkState(ctx);
         List<ChannelTaskPO> recentTasks = channelTaskManager.listRecentActiveTasks(ctx.window(), MAX_RECENT_TASKS);
+        List<ChannelTaskPO> enrichedTasks = deliveryHelper.enrichTasksWithLiveProgress(recentTasks);
 
         boolean unboundGroup = ctx.isGroup() && !ctx.boundUser();
         if (!unboundGroup && resolveClarifyReplyIfPending(ctx, trunkState, recentTasks)) {
@@ -327,7 +328,7 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
                 : List.of();
 
         ChannelRouteDecision decision = channelRouter.route(
-                rawText, ctx.scope(), allowLlmRouter, recentTasks, recentTrunkMsgs);
+                rawText, ctx.scope(), allowLlmRouter, enrichedTasks, recentTrunkMsgs);
 
         switch (decision.action()) {
             case BIND -> handleBindCommand(ctx.adapter(), ctx.inbound(), ctx.appId(), ctx.scope(), decision.argument());
@@ -336,7 +337,7 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
                     ctx.adapter(), ctx.inbound(), deliveryHelper.buildHelpText(ctx.scope()));
 
             case LIST_TASKS -> deliveryHelper.safeReplyText(
-                    ctx.adapter(), ctx.inbound(), ChannelContextFormatter.formatTaskListForUser(recentTasks));
+                    ctx.adapter(), ctx.inbound(), ChannelContextFormatter.formatTaskListForUser(enrichedTasks));
 
             case NEW_CHAT -> {
                 if (unboundGroup && ChannelTaskManager.hasAnyOutlineDraft(recentTasks)) {
@@ -395,7 +396,7 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
                 }
                 if (targetTask == null) {
                     if (checkGroupLimit(ctx, GroupLimitKind.CHAT)) {
-                        executeTrunkChat(ctx, trunkState, recentTasks, rawText);
+                        executeTrunkChat(ctx, trunkState, enrichedTasks, rawText);
                     }
                     return;
                 }
@@ -420,7 +421,16 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
                         ctx.ownerUserId(), recentTasks, decision.targetTaskSeq(), decision.argument());
             }
 
-            case CLARIFY -> handleClarifyDecision(ctx, recentTasks, rawText, decision);
+            case STOP_TASK -> {
+                if (unboundGroup) {
+                    deliveryHelper.replyGroupUnboundPermissionDenied(
+                            ctx.adapter(), ctx.inbound(), ctx.boundAccountDisabled(), "群聊任务停止", "停止任务");
+                    return;
+                }
+                handleStopTaskCommand(ctx, recentTasks, decision.targetTaskSeq(), decision.argument());
+            }
+
+            case CLARIFY -> handleClarifyDecision(ctx, enrichedTasks, rawText, decision);
 
             case DIRECT_CHAT -> {
                 if (unboundGroup && !properties.getChannel().isAllowUnboundGroupChat()) {
@@ -430,7 +440,7 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
                     return;
                 }
                 if (checkGroupLimit(ctx, GroupLimitKind.CHAT)) {
-                    executeTrunkChat(ctx, trunkState, recentTasks, rawText);
+                    executeTrunkChat(ctx, trunkState, enrichedTasks, rawText);
                 }
             }
         }
@@ -519,9 +529,13 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
             latestTrunkMsgId = turnPersistenceManager.findLatestMessageId(trunkConvId);
         }
 
+        String continueSummary = AgentModeEnum.WEB_APP.matches(task.getMode())
+                ? "正在继续构建/修改网页应用…"
+                : "正在继续生成/修改 PPT…";
         channelTaskManager.updateTaskProgress(ChannelTaskUpdateParam.builder()
                 .taskId(task.getId())
                 .status(ChannelTaskStatusEnum.RUNNING.getCode())
+                .latestSummary(continueSummary)
                 .lastTrunkMsgId(latestTrunkMsgId)
                 .build());
 
@@ -605,6 +619,10 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
                     ctx.adapter(), ctx.inbound(), ctx.isGroup(), ctx.ownerUserId(), targetTask);
             return true;
         }
+        if (state.originalAction() == ChannelRouteActionEnum.STOP_TASK) {
+            stopChannelTask(ctx, targetTask);
+            return true;
+        }
 
         AgentModeEnum taskMode = AgentModeEnum.fromCode(targetTask.getMode()).orElse(AgentModeEnum.PPT);
         if (!checkGroupLimitForMode(ctx, taskMode)) {
@@ -640,14 +658,94 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
             return;
         }
 
-        ChannelRouteActionEnum originalAction = decision.clarifyAction() == ChannelRouteActionEnum.PUBLISH_WEB_APP
-                ? ChannelRouteActionEnum.PUBLISH_WEB_APP
+        ChannelRouteActionEnum originalAction = (decision.clarifyAction() == ChannelRouteActionEnum.PUBLISH_WEB_APP
+                || decision.clarifyAction() == ChannelRouteActionEnum.STOP_TASK)
+                ? decision.clarifyAction()
                 : ChannelRouteActionEnum.CONTINUE_TASK;
         clarifyCache.put(
                 buildClarifyKey(ctx),
                 new PendingClarifyState(originalText, originalAction, candidates),
                 CLARIFY_TTL_MS);
         deliveryHelper.replyClarifyOptions(ctx.adapter(), ctx.inbound(), decision.clarifyQuestion(), candidateTasks);
+    }
+
+    private void handleStopTaskCommand(
+            WindowContext ctx,
+            List<ChannelTaskPO> recentTasks,
+            Integer explicitSeq,
+            String rawArg) {
+        if (explicitSeq == null && StringUtils.hasText(rawArg)) {
+            deliveryHelper.safeReplyText(ctx.adapter(), ctx.inbound(),
+                    "参数格式有误，请发送 /stop（停止运行中的任务）或 /stop #编号。");
+            return;
+        }
+        if (explicitSeq != null) {
+            ChannelTaskPO explicitTask = deliveryHelper.findTaskBySeq(ctx.window(), recentTasks, explicitSeq);
+            if (explicitTask == null) {
+                deliveryHelper.safeReplyText(ctx.adapter(), ctx.inbound(),
+                        "未找到编号为 #" + explicitSeq + " 的任务，请发送 /tasks 查看任务列表。");
+                return;
+            }
+            stopChannelTask(ctx, explicitTask);
+            return;
+        }
+
+        List<ChannelTaskPO> runningTasks = recentTasks == null ? List.of() : recentTasks.stream()
+                .filter(t -> t != null && !Boolean.TRUE.equals(t.getArchived())
+                        && ChannelTaskStatusEnum.RUNNING.matches(t.getStatus()))
+                .toList();
+        if (runningTasks.isEmpty()) {
+            deliveryHelper.safeReplyText(ctx.adapter(), ctx.inbound(), "当前没有正在运行中的任务。");
+            return;
+        }
+        if (runningTasks.size() == 1) {
+            stopChannelTask(ctx, runningTasks.get(0));
+            return;
+        }
+        List<Integer> runningSeqs = runningTasks.stream()
+                .map(ChannelTaskPO::getTaskSeq)
+                .filter(s -> s != null && s > 0)
+                .sorted()
+                .toList();
+        clarifyCache.put(
+                buildClarifyKey(ctx),
+                new PendingClarifyState("/stop", ChannelRouteActionEnum.STOP_TASK, runningSeqs),
+                CLARIFY_TTL_MS);
+        deliveryHelper.replyClarifyOptions(
+                ctx.adapter(), ctx.inbound(), "当前有多个正在运行中的任务，请问你要停止哪一个？", runningTasks);
+    }
+
+    private void stopChannelTask(WindowContext ctx, ChannelTaskPO targetTask) {
+        boolean stoppedActive = false;
+        try {
+            stoppedActive = turnService.stopActiveTurnByConversation(
+                    ctx.ownerUserId(), targetTask.getConversationId());
+        } catch (BusinessException be) {
+            log.warn("停止任务活跃轮次返回业务异常（将继续收敛任务状态）：taskSeq={}, convId={}, error={}",
+                    targetTask.getTaskSeq(), targetTask.getConversationId(), be.getMessage());
+        }
+        boolean wasRunning = ChannelTaskStatusEnum.RUNNING.matches(targetTask.getStatus());
+        if (stoppedActive || wasRunning) {
+            channelTaskManager.updateTaskProgress(ChannelTaskUpdateParam.builder()
+                    .taskId(targetTask.getId())
+                    .status(ChannelTaskStatusEnum.STOPPED.getCode())
+                    .latestSummary("已手动停止任务")
+                    .build());
+        }
+        String title = ChannelTaskDeliveryHelper.resolveTaskDisplayTitle(targetTask, null, "未命名任务");
+        log.info("IM 手动停止任务处理完成：channel={}, taskSeq={}, convId={}, stoppedActive={}, wasRunning={}",
+                ctx.window().getChannelType(), targetTask.getTaskSeq(), targetTask.getConversationId(),
+                stoppedActive, wasRunning);
+        if (stoppedActive) {
+            deliveryHelper.safeReplyText(ctx.adapter(), ctx.inbound(),
+                    "已停止任务 #" + targetTask.getTaskSeq() + "《" + title + "》并释放后台资源。");
+        } else if (wasRunning) {
+            deliveryHelper.safeReplyText(ctx.adapter(), ctx.inbound(),
+                    "任务 #" + targetTask.getTaskSeq() + "《" + title + "》已无活跃进程，已将其状态收敛为「已停止」。");
+        } else {
+            deliveryHelper.safeReplyText(ctx.adapter(), ctx.inbound(),
+                    "任务 #" + targetTask.getTaskSeq() + "《" + title + "》当前未在运行中。");
+        }
     }
 
     private TrunkState loadOrHealTrunkState(WindowContext ctx) {

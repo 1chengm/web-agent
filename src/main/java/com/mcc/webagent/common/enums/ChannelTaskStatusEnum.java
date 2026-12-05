@@ -37,6 +37,11 @@ public enum ChannelTaskStatusEnum {
     PUBLISHED("PUBLISHED", "已发布"),
 
     /**
+     * 任务已手动停止。
+     */
+    STOPPED("STOPPED", "已停止"),
+
+    /**
      * 任务执行失败。
      */
     FAILED("FAILED", "执行失败");

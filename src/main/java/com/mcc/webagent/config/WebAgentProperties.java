@@ -284,7 +284,8 @@ public class WebAgentProperties {
             private String endpoint = "";
             private String apiKey = "";
             private int concurrency = 2;
-            private int timeoutSeconds = 90;
+            private int timeoutSeconds = 45;
+            private int stageTimeoutSeconds = 180;
             private long staggerDelayMs = 1000L;
             private boolean serialCompensationEnabled = true;
         }

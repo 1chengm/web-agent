@@ -35,6 +35,9 @@ public enum ChannelRouteActionEnum {
     /** 发布网页应用并回传公开链接（{@code /publish [#seq]}、{@code #seq 发布} 或 LLM 指定） */
     PUBLISH_WEB_APP("PUBLISH_WEB_APP"),
 
+    /** 打断/停止正在运行中的任务（{@code /stop [#seq]}、{@code #seq 停止} 或 LLM 指定） */
+    STOP_TASK("STOP_TASK"),
+
     /** 存在多个同类型候选任务且指代含糊，需向用户简短反问确认 */
     CLARIFY("CLARIFY"),
 

@@ -252,6 +252,71 @@ class ChannelRouterTest {
     }
 
     @Test
+    void stopCommandsLeadingSeqStopAndLlmStopGuardrailsShouldWorkCleanly() {
+        ChannelTaskPO pptRunning = task(1, AgentModeEnum.PPT, "品牌发布会", ChannelTaskStatusEnum.RUNNING);
+        ChannelTaskPO webRunning = task(2, AgentModeEnum.WEB_APP, "咖啡店官网", ChannelTaskStatusEnum.RUNNING);
+        ChannelTaskPO readyTask = task(3, AgentModeEnum.PPT, "季度复盘", ChannelTaskStatusEnum.READY);
+        List<ChannelTaskPO> twoRunning = List.of(pptRunning, webRunning, readyTask);
+
+        // 1. 0ms 扁平 /stop 指令
+        ChannelRouteDecision stopDefault = router.route("/stop", ChannelChatScopeEnum.DM, true, twoRunning, List.of());
+        assertEquals(ChannelRouteActionEnum.STOP_TASK, stopDefault.action());
+        assertNull(stopDefault.targetTaskSeq());
+
+        ChannelRouteDecision stopHash = router.route("/stop #1", ChannelChatScopeEnum.DM, true, twoRunning, List.of());
+        assertEquals(ChannelRouteActionEnum.STOP_TASK, stopHash.action());
+        assertEquals(1, stopHash.targetTaskSeq());
+
+        ChannelRouteDecision stopBare = router.route("/stop 2", ChannelChatScopeEnum.DM, true, twoRunning, List.of());
+        assertEquals(ChannelRouteActionEnum.STOP_TASK, stopBare.action());
+        assertEquals(2, stopBare.targetTaskSeq());
+
+        // 2. 0ms 行首 #seq 短停止意图（不误触发 CONTINUE_TASK），但包含编辑词时仍走 CONTINUE_TASK
+        ChannelRouteDecision hashStop = router.route("#1 关掉", ChannelChatScopeEnum.DM, true, twoRunning, List.of());
+        assertEquals(ChannelRouteActionEnum.STOP_TASK, hashStop.action());
+        assertEquals(1, hashStop.targetTaskSeq());
+
+        ChannelRouteDecision hashCancel = router.route("#2 暂停", ChannelChatScopeEnum.DM, true, twoRunning, List.of());
+        assertEquals(ChannelRouteActionEnum.STOP_TASK, hashCancel.action());
+        assertEquals(2, hashCancel.targetTaskSeq());
+
+        ChannelRouteDecision hashEditCloseBtn = router.route("#2 改关闭按钮", ChannelChatScopeEnum.DM, true, twoRunning, List.of());
+        assertEquals(ChannelRouteActionEnum.CONTINUE_TASK, hashEditCloseBtn.action());
+        assertEquals(2, hashEditCloseBtn.targetTaskSeq());
+
+        verifyNoInteractions(mockModel);
+
+        // 3. LLM STOP_TASK：指明存在编号直接命中；未指明编号时 1 个 RUNNING 自动命中，≥2 个 RUNNING 降级 CLARIFY(STOP_TASK)，0 个 RUNNING 返回 STOP_TASK(null)
+        stubModelJson("{\"action\":\"STOP_TASK\",\"targetTaskSeq\":1,\"confidence\":\"high\"}");
+        ChannelRouteDecision llmStop1 = router.route("我已经确认了，把任务1关掉", ChannelChatScopeEnum.DM, true, twoRunning, List.of());
+        assertEquals(ChannelRouteActionEnum.STOP_TASK, llmStop1.action());
+        assertEquals(1, llmStop1.targetTaskSeq());
+
+        stubModelJson("{\"action\":\"STOP_TASK\",\"targetTaskSeq\":null,\"confidence\":\"high\"}");
+        ChannelRouteDecision llmStopSingle = router.route("别做了停掉吧", ChannelChatScopeEnum.DM, true, List.of(pptRunning, readyTask), List.of());
+        assertEquals(ChannelRouteActionEnum.STOP_TASK, llmStopSingle.action());
+        assertEquals(1, llmStopSingle.targetTaskSeq());
+
+        stubModelJson("{\"action\":\"STOP_TASK\",\"targetTaskSeq\":null,\"confidence\":\"high\"}");
+        ChannelRouteDecision llmStopMulti = router.route("帮我停一下", ChannelChatScopeEnum.DM, true, twoRunning, List.of());
+        assertEquals(ChannelRouteActionEnum.CLARIFY, llmStopMulti.action());
+        assertEquals(List.of(1, 2), llmStopMulti.clarifyCandidates());
+        assertEquals(ChannelRouteActionEnum.STOP_TASK, llmStopMulti.clarifyAction());
+
+        stubModelJson("{\"action\":\"STOP_TASK\",\"targetTaskSeq\":null,\"confidence\":\"high\"}");
+        ChannelRouteDecision llmStopNone = router.route("停掉任务", ChannelChatScopeEnum.DM, true, List.of(readyTask), List.of());
+        assertEquals(ChannelRouteActionEnum.STOP_TASK, llmStopNone.action());
+        assertNull(llmStopNone.targetTaskSeq());
+
+        // 4. 进度查询直通 DIRECT_CHAT（并校验提示词中显式包含 STOP_TASK 与进度查询规则）
+        stubModelJson("{\"action\":\"DIRECT_CHAT\",\"targetTaskSeq\":null,\"confidence\":\"high\"}");
+        ChannelRouteDecision progressQuery = router.route("PPT 做到哪了怎么还没好？", ChannelChatScopeEnum.DM, true, twoRunning, List.of());
+        assertEquals(ChannelRouteActionEnum.DIRECT_CHAT, progressQuery.action());
+        assertTrue(AgentPromptConstant.CHANNEL_ROUTER_SYSTEM_PROMPT.contains("STOP_TASK"));
+        assertTrue(AgentPromptConstant.CHANNEL_ROUTER_SYSTEM_PROMPT.contains("进度查询直通主干"));
+    }
+
+    @Test
     void matchClarifyCandidateShouldSupportSeqAndUniqueTitleKeyword() {
         List<ChannelTaskPO> tasks = List.of(
                 task(1, AgentModeEnum.PPT, "咖啡品牌发布会", ChannelTaskStatusEnum.READY),

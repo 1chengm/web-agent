@@ -22,7 +22,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -97,6 +102,73 @@ class PptImageResolveProcessorTest {
         assertThat(attemptsByPrompt.get("prompt-1").get()).isEqualTo(1);
         assertThat(attemptsByPrompt.get("prompt-2").get()).isEqualTo(2);
         assertThat(attemptsByPrompt.get("prompt-3").get()).isEqualTo(2);
+        // 每张图落 MinIO 后均即时锁内增量落库 checkpoint，防并发读覆盖消失
+        verify(deckManager, atLeast(3)).saveSlidesCheckpoint(eq(deck), anyList());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void stageTimeoutBudgetGracefullySkipsSlowRemainingImagesWithoutBlockingExport() {
+        PptDeckManager deckManager = mock(PptDeckManager.class);
+        ObjectStorageManager storageManager = mock(ObjectStorageManager.class);
+        ObjectProvider<ObjectStorageManager> storageProvider = mock(ObjectProvider.class);
+        when(storageProvider.getIfAvailable()).thenReturn(storageManager);
+
+        WebAgentProperties props = new WebAgentProperties();
+        props.getPpt().getImage().setEnabled(true);
+        props.getPpt().getImage().setProvider("slow");
+        props.getPpt().getImage().setConcurrency(2);
+        props.getPpt().getImage().setStaggerDelayMs(0L);
+        props.getPpt().getImage().setStageTimeoutSeconds(1);
+        props.getPpt().getImage().setSerialCompensationEnabled(true);
+
+        PptImageStrategy slowStrategy = new PptImageStrategy() {
+            @Override
+            public String getCode() {
+                return "slow";
+            }
+
+            @Override
+            public Optional<ImageAsset> generate(ImagePromptContext ctx, PptThemeDTO theme, double widthPt, double heightPt) {
+                if ("fast".equals(ctx.imagePrompt())) {
+                    return Optional.of(new ImageAsset(new byte[]{9, 8, 7}, "image/png", ctx.imageCaption()));
+                }
+                try {
+                    Thread.sleep(5_000L);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                }
+                return Optional.empty();
+            }
+        };
+
+        PptImageStrategyExecutor executor = new PptImageStrategyExecutor(List.of(slowStrategy), props);
+        PptImageResolveProcessor processor = new PptImageResolveProcessor(deckManager, executor, storageProvider, props);
+
+        PptDeckPO deck = new PptDeckPO();
+        deck.setId(43L);
+        deck.setUserId(7L);
+        deck.setTitle("总预算截止测试");
+        deck.setThemeId("editorial");
+        deck.setStatus(PptDeckStatusEnum.RUNNING.getCode());
+
+        List<PptSlideDTO> slides = List.of(
+                slideWithImage(1, "img1", "快图", "fast"),
+                slideWithImage(2, "img2", "慢图", "hang"));
+
+        PptPipelineContext ctx = PptPipelineContext.forDeckGenerate(
+                deck, null, null, null, new AtomicBoolean(false));
+        ctx.setSlides(slides);
+
+        long t0 = System.currentTimeMillis();
+        PptStageOutcome outcome = processor.process(ctx);
+        long costMs = System.currentTimeMillis() - t0;
+
+        assertThat(outcome.isShortCircuit()).isFalse();
+        assertThat(costMs).isLessThan(3_500L);
+        assertThat(ctx.getResolvedImages()).containsOnlyKeys("1:img1");
+        assertThat(slides.get(0).getBlocks().get(0).getImageUrl()).isNotBlank();
+        assertThat(slides.get(1).getBlocks().get(0).getImageUrl()).isNull();
     }
 
     private static PptSlideDTO slideWithImage(int pageIndex, String blockId, String caption, String prompt) {

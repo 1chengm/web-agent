@@ -1,8 +1,10 @@
 package com.mcc.webagent.rpc.http;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mcc.webagent.common.enums.ChannelChatScopeEnum;
 import com.mcc.webagent.config.ExternalHttpClientConfig;
 import com.mcc.webagent.config.WebAgentProperties;
+import com.mcc.webagent.model.param.QqSendMessageParam;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.retry.RetryTemplate;
 
@@ -89,5 +91,41 @@ class QqBotHttpClientTest {
         assertFalse(QqBotHttpClient.isPublicHttpsUrl("https://localhost:8080/a.pptx"));
         assertFalse(QqBotHttpClient.isPublicHttpsUrl("https://127.0.0.1/a.pptx"));
         assertFalse(QqBotHttpClient.isPublicHttpsUrl(""));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void sendMessageShouldFallbackToProactiveMessageWhenPassiveMsgIdExpires() throws Exception {
+        WebAgentProperties props = new WebAgentProperties();
+        props.getChannel().getQqBot().setAppId("app_1");
+        props.getChannel().getQqBot().setClientSecret("sec_1");
+
+        HttpClient mockHttp = mock(HttpClient.class);
+        HttpResponse<String> tokenResp = mock(HttpResponse.class);
+        when(tokenResp.statusCode()).thenReturn(200);
+        when(tokenResp.body()).thenReturn("{\"access_token\":\"tok-1\",\"expires_in\":7200}");
+
+        HttpResponse<String> expired400 = mock(HttpResponse.class);
+        when(expired400.statusCode()).thenReturn(400);
+        when(expired400.body()).thenReturn("{\"code\":304023,\"message\":\"msg_id expired\"}");
+
+        HttpResponse<String> proactiveOk = mock(HttpResponse.class);
+        when(proactiveOk.statusCode()).thenReturn(200);
+        when(proactiveOk.body()).thenReturn("{\"id\":\"proactive_msg_1\"}");
+
+        when(mockHttp.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+                .thenReturn(tokenResp, expired400, proactiveOk);
+
+        QqBotHttpClient client = new QqBotHttpClient(props, mockHttp, objectMapper, retryTemplate);
+        String sentId = client.sendMessage(QqSendMessageParam.builder()
+                .chatScope(ChannelChatScopeEnum.DM)
+                .targetId("u_openid_1")
+                .msgType(0)
+                .content("PPT 已生成完毕")
+                .msgId("expired_msg_id_1")
+                .build());
+
+        assertEquals("proactive_msg_1", sentId);
+        verify(mockHttp, times(3)).send(any(HttpRequest.class), any());
     }
 }

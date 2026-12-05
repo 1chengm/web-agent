@@ -45,6 +45,7 @@ import com.mcc.webagent.model.po.ChannelConversationBindingPO;
 import com.mcc.webagent.model.po.ChannelTaskPO;
 import com.mcc.webagent.model.po.ChannelUserIdentityPO;
 import com.mcc.webagent.model.po.ChatMessagePO;
+import com.mcc.webagent.model.po.ChatTurnPO;
 import com.mcc.webagent.model.po.PptDeckPO;
 import com.mcc.webagent.model.po.UserPO;
 import com.mcc.webagent.model.vo.PublishResultVO;
@@ -480,6 +481,7 @@ class ChannelIngressServiceImplTest {
         verify(channelTaskManager).updateTaskProgress(argThat(u ->
                 Long.valueOf(coffeeTask.getId()).equals(u.getTaskId())
                         && ChannelTaskStatusEnum.RUNNING.getCode().equals(u.getStatus())
+                        && u.getLatestSummary() != null && u.getLatestSummary().contains("继续生成/修改 PPT")
                         && Long.valueOf(16L).equals(u.getLastTrunkMsgId())));
 
         ArgumentCaptor<InternalSubmitTurnParam> contCaptor = ArgumentCaptor.forClass(InternalSubmitTurnParam.class);
@@ -1661,5 +1663,169 @@ class ChannelIngressServiceImplTest {
         deck.setStage(stage.getCode());
         deck.setOutlineJson(outline);
         return deck;
+    }
+
+    @Test
+    void stopCommandAndPptLiveProgressEnrichment() {
+        ChannelUserIdentityPO dmIdentity = new ChannelUserIdentityPO();
+        dmIdentity.setUserId(18L);
+        when(channelBindingManager.findActiveIdentity(any())).thenReturn(dmIdentity);
+        when(channelBindingManager.findChatBinding(any())).thenReturn(null);
+
+        // 1. 关键阶段进度：PPT 任务处于 IMAGES 阶段展示「配图生成中」，WEB_APP 任务沿用 latest_summary
+        ChannelTaskPO runningPpt = taskPo(1, AgentModeEnum.PPT, 801L, "春季发布会", ChannelTaskStatusEnum.RUNNING, 0L);
+        ChannelTaskPO runningWeb = taskPo(2, AgentModeEnum.WEB_APP, 802L, "咖啡报名页", ChannelTaskStatusEnum.RUNNING, 0L);
+        runningWeb.setLatestSummary("正在后台构建网页应用…");
+        when(channelTaskManager.listRecentActiveTasks(any(), anyInt())).thenReturn(List.of(runningPpt, runningWeb));
+
+        PptDeckPO imgDeck = sampleDeck(801L, 71L, PptDeckStatusEnum.RUNNING, PptStageEnum.IMAGES);
+        when(pptDeckManager.findByConversationId(801L)).thenReturn(imgDeck);
+
+        ingressService.handleInbound(ChannelInboundMessageDTO.builder()
+                .channelType(ChannelTypeEnum.QQ_BOT)
+                .appId("qq_app_1")
+                .chatScope(ChannelChatScopeEnum.DM)
+                .eventId("evt_dm_tasks_live")
+                .messageId("msg_live1")
+                .externalChatId("u_alice")
+                .externalUserId("u_alice")
+                .textContent("/tasks")
+                .build());
+
+        ArgumentCaptor<ChannelOutboundReplyDTO> tasksReply = ArgumentCaptor.forClass(ChannelOutboundReplyDTO.class);
+        verify(qqStrategy).sendTextReply(tasksReply.capture());
+        assertTrue(tasksReply.getValue().getText().contains("配图生成中"));
+        assertTrue(tasksReply.getValue().getText().contains("正在后台构建网页应用…"));
+
+        // 2. /stop #1 中断活跃轮次并将任务状态收敛为 STOPPED
+        clearInvocations(qqStrategy, channelTaskManager);
+        when(turnService.stopActiveTurnByConversation(18L, 801L)).thenReturn(true);
+        ingressService.handleInbound(ChannelInboundMessageDTO.builder()
+                .channelType(ChannelTypeEnum.QQ_BOT)
+                .appId("qq_app_1")
+                .chatScope(ChannelChatScopeEnum.DM)
+                .eventId("evt_stop_1")
+                .messageId("msg_stop1")
+                .externalChatId("u_alice")
+                .externalUserId("u_alice")
+                .textContent("/stop #1")
+                .build());
+
+        verify(turnService).stopActiveTurnByConversation(18L, 801L);
+        verify(channelTaskManager).updateTaskProgress(argThat(u ->
+                Long.valueOf(runningPpt.getId()).equals(u.getTaskId())
+                        && ChannelTaskStatusEnum.STOPPED.getCode().equals(u.getStatus())
+                        && "已手动停止任务".equals(u.getLatestSummary())));
+        verify(qqStrategy).sendTextReply(argThat(r -> r.getText().contains("已停止任务 #1")));
+
+        // 3. 多任务运行中发 /stop → 触发 CLARIFY(STOP_TASK)，回复 "#2" 立即停止 #2（即使活跃轮次已结束也收敛僵死 RUNNING）
+        clearInvocations(qqStrategy, channelTaskManager, turnService);
+        when(turnService.stopActiveTurnByConversation(18L, 802L)).thenReturn(false);
+        ingressService.handleInbound(ChannelInboundMessageDTO.builder()
+                .channelType(ChannelTypeEnum.QQ_BOT)
+                .appId("qq_app_1")
+                .chatScope(ChannelChatScopeEnum.DM)
+                .eventId("evt_stop_ambig")
+                .messageId("msg_stop_ambig")
+                .externalChatId("u_alice")
+                .externalUserId("u_alice")
+                .textContent("/stop")
+                .build());
+        verify(qqStrategy).sendTextReply(argThat(r -> r.getText().contains("停止哪一个")));
+
+        clearInvocations(qqStrategy);
+        ingressService.handleInbound(ChannelInboundMessageDTO.builder()
+                .channelType(ChannelTypeEnum.QQ_BOT)
+                .appId("qq_app_1")
+                .chatScope(ChannelChatScopeEnum.DM)
+                .eventId("evt_stop_clarify_ans")
+                .messageId("msg_stop_ans")
+                .externalChatId("u_alice")
+                .externalUserId("u_alice")
+                .textContent("#2")
+                .build());
+        verify(turnService).stopActiveTurnByConversation(18L, 802L);
+        verify(channelTaskManager).updateTaskProgress(argThat(u ->
+                Long.valueOf(runningWeb.getId()).equals(u.getTaskId())
+                        && ChannelTaskStatusEnum.STOPPED.getCode().equals(u.getStatus())));
+        verify(qqStrategy).sendTextReply(argThat(r -> r.getText().contains("收敛为「已停止」")));
+
+        // 4. 未绑定群友发 /stop 被拦截引导 /bind
+        clearInvocations(qqStrategy);
+        when(channelBindingManager.findActiveIdentityForGroup(any())).thenReturn(null);
+        ingressService.handleInbound(ChannelInboundMessageDTO.builder()
+                .channelType(ChannelTypeEnum.QQ_BOT)
+                .appId("qq_app_1")
+                .chatScope(ChannelChatScopeEnum.GROUP)
+                .eventId("evt_grp_unbound_stop")
+                .messageId("msg_gus")
+                .externalChatId("grp9")
+                .externalGroupId("grp9")
+                .externalUserId("m_guest")
+                .textContent("/stop #1")
+                .build());
+        verify(qqStrategy).sendTextReply(argThat(r -> r.getText().contains("/bind")));
+    }
+
+    @Test
+    void turnServiceStopsActiveTurnByConversation() {
+        com.mcc.webagent.agent.mode.AgentModeRegistry modeRegistry = mock(com.mcc.webagent.agent.mode.AgentModeRegistry.class);
+        com.mcc.webagent.agent.mode.AgentModeHandler webHandler = mock(com.mcc.webagent.agent.mode.AgentModeHandler.class);
+        com.mcc.webagent.agent.model.ModelFactory localModelFactory = mock(com.mcc.webagent.agent.model.ModelFactory.class);
+        com.mcc.webagent.service.TurnEventService localTurnEventService = mock(com.mcc.webagent.service.TurnEventService.class);
+        TurnPersistenceManager localPersistence = mock(TurnPersistenceManager.class);
+        AgentStateManager localAgentState = mock(AgentStateManager.class);
+        java.util.concurrent.ExecutorService manualExecutor = mock(java.util.concurrent.ExecutorService.class);
+
+        when(modeRegistry.requireHandler(AgentModeEnum.WEB_APP)).thenReturn(webHandler);
+        when(localModelFactory.hasSlot(com.mcc.webagent.common.enums.ModelSlotEnum.CHAT)).thenReturn(true);
+        when(localModelFactory.getModelName(com.mcc.webagent.common.enums.ModelSlotEnum.CHAT)).thenReturn("qwen-plus");
+
+        ConversationDTO conv = dmConv(950L, 18L, AgentModeEnum.WEB_APP);
+        when(conversationService.findOwnedConversation(18L, 950L)).thenReturn(conv);
+        SiteDTO site = new SiteDTO();
+        site.setId(66L);
+        when(siteService.findByConversationId(950L)).thenReturn(site);
+
+        ChatTurnPO turnPO = new ChatTurnPO();
+        turnPO.setId(6001L);
+        turnPO.setConversationId(950L);
+        turnPO.setUserId(18L);
+        turnPO.setStatus(TurnStatusEnum.RUNNING.getCode());
+        when(localPersistence.insertRunningTurn(eq(950L), eq(18L), eq(AgentModeEnum.WEB_APP), anyString(), anyInt()))
+                .thenReturn(turnPO);
+        when(localPersistence.findOwnedTurnById(18L, 6001L)).thenReturn(turnPO);
+        when(localTurnEventService.publish(eq(6001L), any(), any())).thenReturn(1);
+
+        java.util.concurrent.atomic.AtomicReference<Runnable> submittedTask = new java.util.concurrent.atomic.AtomicReference<>();
+        doAnswer(inv -> {
+            submittedTask.set(inv.getArgument(0));
+            return null;
+        }).when(manualExecutor).submit(any(Runnable.class));
+
+        java.util.concurrent.atomic.AtomicBoolean handleInterrupted = new java.util.concurrent.atomic.AtomicBoolean(false);
+
+        TurnServiceImpl localTurnService = new TurnServiceImpl(
+                properties, conversationService, siteService, modeRegistry, localModelFactory,
+                localTurnEventService, localPersistence, localAgentState, null, manualExecutor);
+
+        doAnswer(inv -> {
+            java.util.function.Consumer<com.mcc.webagent.agent.context.TurnExecutionHandle> onHandle = inv.getArgument(1);
+            onHandle.accept(() -> handleInterrupted.set(true));
+            assertTrue(localTurnService.stopActiveTurnByConversation(18L, 950L));
+            return null;
+        }).when(webHandler).execute(any(), any());
+
+        localTurnService.submitInternalTurn(InternalSubmitTurnParam.builder()
+                .userId(18L)
+                .conversationId(950L)
+                .content("做一个博客")
+                .build());
+
+        assertNotNull(submittedTask.get());
+        submittedTask.get().run();
+
+        assertTrue(handleInterrupted.get(), "stopActiveTurnByConversation 应触发底层句柄中断");
+        assertFalse(localTurnService.stopActiveTurnByConversation(18L, 9999L));
     }
 }

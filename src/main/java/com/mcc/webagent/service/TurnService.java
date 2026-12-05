@@ -27,4 +27,9 @@ public interface TurnService {
     SseEmitter subscribeEvents(Long userId, Long turnId, String lastEventIdHeader, String afterQuery);
 
     StopTurnVO stopTurn(Long userId, Long turnId);
+
+    /**
+     * 按会话 ID 中断当前处于 {@code RUNNING} 状态的活跃轮次（释放沙箱锁与容器）；无活跃轮次返回 {@code false}。
+     */
+    boolean stopActiveTurnByConversation(Long userId, Long conversationId);
 }

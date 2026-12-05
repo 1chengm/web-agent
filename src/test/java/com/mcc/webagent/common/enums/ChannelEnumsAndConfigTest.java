@@ -33,12 +33,14 @@ class ChannelEnumsAndConfigTest {
         assertEquals(ChannelChatScopeEnum.GROUP, ChannelChatScopeEnum.fromCode("group").orElseThrow());
         assertEquals(ChannelIdentityScopeEnum.UNIFIED, ChannelIdentityScopeEnum.fromCode("unified").orElseThrow());
         assertEquals(ChannelIdentityScopeEnum.GROUP_MEMBER, ChannelIdentityScopeEnum.fromCode("group_member").orElseThrow());
-        assertEquals(10, ChannelRouteActionEnum.values().length);
+        assertEquals(11, ChannelRouteActionEnum.values().length);
         assertEquals(ChannelRouteActionEnum.LIST_TASKS, ChannelRouteActionEnum.valueOf("LIST_TASKS"));
+        assertEquals(ChannelRouteActionEnum.STOP_TASK, ChannelRouteActionEnum.fromCode("stop_task").orElseThrow());
         assertEquals(ChannelRouteActionEnum.CONTINUE_TASK, ChannelRouteActionEnum.fromCode("continue_task").orElseThrow());
         assertEquals(ChannelRouteActionEnum.CLARIFY, ChannelRouteActionEnum.fromCode("CLARIFY").orElseThrow());
         assertEquals(ChannelTaskStatusEnum.OUTLINE_DRAFT, ChannelTaskStatusEnum.fromCode("OUTLINE_DRAFT").orElseThrow());
         assertEquals(ChannelTaskStatusEnum.PUBLISHED, ChannelTaskStatusEnum.fromCode("published").orElseThrow());
+        assertEquals(ChannelTaskStatusEnum.STOPPED, ChannelTaskStatusEnum.fromCode("stopped").orElseThrow());
         assertEquals("router", ModelSlotEnum.ROUTER.getCode());
 
         assertEquals(20018, ErrorCodeEnum.CHANNEL_UNSUPPORTED.getCode());

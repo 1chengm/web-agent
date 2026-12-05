@@ -30,16 +30,23 @@ public class ChatModeHandler implements AgentModeHandler {
 
     @Override
     public void execute(TurnExecutionContext ctx, Consumer<TurnExecutionHandle> onHandleReady) {
-        String systemPrompt = ctx.disableLongTermMemory()
-                ? AgentPromptConstant.CHAT_GROUP_SYSTEM_PROMPT
-                : AgentPromptConstant.CHAT_SYSTEM_PROMPT;
         HarnessRunSpec spec = HarnessRunSpec.simple(
                 mode(),
                 primaryModelSlot(),
-                systemPrompt,
+                resolveSystemPrompt(ctx),
                 CHAT_MAX_ITERS,
                 ctx.buildPrefixedUserContent());
         harnessExecutor.execute(ctx, spec, onHandleReady);
+    }
+
+    static String resolveSystemPrompt(TurnExecutionContext ctx) {
+        if (ctx.disableLongTermMemory()) {
+            return AgentPromptConstant.CHAT_GROUP_SYSTEM_PROMPT;
+        }
+        if (ctx.sourceChannel() != null && ctx.sourceChannel().isImChannel()) {
+            return AgentPromptConstant.CHAT_IM_DM_SYSTEM_PROMPT;
+        }
+        return AgentPromptConstant.CHAT_SYSTEM_PROMPT;
     }
 
     @Override

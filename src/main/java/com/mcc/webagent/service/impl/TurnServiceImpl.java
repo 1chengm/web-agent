@@ -93,6 +93,7 @@ public class TurnServiceImpl implements TurnService {
     private final ExecutorService turnExecutor;
 
     private final Map<Long, ActiveTurnState> activeTurns = new ConcurrentHashMap<>(32);
+    private final Map<Long, Long> activeTurnByConversation = new ConcurrentHashMap<>(32);
 
     private static final class ActiveTurnState {
         final AtomicBoolean stopRequested = new AtomicBoolean(false);
@@ -247,9 +248,27 @@ public class TurnServiceImpl implements TurnService {
         persistenceManager.updateTurnStopped(turnId);
 
         if (state == null) {
+            activeTurnByConversation.remove(turnPO.getConversationId(), turnId);
             finalizeOrphanedTurn(turnPO);
         }
         return new StopTurnVO(turnId, TurnStatusEnum.STOPPED.getCode());
+    }
+
+    @Override
+    public boolean stopActiveTurnByConversation(Long userId, Long conversationId) {
+        if (userId == null || conversationId == null || conversationId <= 0L) {
+            return false;
+        }
+        Long activeTurnId = activeTurnByConversation.get(conversationId);
+        if (activeTurnId == null) {
+            ChatTurnPO running = persistenceManager.findActiveTurnByConversation(conversationId);
+            if (running == null || running.getId() == null) {
+                return false;
+            }
+            activeTurnId = running.getId();
+        }
+        StopTurnVO stopped = stopTurn(userId, activeTurnId);
+        return stopped != null && TurnStatusEnum.STOPPED.getCode().equalsIgnoreCase(stopped.getStatus());
     }
 
     public static int parseCursor(String lastEventIdHeader, String afterQuery) {
@@ -314,6 +333,7 @@ public class TurnServiceImpl implements TurnService {
 
         ActiveTurnState state = new ActiveTurnState();
         activeTurns.put(turnPO.getId(), state);
+        activeTurnByConversation.put(convDTO.getId(), turnPO.getId());
         List<Long> safeAttachments = attachmentIds != null ? List.copyOf(attachmentIds) : Collections.emptyList();
         List<VisualSelectionDTO> safeSelections = selections != null ? List.copyOf(selections) : Collections.emptyList();
         turnExecutor.submit(() -> runTurnAsync(
@@ -468,6 +488,7 @@ public class TurnServiceImpl implements TurnService {
             callbackErrorCode = e.getClass().getSimpleName();
         } finally {
             activeTurns.remove(turnPO.getId());
+            activeTurnByConversation.remove(convDTO.getId(), turnPO.getId());
             turnEventService.completeTurn(turnPO.getId());
         }
 

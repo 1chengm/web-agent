@@ -55,9 +55,10 @@ public class ChannelRouter {
 
 
     private static final int OUTLINE_STICKY_MINUTES = 15;
-    private static final int SHORT_PUBLISH_INTENT_MAX_CHARS = 12;
+    private static final int SHORT_INTENT_MAX_CHARS = 12;
     private static final int ROUTER_MAX_TOKENS = 256;
     private static final int ROUTER_TRUNK_SUMMARY_MAX_CHARS = 1200;
+    private static final int MAX_RAW_JSON_LOG_CHARS = 240;
 
     private static final Pattern LEADING_TASK_SEQ_PATTERN = Pattern.compile("^[#＃](\\d+)(?:\\s+(.*))?$", Pattern.DOTALL);
     private static final Pattern OPTIONAL_TASK_SEQ_PATTERN = Pattern.compile("^[#＃]?(\\d+)$");
@@ -66,6 +67,8 @@ public class ChannelRouter {
 
     private static final Set<String> OUTLINE_CONFIRM_TOKENS = Set.of(
             "确认", "确认生成", "开始生成", "生成", "可以", "好的", "ok", "yes");
+    private static final List<String> STOP_INTENT_WORDS = List.of(
+            "停止", "关闭", "关掉", "取消", "暂停", "终止", "别做了", "不用做了", "stop", "cancel");
     private static final List<String> EDIT_OVERRIDE_WORDS = List.of(
             "按钮", "文案", "改成", "修改", "调整", "加上", "新增", "删除");
 
@@ -92,29 +95,31 @@ public class ChannelRouter {
             boolean allowLlmRouter,
             List<ChannelTaskPO> recentTasks,
             List<ChatMessagePO> recentTrunkMessages) {
+        String scopeCode = scope != null ? scope.getCode() : "dm";
+        int taskCount = recentTasks != null ? recentTasks.size() : 0;
         if (rawText == null || rawText.isBlank()) {
-            return ChannelRouteDecision.of(ChannelRouteActionEnum.HELP);
+            return logFastDecision(scopeCode, taskCount, ChannelRouteDecision.of(ChannelRouteActionEnum.HELP));
         }
         String trimmed = rawText.trim();
         ChannelRouteDecision slash = matchSlashCommand(trimmed);
         if (slash != null) {
-            return slash;
+            return logFastDecision(scopeCode, taskCount, slash);
         }
 
         Map<Integer, ChannelTaskPO> tasksBySeq = indexActiveTasks(recentTasks);
         ChannelRouteDecision seqDecision = matchLeadingTaskSeq(trimmed, tasksBySeq);
         if (seqDecision != null) {
-            return seqDecision;
+            return logFastDecision(scopeCode, taskCount, seqDecision);
         }
 
         ChannelTaskPO uniqueOutline = findUniqueRecentOutlineDraft(recentTasks);
         if (uniqueOutline != null && uniqueOutline.getTaskSeq() != null && isExactOutlineConfirm(trimmed)) {
-            return ChannelRouteDecision.continueTask(uniqueOutline.getTaskSeq(), trimmed);
+            return logFastDecision(scopeCode, taskCount, ChannelRouteDecision.continueTask(uniqueOutline.getTaskSeq(), trimmed));
         }
 
         WebAgentProperties.Channel.Router routerCfg = properties.getChannel().getRouter();
         if (!allowLlmRouter || routerCfg == null || !routerCfg.isEnabled()) {
-            return ChannelRouteDecision.directChat(trimmed);
+            return logFastDecision(scopeCode, taskCount, ChannelRouteDecision.directChat(trimmed));
         }
         return classifyWithLlm(trimmed, scope, routerCfg, recentTasks, recentTrunkMessages, tasksBySeq);
     }
@@ -166,6 +171,7 @@ public class ChannelRouter {
             case "/ppt" -> ChannelRouteDecision.of(ChannelRouteActionEnum.START_PPT, arg);
             case "/web" -> ChannelRouteDecision.of(ChannelRouteActionEnum.START_WEB_APP, arg);
             case "/publish" -> ChannelRouteDecision.publishWebApp(parseOptionalTaskSeq(arg), arg);
+            case "/stop" -> ChannelRouteDecision.stopTask(parseOptionalTaskSeq(arg), arg);
             default -> null;
         };
     }
@@ -178,14 +184,26 @@ public class ChannelRouter {
             return null;
         }
         String remainder = m.group(2) != null ? m.group(2).trim() : "";
+        if (!remainder.isEmpty() && isShortStopIntent(remainder)) {
+            return ChannelRouteDecision.stopTask(seq, "");
+        }
         if (!remainder.isEmpty() && AgentModeEnum.WEB_APP.matches(target.getMode()) && isShortPublishIntent(remainder)) {
             return ChannelRouteDecision.publishWebApp(seq, "");
         }
         return ChannelRouteDecision.continueTask(seq, remainder);
     }
 
+    private static boolean isShortStopIntent(String text) {
+        if (text == null || text.isBlank() || text.length() > SHORT_INTENT_MAX_CHARS) {
+            return false;
+        }
+        String lower = text.trim().toLowerCase(Locale.ROOT);
+        return STOP_INTENT_WORDS.stream().anyMatch(lower::contains)
+                && EDIT_OVERRIDE_WORDS.stream().noneMatch(lower::contains);
+    }
+
     private static boolean isShortPublishIntent(String text) {
-        if (text == null || text.isBlank() || text.length() > SHORT_PUBLISH_INTENT_MAX_CHARS) {
+        if (text == null || text.isBlank() || text.length() > SHORT_INTENT_MAX_CHARS) {
             return false;
         }
         String lower = text.trim().toLowerCase(Locale.ROOT);
@@ -263,7 +281,15 @@ public class ChannelRouter {
             log.warn("IM Slow Path Router 调用异常或超时（降级 DIRECT_CHAT）：slot={}, error={}", slotName, e.getMessage());
             return ChannelRouteDecision.directChat(userText);
         }
-        return parseAndGuard(rawOutput, userText, tasksBySeq);
+        ChannelRouteDecision decision = parseAndGuard(rawOutput, userText, tasksBySeq);
+        log.info("IM 路由完成：scope={}, path=LLM, slot={}, tasks={}, rawJson={}, action={}, targetSeq={}",
+                scope != null ? scope.getCode() : "dm",
+                slotName,
+                recentTasks != null ? recentTasks.size() : 0,
+                truncateForLog(rawOutput),
+                decision.action(),
+                decision.targetTaskSeq());
+        return decision;
     }
 
     private String resolveRouterSlot(WebAgentProperties.Channel.Router routerCfg) {
@@ -314,8 +340,12 @@ public class ChannelRouter {
         List<Integer> rawCandidates = parseCandidateSeqs(root);
         String rawQuestion = root.path("clarifyQuestion").asText(null);
         String clarifyQuestion = (rawQuestion == null || rawQuestion.isBlank()) ? null : rawQuestion.trim();
-        ChannelRouteActionEnum clarifyAction = ChannelRouteActionEnum.PUBLISH_WEB_APP.matches(root.path("clarifyAction").asText(null))
-                ? ChannelRouteActionEnum.PUBLISH_WEB_APP : ChannelRouteActionEnum.CONTINUE_TASK;
+        String rawClarifyAction = root.path("clarifyAction").asText(null);
+        ChannelRouteActionEnum clarifyAction = ChannelRouteActionEnum.PUBLISH_WEB_APP.matches(rawClarifyAction)
+                ? ChannelRouteActionEnum.PUBLISH_WEB_APP
+                : (ChannelRouteActionEnum.STOP_TASK.matches(rawClarifyAction)
+                        ? ChannelRouteActionEnum.STOP_TASK
+                        : ChannelRouteActionEnum.CONTINUE_TASK);
 
         return switch (action) {
             case START_PPT, START_WEB_APP -> lowConfidence
@@ -323,6 +353,7 @@ public class ChannelRouter {
             case CONTINUE_TASK -> (!lowConfidence && targetSeq != null && tasksBySeq.containsKey(targetSeq))
                     ? ChannelRouteDecision.continueTask(targetSeq, userText) : ChannelRouteDecision.directChat(userText);
             case PUBLISH_WEB_APP -> guardPublishDecision(lowConfidence, targetSeq, userText, tasksBySeq);
+            case STOP_TASK -> guardStopDecision(lowConfidence, targetSeq, userText, tasksBySeq);
             case CLARIFY -> {
                 List<Integer> valid = rawCandidates.stream().filter(tasksBySeq::containsKey).distinct().toList();
                 yield valid.size() >= 2
@@ -331,6 +362,45 @@ public class ChannelRouter {
             }
             default -> ChannelRouteDecision.directChat(userText);
         };
+    }
+
+    private static ChannelRouteDecision guardStopDecision(
+            boolean lowConfidence, Integer targetSeq, String userText, Map<Integer, ChannelTaskPO> tasksBySeq) {
+        if (lowConfidence) {
+            return ChannelRouteDecision.directChat(userText);
+        }
+        if (targetSeq != null && tasksBySeq.containsKey(targetSeq)) {
+            return ChannelRouteDecision.stopTask(targetSeq, "");
+        }
+        List<Integer> runningSeqs = tasksBySeq.values().stream()
+                .filter(t -> ChannelTaskStatusEnum.RUNNING.matches(t.getStatus()))
+                .map(ChannelTaskPO::getTaskSeq)
+                .sorted()
+                .toList();
+        if (runningSeqs.size() >= 2) {
+            return ChannelRouteDecision.clarify(
+                    runningSeqs, "当前有多个正在运行中的任务，请问你要停止哪一个？", ChannelRouteActionEnum.STOP_TASK);
+        }
+        if (targetSeq == null) {
+            return ChannelRouteDecision.stopTask(runningSeqs.isEmpty() ? null : runningSeqs.get(0), "");
+        }
+        return ChannelRouteDecision.directChat(userText);
+    }
+
+    private ChannelRouteDecision logFastDecision(String scopeCode, int taskCount, ChannelRouteDecision decision) {
+        log.info("IM 路由完成：scope={}, path=FAST, tasks={}, action={}, targetSeq={}",
+                scopeCode, taskCount, decision.action(), decision.targetTaskSeq());
+        return decision;
+    }
+
+    private static String truncateForLog(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "";
+        }
+        String singleLine = raw.replaceAll("[\\r\\n]+", " ").trim();
+        return singleLine.length() <= MAX_RAW_JSON_LOG_CHARS
+                ? singleLine
+                : singleLine.substring(0, MAX_RAW_JSON_LOG_CHARS) + "…";
     }
 
     private static ChannelRouteDecision guardPublishDecision(

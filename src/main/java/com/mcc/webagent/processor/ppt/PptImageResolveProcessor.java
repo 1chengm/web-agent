@@ -30,6 +30,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
@@ -146,11 +148,14 @@ public class PptImageResolveProcessor implements PptPipelineProcessor {
         }
 
         AtomicBoolean anyImagePersisted = new AtomicBoolean(false);
+        ReentrantLock slideCheckpointLock = new ReentrantLock();
         if (!tasks.isEmpty() && !context.isStopRequested()) {
             WebAgentProperties.Ppt.Image imgCfg = properties.getPpt().getImage();
             int imageConcurrency = Math.max(1, imgCfg.getConcurrency());
             long staggerDelayMs = Math.max(0L, imgCfg.getStaggerDelayMs());
             boolean serialCompensation = imgCfg.isSerialCompensationEnabled();
+            long stageBudgetSeconds = imgCfg.getStageTimeoutSeconds() > 0 ? imgCfg.getStageTimeoutSeconds() : 180L;
+            long stageDeadlineMs = System.currentTimeMillis() + stageBudgetSeconds * 1000L;
 
             PptEventEmitter.emitStatus(
                     context.getEventMapper(),
@@ -166,23 +171,24 @@ public class PptImageResolveProcessor implements PptPipelineProcessor {
                 List<Future<?>> futures = new ArrayList<>(tasks.size());
                 for (ImageTask task : tasks) {
                     futures.add(vte.submit(() -> {
-                        if (context.isStopRequested()) {
+                        if (context.isStopRequested() || System.currentTimeMillis() >= stageDeadlineMs) {
                             return;
                         }
                         boolean acquired = false;
                         try {
                             semaphore.acquire();
                             acquired = true;
-                            if (context.isStopRequested()) {
+                            if (context.isStopRequested() || System.currentTimeMillis() >= stageDeadlineMs) {
                                 return;
                             }
-                            awaitLaunchSlot(pacingLock, nextLaunchAtMs, staggerDelayMs);
-                            if (context.isStopRequested()) {
+                            awaitLaunchSlot(pacingLock, nextLaunchAtMs, staggerDelayMs, stageDeadlineMs);
+                            if (context.isStopRequested() || System.currentTimeMillis() >= stageDeadlineMs) {
                                 return;
                             }
                             boolean ok = resolveAndStoreSingleImage(
                                     context, deck, slides, theme, storageManager, bucket,
-                                    resolved, anyImagePersisted, totalPages, task);
+                                    resolved, anyImagePersisted, slideCheckpointLock, checkpointIntermediate,
+                                    totalPages, task);
                             if (!ok && !context.isStopRequested()) {
                                 failedTasks.add(task);
                             }
@@ -195,9 +201,25 @@ public class PptImageResolveProcessor implements PptPipelineProcessor {
                         }
                     }));
                 }
+                boolean deadlineExceeded = false;
                 for (Future<?> f : futures) {
+                    if (deadlineExceeded) {
+                        f.cancel(true);
+                        continue;
+                    }
+                    long remainingMs = stageDeadlineMs - System.currentTimeMillis();
+                    if (remainingMs <= 0L) {
+                        deadlineExceeded = true;
+                        f.cancel(true);
+                        continue;
+                    }
                     try {
-                        f.get();
+                        f.get(remainingMs, TimeUnit.MILLISECONDS);
+                    } catch (TimeoutException te) {
+                        deadlineExceeded = true;
+                        f.cancel(true);
+                        log.warn("PPT 配图首轮并发达到总时长预算上限（{}s），优雅跳过剩余超时图进入导出：deckId={}",
+                                stageBudgetSeconds, deck.getId());
                     } catch (Exception e) {
                         log.warn("并发配图任务执行异常（已降级矢量占位）：{}", e.getMessage());
                     }
@@ -205,14 +227,19 @@ public class PptImageResolveProcessor implements PptPipelineProcessor {
             }
 
             List<String> stillMissing = new ArrayList<>();
-            if (!failedTasks.isEmpty() && !context.isStopRequested() && serialCompensation && imgCfg.isEnabled()) {
+            if (!failedTasks.isEmpty()
+                    && !context.isStopRequested()
+                    && serialCompensation
+                    && imgCfg.isEnabled()
+                    && System.currentTimeMillis() < stageDeadlineMs) {
                 log.info("PPT 配图首轮并发有 {} 张未生成，进入串行补偿阶段：deckId={}",
                         failedTasks.size(), deck.getId());
                 PptEventEmitter.emitStatus(
                         context.getEventMapper(),
                         "正在串行补齐剩余 " + failedTasks.size() + " 张主题配图…");
                 long cooldownMs = Math.min(3000L, staggerDelayMs * 2L);
-                if (cooldownMs > 0L) {
+                long remainingBeforeCooldown = stageDeadlineMs - System.currentTimeMillis();
+                if (cooldownMs > 0L && remainingBeforeCooldown > cooldownMs) {
                     try {
                         Thread.sleep(cooldownMs);
                     } catch (InterruptedException ie) {
@@ -223,13 +250,22 @@ public class PptImageResolveProcessor implements PptPipelineProcessor {
                     if (context.isStopRequested() || Thread.currentThread().isInterrupted()) {
                         break;
                     }
+                    if (System.currentTimeMillis() >= stageDeadlineMs) {
+                        log.warn("PPT 配图串行补偿触达总时长预算上限（{}s），跳过剩余配图：deckId={}",
+                                stageBudgetSeconds, deck.getId());
+                        stillMissing.add(retryTask.cacheKey());
+                        continue;
+                    }
                     boolean recovered = resolveAndStoreSingleImage(
                             context, deck, slides, theme, storageManager, bucket,
-                            resolved, anyImagePersisted, totalPages, retryTask);
+                            resolved, anyImagePersisted, slideCheckpointLock, checkpointIntermediate,
+                            totalPages, retryTask);
                     if (!recovered) {
                         stillMissing.add(retryTask.cacheKey());
                     }
-                    if (staggerDelayMs > 0L && !context.isStopRequested()) {
+                    if (staggerDelayMs > 0L
+                            && !context.isStopRequested()
+                            && System.currentTimeMillis() + staggerDelayMs < stageDeadlineMs) {
                         try {
                             Thread.sleep(staggerDelayMs);
                         } catch (InterruptedException ie) {
@@ -241,6 +277,12 @@ public class PptImageResolveProcessor implements PptPipelineProcessor {
             } else {
                 for (ImageTask failed : failedTasks) {
                     stillMissing.add(failed.cacheKey());
+                }
+            }
+
+            for (ImageTask task : tasks) {
+                if (!resolved.containsKey(task.cacheKey()) && !stillMissing.contains(task.cacheKey())) {
+                    stillMissing.add(task.cacheKey());
                 }
             }
 
@@ -279,6 +321,8 @@ public class PptImageResolveProcessor implements PptPipelineProcessor {
             String bucket,
             Map<String, PptImageStrategy.ImageAsset> resolved,
             AtomicBoolean anyImagePersisted,
+            ReentrantLock slideCheckpointLock,
+            boolean checkpointIntermediate,
             int totalPages,
             ImageTask task) {
         Optional<PptImageStrategy.ImageAsset> assetOpt = imageStrategyExecutor.resolve(
@@ -300,12 +344,20 @@ public class PptImageResolveProcessor implements PptPipelineProcessor {
                 storageManager.ensureBucket(bucket);
                 storageManager.putBytes(bucket, objKey, asset.bytes(),
                         asset.contentType() != null ? asset.contentType() : "image/png");
-                task.block().setImageUrl("/api/files/view/" + objKey);
-                anyImagePersisted.set(true);
-                PptEventEmitter.emitSlideReadyFrame(
-                        context.getEventMapper(), deck,
-                        theme != null ? theme.getId() : deck.getThemeId(),
-                        task.slide(), PptDeckManager.countCompletedSlides(slides), totalPages);
+                slideCheckpointLock.lock();
+                try {
+                    task.block().setImageUrl("/api/files/view/" + objKey);
+                    anyImagePersisted.set(true);
+                    if (checkpointIntermediate) {
+                        pptDeckManager.saveSlidesCheckpoint(deck, slides);
+                    }
+                    PptEventEmitter.emitSlideReadyFrame(
+                            context.getEventMapper(), deck,
+                            theme != null ? theme.getId() : deck.getThemeId(),
+                            task.slide(), PptDeckManager.countCompletedSlides(slides), totalPages);
+                } finally {
+                    slideCheckpointLock.unlock();
+                }
             } catch (Exception uploadEx) {
                 log.warn("PPT AI 配图转存 MinIO 失败（PPTX 内嵌不受影响）：key={}, err={}",
                         objKey, uploadEx.getMessage());
@@ -314,12 +366,13 @@ public class PptImageResolveProcessor implements PptPipelineProcessor {
         return true;
     }
 
-    private static void awaitLaunchSlot(ReentrantLock lock, AtomicLong nextLaunchAtMs, long staggerDelayMs)
+    private static void awaitLaunchSlot(
+            ReentrantLock lock, AtomicLong nextLaunchAtMs, long staggerDelayMs, long stageDeadlineMs)
             throws InterruptedException {
         if (staggerDelayMs <= 0L) {
             return;
         }
-        long sleepMs = 0L;
+        long sleepMs;
         lock.lock();
         try {
             long now = System.currentTimeMillis();
@@ -329,8 +382,9 @@ public class PptImageResolveProcessor implements PptPipelineProcessor {
         } finally {
             lock.unlock();
         }
-        if (sleepMs > 0L) {
-            Thread.sleep(sleepMs);
+        long remaining = stageDeadlineMs - System.currentTimeMillis();
+        if (sleepMs > 0L && remaining > 0L) {
+            Thread.sleep(Math.min(sleepMs, remaining));
         }
     }
 

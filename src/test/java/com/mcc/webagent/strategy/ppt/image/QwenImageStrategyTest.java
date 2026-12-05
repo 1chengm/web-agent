@@ -47,7 +47,8 @@ class QwenImageStrategyTest {
         assertThat(strategy.resolveEndpoint(props.getPpt().getImage())).isEqualTo(
                 "https://token-plan.cn-beijing.maas.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation");
         assertThat(props.getPpt().getImage().getConcurrency()).isEqualTo(2);
-        assertThat(props.getPpt().getImage().getTimeoutSeconds()).isEqualTo(90);
+        assertThat(props.getPpt().getImage().getTimeoutSeconds()).isEqualTo(45);
+        assertThat(props.getPpt().getImage().getStageTimeoutSeconds()).isEqualTo(180);
         assertThat(props.getPpt().getImage().getStaggerDelayMs()).isEqualTo(1000L);
         assertThat(props.getPpt().getImage().isSerialCompensationEnabled()).isTrue();
     }

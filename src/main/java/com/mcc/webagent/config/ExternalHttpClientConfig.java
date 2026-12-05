@@ -83,13 +83,13 @@ public class ExternalHttpClientConfig {
 
     /**
      * AI 生图与图片下载专用重试模板（Spring 7 原生 {@link RetryTemplate}）：
-     * 首次 1 次 + 重试 2 次 = 共 3 次；指数退避 3s → 6s（带 ±750ms 抖动），适配百炼生图 RPM/并发限流恢复窗口。
+     * 首次 1 次 + 重试 1 次 = 共 2 次（配合单次 45s 超时与 Stage 3 总时长预算，避免单张慢图拖死整份 PPT）。
      */
     @Bean("imageGenRetryTemplate")
     public RetryTemplate imageGenRetryTemplate() {
         return buildRetryTemplate(
                 "ppt-image-gen",
-                DEFAULT_MAX_RETRIES,
+                1L,
                 Duration.ofSeconds(3),
                 2.0,
                 Duration.ofMillis(750),

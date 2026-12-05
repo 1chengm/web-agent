@@ -327,8 +327,19 @@ public class QqBotHttpClient {
             body.put("msg_seq", seq);
         }
 
-        JsonNode resp = postAuthorizedJson(endpoint, body, "发送 QQ 消息失败");
-        return resp.path("id").asText("");
+        try {
+            return postAuthorizedJson(endpoint, body, "发送 QQ 消息失败").path("id").asText("");
+        } catch (BusinessException e) {
+            if (!body.containsKey("msg_id") || Thread.currentThread().isInterrupted()) {
+                throw e;
+            }
+            // QQ 被动回复 msg_id 仅在 5 分钟内有效，长任务完成时剥离 msg_id/msg_seq 降级为主动消息重试一次
+            log.warn("QQ 被动回复失败（可能 msg_id 已过期），剥离 msg_id/msg_seq 降级为主动消息重试：url={}, err={}",
+                    endpoint, e.getMessage());
+            body.remove("msg_id");
+            body.remove("msg_seq");
+            return postAuthorizedJson(endpoint, body, "发送 QQ 消息失败").path("id").asText("");
+        }
     }
 
     private JsonNode postAuthorizedJson(String url, Map<String, Object> body, String errPrefix) {

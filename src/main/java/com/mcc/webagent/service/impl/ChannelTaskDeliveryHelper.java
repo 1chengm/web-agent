@@ -6,9 +6,11 @@ import com.mcc.webagent.common.enums.AgentModeEnum;
 import com.mcc.webagent.common.enums.ChannelChatScopeEnum;
 import com.mcc.webagent.common.enums.ChannelTaskStatusEnum;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
+import com.mcc.webagent.common.enums.PptStageEnum;
 import com.mcc.webagent.common.enums.TurnStatusEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.common.util.ArtifactDownloadSignUtils;
+import com.mcc.webagent.common.util.BeanCopyUtils;
 import com.mcc.webagent.common.util.JwtUtils;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.manager.ChannelTaskManager;
@@ -38,6 +40,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
 import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -84,7 +88,7 @@ class ChannelTaskDeliveryHelper {
             return;
         }
         if (result.finalStatus() == TurnStatusEnum.STOPPED) {
-            markTaskFailedSilently(task, result.conversationId(), "任务已停止");
+            recordTaskMilestone(task, result.conversationId(), ChannelTaskStatusEnum.STOPPED, null, "任务已停止", null);
             safeReplyText(adapter, inbound, "当前任务已停止。");
             return;
         }
@@ -98,6 +102,51 @@ class ChannelTaskDeliveryHelper {
             String text = StringUtils.hasText(result.assistantText()) ? result.assistantText() : "处理完成。";
             safeReplyText(adapter, inbound, text);
         }
+    }
+
+    /**
+     * 为列表中处于 {@code RUNNING} 状态的 PPT 任务拼装关键阶段节点（不修改原始 PO 对象）；
+     * {@code WEB_APP} 等其他任务直接沿用续接/发起时已刷新的 {@code latest_summary}。
+     */
+    List<ChannelTaskPO> enrichTasksWithLiveProgress(List<ChannelTaskPO> recentTasks) {
+        if (recentTasks == null || recentTasks.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<ChannelTaskPO> enriched = new ArrayList<>(recentTasks.size());
+        for (ChannelTaskPO task : recentTasks) {
+            if (task == null
+                    || !ChannelTaskStatusEnum.RUNNING.matches(task.getStatus())
+                    || !AgentModeEnum.PPT.matches(task.getMode())) {
+                enriched.add(task);
+                continue;
+            }
+            String liveSummary = resolveLivePptSummary(task);
+            if (!StringUtils.hasText(liveSummary)) {
+                enriched.add(task);
+                continue;
+            }
+            ChannelTaskPO copy = BeanCopyUtils.copy(task, ChannelTaskPO::new);
+            copy.setLatestSummary(liveSummary);
+            enriched.add(copy);
+        }
+        return enriched;
+    }
+
+    private String resolveLivePptSummary(ChannelTaskPO task) {
+        Long convId = task.getConversationId();
+        PptDeckPO deck = convId != null ? pptDeckManager.findByConversationId(convId) : null;
+        if (deck == null) {
+            return null;
+        }
+        return PptStageEnum.fromCode(deck.getStage())
+                .map(stage -> switch (stage) {
+                    case OUTLINE -> "大纲生成中";
+                    case SLIDES -> "正文生成中";
+                    case IMAGES -> "配图生成中";
+                    case RENDER -> "导出渲染中";
+                    default -> null;
+                })
+                .orElse(null);
     }
 
     /**
@@ -258,19 +307,21 @@ class ChannelTaskDeliveryHelper {
                     + "• 直接 @我 提问：常驻主干连续群聊（无需绑定，后台做 PPT/网页期间照常对话）\n"
                     + "• /ppt <主题> 或自然语言：新建独立 PPT 任务卡（需先 /bind）\n"
                     + "• /web <需求> 或自然语言：新建独立网页应用任务卡（需先 /bind）\n"
-                    + "• /tasks：查看本群近期任务编号（#1、#2…），可直接用 #编号 续改或 /publish #编号 发布\n"
+                    + "• /tasks：查看本群近期任务编号（#1、#2…）与实时进度，支持 #编号 续改或 /publish #编号 发布\n"
                     + "• /publish [#编号]：一键发布网页应用获取全群免登公开链接（需先 /bind）\n"
+                    + "• /stop [#编号]：立即停止正在运行中的后台任务（需先 /bind）\n"
                     + "• /new：重置本群主干对话并归档任务列表\n"
                     + "• /bind <8位绑定码>：绑定或切换 Epsilon 账号\n"
                     + "• /help：查看本帮助\n"
                     + "Web 工作台：" + baseUrl;
         }
         return "Epsilon 私聊助手可用指令：\n"
-                + "• 直接发文字：智能对话与自动路由（共享你的个人长期记忆，可直接说做 PPT / 做网页 / 改某任务）\n"
+                + "• 直接发文字：智能对话与自动路由（共享你的个人长期记忆，可直接说做 PPT / 做网页 / 改某任务 / 停止任务）\n"
                 + "• /ppt <主题>：新建独立 PPT 任务，确认大纲后直传 .pptx 与精修链接\n"
                 + "• /web <需求>：新建独立网页应用预览版\n"
-                + "• /tasks：查看近期任务编号（#1、#2…），支持 #编号 精准续改或 /publish #编号 发布\n"
+                + "• /tasks：查看近期任务编号（#1、#2…）与实时进度，支持 #编号 精准续改或 /publish #编号 发布\n"
                 + "• /publish [#编号]：一键发布网页应用并获取免登公开链接\n"
+                + "• /stop [#编号]：立即停止正在运行中的后台任务\n"
                 + "• /new：重置对话并归档当前任务列表\n"
                 + "• /bind <8位绑定码>：绑定或无缝切换 Epsilon 账号\n"
                 + "• /help：查看本帮助\n"
@@ -452,6 +503,9 @@ class ChannelTaskDeliveryHelper {
 
             String summary = "预览版 v" + ver + " 已就绪（尚未发布）";
             recordTaskMilestone(task, result.conversationId(), ChannelTaskStatusEnum.PREVIEW, null, summary, null);
+            log.info("IM WebApp 预览版交付完成：channel={}, convId={}, taskSeq={}, version={}",
+                    inbound.getChannelType().getCode(), result.conversationId(),
+                    task != null ? task.getTaskSeq() : null, ver);
             return;
         }
         safeReplyText(adapter, inbound, baseText);
@@ -555,6 +609,8 @@ class ChannelTaskDeliveryHelper {
                         .publicSignedUrl(signedUrl)
                         .contentType(contentType)
                         .build());
+                log.info("通过 IM 渠道直传 .pptx 成功：channel={}, artifactId={}, preferUrl={}",
+                        inbound.getChannelType().getCode(), artifactId, adapterPrefersPublicUrl);
             } catch (Exception e) {
                 log.warn("通过 IM 渠道直传 .pptx 失败（将降级附带签名下载直链），channel={}, artifactId={}, error={}",
                         inbound.getChannelType().getCode(), artifactId, e.getMessage());
@@ -574,6 +630,9 @@ class ChannelTaskDeliveryHelper {
         String taskTitle = resolveTaskDisplayTitle(task, null, "演示文稿");
         String taskSummary = "《" + taskTitle + "》已导出 .pptx";
         recordTaskMilestone(task, conversationId, ChannelTaskStatusEnum.READY, null, taskSummary, signedUrl);
+        log.info("IM PPT 成品交付完成：channel={}, convId={}, taskSeq={}, artifactId={}",
+                inbound.getChannelType().getCode(), conversationId,
+                task != null ? task.getTaskSeq() : null, artifactId);
     }
 
     private void recordTaskMilestone(
