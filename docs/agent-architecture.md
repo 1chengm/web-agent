@@ -1,6 +1,6 @@
 # Epsilon（web-agent）系统架构设计文档（v4.3 · 当前代码实态版）
 
-> **对应代码版本**：`v0.6.4`（2026-12-06）  
+> **对应代码版本**：`v0.6.5`（2026-12-06）  
 > **线上地址**：`https://www.epsilon.beauty`（兜底 IP：`http://118.24.57.135`）  
 > **代码仓库**：`https://cnb.cool/1chengm/web-agent`  
 > **关联文档**：[文档总目录](README.md) · [认证、RBAC、邮件与 OAuth 专题](auth-rbac-oauth.md) · [PostgreSQL Schema](schema.sql) · [CNB CI/CD 部署指南](deploy/cicd.md)
@@ -164,7 +164,7 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
 - `POST /api/chat/turns/{id}/stop` 协作中断执行并落 `STOPPED` 终态；终态将聚合结构化 `blocks` 落库 `chat_message`，并由会话详情直接返回 `latestArtifact`（及 `ppt` 模式的完整 `ppt_deck`）实现刷新零丢失恢复。
 
 ### 5.3 WebApp 构建沙箱与两阶段发布链
-- **沙箱隔离与防空转**：`StdinDockerSandbox` + `SandboxSpecFactory` 使用预热离线 `pnpm` Store 的 `builder` 镜像（非 root 用户 `agent`，按 `webapp:site-{siteId}` 隔离），配合 `UserSandboxLock` 控制单用户并发；当沙箱被占用超时抛出异常时，`WebBuilderServiceImpl` 显式返回 `{sandboxBusy: true, retryable: false}` 并由 `WEB_APP_SYSTEM_PROMPT` 严禁自动重试或 `wait_async_results` 空等；
+- **沙箱隔离**：`StdinDockerSandbox` + `SandboxSpecFactory` 使用预热离线 `pnpm` Store 的 `builder` 镜像（非 root 用户 `agent`，按 `webapp:site-{siteId}` 隔离），配合 `UserSandboxLock`（Redis 单用户并发锁，默认单用户同时最多 1 个构建容器）；
 - **安全边界**：构建容器环境变量严格白名单（仅 `CI=1`），严禁注入 API Key / DB 密码；构建产物由纯 Java `PublishService` 在沙箱外只读提取并校验（`index.html` 存在、强制相对路径 `base: './'`、禁外链 `<script>`、防 zip-slip 路径穿越与软链、文件数/体积上限）；
 - **不可变预览 + 原子发布**：
   1. 归档 `dist.tar.gz` 与 `src.tar.gz` 至 MinIO，解包至宿主机 `/data/sites/{uid}/{siteId}/v{n}/` 与 `v{n}-src/`（每站本地热缓存保留 `current` + 最近 10 版，超限清理、回访旧版自动从 MinIO 懒回补）；
@@ -176,7 +176,7 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
 - **大纲与并发分页及配图防拖死/竞态**：`PptOutlineGenerateProcessor` → `PptSlidesGenerateProcessor`（默认 6 页并发 + 自动单页修复）→ `PptImageResolveProcessor`（默认单图超时 `45s`、`imageGenRetryTemplate` 最多重试 1 次、Stage 3 配图总时长预算硬上限 `stage-timeout-seconds = 180s`，超时优雅降级矢量占位进入 `.pptx` 导出；每张配图入 MinIO 后在 `slideCheckpointLock` 锁内原子回填 `imageUrl` → `saveSlidesCheckpoint` 增量落库 → 推 `slide_ready` SSE 帧，避免刷新丢图）；
 - **实时编辑与导出**：支持前端大纲修改、单页内容微调（`PptCanvasSlideUpdateProcessor`）、Agent 指令重写单页（`PptAgentSlideRewriteProcessor`）、实时切换主题（`PptThemeSwitchProcessor`），并通过 `PoiPptxExportStrategy` + 8 类 `PptBlockRenderStrategy` 原生导出可编辑 `.pptx`。
 
-### 5.5 IM 多渠道 SuperAgent Router 与主干-分支连续上下文架构（v0.6.4）
+### 5.5 IM 多渠道 SuperAgent Router 与主干-分支连续上下文架构（v0.6.5）
 - **零公网 Webhook 暴露、三态提示词与出站降级**：
   - 飞书走官方 `oapi-sdk:2.8.2` 长连接 WS（`FeishuWsGateway`，Java 21 虚拟线程启动），QQ 走 OpenAPI v2 WebSocket Gateway 状态机（`QqWsGateway`），均继承 `AbstractChannelWsGateway` 纯出站建连；`ChannelIngressServiceImpl` 直接持有通用有界 `ExpiringCache` 完成 15 分钟事件去重（上限 10,000）与 120s CLARIFY 态缓存（上限 2,000），全部 IM 对话/创作轮次默认开启思考 + 联网搜索；
   - `ChatModeHandler` 按三态精准切换 `AgentPromptConstant` 系统提示词：Web 工作台 → `CHAT_SYSTEM_PROMPT`、IM 私聊 → `CHAT_IM_DM_SYSTEM_PROMPT`、IM 群聊 → `CHAT_GROUP_SYSTEM_PROMPT`；
@@ -312,7 +312,7 @@ web-agent/
 | **RBAC 权限控制** | 已完整建好 6 表并默认分配 `USER` / `ADMIN` 角色，`UserVO.roles` 已透传前端 | Phase 2 引入管理后台或计费套餐时，基于 `permissions` / `role_permissions` 增加注解/拦截器级细粒度鉴权 |
 | **更多登录方式** | 已上线 邮箱密码 / 邮箱验证码 / GitHub / QQ 互联；手机号登录暂缓（受国内个人开发者短信签名政策限制） | 后续按需评估阿里云「号码认证服务（短信认证）」+ 人机校验，或办理个体户后一次性解锁微信扫码 + 企业短信 |
 | **云端构建沙箱** | 当前单机 Docker DooD + `UserSandboxLock` 并发限制 | 流量增长后通过 `SandboxSpecFactory` 平滑切换至阿里云 AgentRun + NAS 弹性沙箱 |
-| **自动化验证** | 后端 `.\mvnw.cmd test` 250 用例 + 前端 Vitest 119 用例全部自动化通过 | 同步更新 `e2e-tests/` Playwright 端到端用例适配邮箱认证与 IM 绑定流程 |
+| **自动化验证** | 后端 `.\mvnw.cmd test` 249 用例 + 前端 Vitest 119 用例全部自动化通过 | 同步更新 `e2e-tests/` Playwright 端到端用例适配邮箱认证与 IM 绑定流程 |
 
 ---
 

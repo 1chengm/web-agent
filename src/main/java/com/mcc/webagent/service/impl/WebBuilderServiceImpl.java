@@ -124,17 +124,6 @@ public class WebBuilderServiceImpl implements WebBuilderService {
                     "success", Boolean.FALSE,
                     "error", be.getMessage() != null ? be.getMessage() : "Build failed"));
         } catch (Exception e) {
-            if (e instanceof IllegalStateException && e.getMessage() != null && e.getMessage().contains("沙箱")) {
-                log.warn("构建沙箱已被当前用户其他任务占用（禁止自动重试），siteId={}, turnId={}, error={}",
-                        ctx.getSiteId(), ctx.getTurnId(), e.getMessage());
-                emitFailedArtifact(ctx, title, e.getMessage());
-                Map<String, Object> busyPayload = new LinkedHashMap<>(4);
-                busyPayload.put("success", Boolean.FALSE);
-                busyPayload.put("sandboxBusy", Boolean.TRUE);
-                busyPayload.put("retryable", Boolean.FALSE);
-                busyPayload.put("error", "当前已有其他网页构建任务正在占用沙箱，禁止自动重试或空等；请立即向用户说明情况，提示稍后再试或使用停止按钮 / /stop 指令终止旧任务。");
-                return toJson(busyPayload);
-            }
             log.error("构建沙箱执行失败，siteId={}, turnId={}, error={}",
                     ctx.getSiteId(), ctx.getTurnId(), e.getMessage(), e);
             emitFailedArtifact(ctx, title, e.getMessage());

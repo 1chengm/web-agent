@@ -134,7 +134,7 @@ public class PptAgentToolFactory {
             Map<String, Object> props = new LinkedHashMap<>(4);
             props.put("topic", Map.of("type", "string", "description", "PPT 演示主题与核心需求描述"));
             props.put("slideCount", Map.of("type", "integer", "description", "期望幻灯片页数（可选，建议 5-15 页）"));
-            props.put("themeId", Map.of("type", "string", "description", "视觉主题 ID（可选，默认必须为 editorial「米白雅致」；除非用户明确点名其他风格，否则必须留空或传 editorial，切勿擅自选 corporate「商务钴蓝」/ minimal「极简素墨」/ dark「深蓝科技」）"));
+            props.put("themeId", Map.of("type", "string", "description", "视觉主题 ID（可选：editorial「米白雅致」/ corporate「商务钴蓝」/ minimal「极简素墨」/ dark「深蓝科技」；优先结合内容与场景选择最契合的风格，无法明显区分时留空由系统默认主题兜底）"));
             return Map.of(
                     "type", "object",
                     "properties", props,

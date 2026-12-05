@@ -44,9 +44,9 @@ class ChatModeHandlerTest {
         ArgumentCaptor<HarnessRunSpec> specCaptor = ArgumentCaptor.forClass(HarnessRunSpec.class);
         verify(executor).execute(eq(imDmCtx), specCaptor.capture(), any());
         assertThat(specCaptor.getValue().systemPrompt()).isEqualTo(AgentPromptConstant.CHAT_IM_DM_SYSTEM_PROMPT);
-        assertThat(AgentPromptConstant.CHAT_IM_DM_SYSTEM_PROMPT).contains("/stop", "RUNNING", "OUTLINE_DRAFT");
-        assertThat(AgentPromptConstant.CHAT_GROUP_SYSTEM_PROMPT).contains("/stop", "/publish", "RUNNING");
-        assertThat(AgentPromptConstant.WEB_APP_SYSTEM_PROMPT).contains("sandboxBusy", "wait_async_results");
+        assertThat(AgentPromptConstant.CHAT_IM_DM_SYSTEM_PROMPT).contains("/stop", "<recent_channel_tasks>");
+        assertThat(AgentPromptConstant.CHAT_GROUP_SYSTEM_PROMPT).contains("/stop", "/publish", "<recent_channel_tasks>");
+        assertThat(AgentPromptConstant.PPT_SYSTEM_PROMPT).contains("editorial", "corporate", "dark", "minimal", "兜底");
     }
 
     private static TurnExecutionContext ctx(ChannelTypeEnum channel, ChannelChatScopeEnum scope, boolean disableLtm) {

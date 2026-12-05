@@ -313,7 +313,7 @@ class ChannelRouterTest {
         ChannelRouteDecision progressQuery = router.route("PPT 做到哪了怎么还没好？", ChannelChatScopeEnum.DM, true, twoRunning, List.of());
         assertEquals(ChannelRouteActionEnum.DIRECT_CHAT, progressQuery.action());
         assertTrue(AgentPromptConstant.CHANNEL_ROUTER_SYSTEM_PROMPT.contains("STOP_TASK"));
-        assertTrue(AgentPromptConstant.CHANNEL_ROUTER_SYSTEM_PROMPT.contains("进度查询直通主干"));
+        assertTrue(AgentPromptConstant.CHANNEL_ROUTER_SYSTEM_PROMPT.contains("查询任务进度"));
     }
 
     @Test

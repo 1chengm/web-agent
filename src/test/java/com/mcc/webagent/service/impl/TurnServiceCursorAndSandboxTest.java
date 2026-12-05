@@ -1,13 +1,7 @@
 package com.mcc.webagent.service.impl;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.mcc.webagent.agent.builder.VueTemplateInitializer;
-import com.mcc.webagent.agent.context.TurnBuildContext;
-import com.mcc.webagent.agent.event.AgentEventMapper;
 import com.mcc.webagent.agent.model.ModelFactory;
 import com.mcc.webagent.agent.sandbox.SandboxSpecFactory;
-import com.mcc.webagent.agent.sandbox.UserSandboxLock;
 import com.mcc.webagent.common.enums.DeployVersionStatusEnum;
 import com.mcc.webagent.common.enums.ModelProviderEnum;
 import com.mcc.webagent.common.enums.ModelSlotEnum;
@@ -18,13 +12,10 @@ import com.mcc.webagent.common.util.BeanCopyUtils;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.model.po.UserPO;
 import com.mcc.webagent.model.vo.UserVO;
-import com.mcc.webagent.service.PublishService;
 import com.mcc.webagent.strategy.site.WindowsCopyLinkStrategy;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
-import io.agentscope.harness.agent.DistributedStore;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.env.MockEnvironment;
 
@@ -33,13 +24,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 /**
  * 轮次游标解析、沙箱白名单隔离、枚举状态辅助、属性拷贝与 OpenAI 槽位装配单元测试。
@@ -145,37 +132,5 @@ class TurnServiceCursorAndSandboxTest {
         assertThat(modelFactory.hasSlot(ModelSlotEnum.CHAT)).isTrue();
         assertThat(modelFactory.hasSlot(ModelSlotEnum.PPT)).isFalse();
         assertThat(modelFactory.getModel(ModelSlotEnum.CHAT)).isInstanceOf(OpenAIChatModel.class);
-    }
-
-    @Test
-    @SuppressWarnings("unchecked")
-    void webBuilderReturnsNonRetryableSandboxBusyJsonWhenLockTimedOut() throws Exception {
-        WebAgentProperties props = new WebAgentProperties();
-        props.getSandbox().setLockWaitSeconds(1);
-        props.getSandbox().setMaxConcurrentPerUser(1);
-        UserSandboxLock localLock = new UserSandboxLock(props, null);
-
-        try (UserSandboxLock.LockHandle ignored = localLock.acquire(18L, () -> false)) {
-            ObjectProvider<DistributedStore> storeProvider = mock(ObjectProvider.class);
-            when(storeProvider.getIfAvailable()).thenReturn(mock(DistributedStore.class));
-            WebBuilderServiceImpl builder = new WebBuilderServiceImpl(
-                    props,
-                    mock(ModelFactory.class),
-                    mock(SandboxSpecFactory.class),
-                    localLock,
-                    mock(VueTemplateInitializer.class),
-                    mock(PublishService.class),
-                    storeProvider,
-                    new ObjectMapper());
-
-            TurnBuildContext buildCtx = new TurnBuildContext(
-                    18L, 100L, 200L, 300L,
-                    mock(AgentEventMapper.class), new AtomicBoolean(false), new AtomicReference<>());
-            JsonNode node = new ObjectMapper().readTree(builder.buildAndStage(buildCtx, "做一个站点", "站点"));
-            assertThat(node.path("success").asBoolean()).isFalse();
-            assertThat(node.path("sandboxBusy").asBoolean()).isTrue();
-            assertThat(node.path("retryable").asBoolean()).isFalse();
-            assertThat(node.path("error").asText()).contains("/stop");
-        }
     }
 }
