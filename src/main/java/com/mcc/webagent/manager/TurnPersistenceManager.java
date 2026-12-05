@@ -44,6 +44,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.regex.Pattern;
 
 /**
  * 轮次持久化 Manager：集中封装 {@code chat_turn}、{@code chat_message}、
@@ -61,6 +62,7 @@ public class TurnPersistenceManager {
     private static final String JSONB_TYPE_HANDLER_MAPPING =
             "typeHandler=com.mcc.webagent.config.PgJsonbTypeHandler";
     private static final String RESTART_ERROR_CODE = "PROCESS_RESTART";
+    private static final Pattern LEADING_SPEAKER_PREFIX_PATTERN = Pattern.compile("^\\[发言人:\\s*[^\\]]*]\\s*");
 
     private final ChatConversationMapper conversationMapper;
     private final ChatTurnMapper turnMapper;
@@ -215,6 +217,22 @@ public class TurnPersistenceManager {
         Map<String, Object> block = new LinkedHashMap<>(2);
         block.put("type", MessageBlockTypeEnum.ATTACHMENT.getCode());
         block.put("items", items);
+        return block;
+    }
+
+    /**
+     * 构造可选的 IM 群聊发言人元数据块（用于前端历史气泡展示，不污染正文内容与自动会话标题）。
+     */
+    public Map<String, Object> buildSenderBlock(String speakerLabel, String channelType) {
+        if (speakerLabel == null || speakerLabel.isBlank()) {
+            return null;
+        }
+        Map<String, Object> block = new LinkedHashMap<>(4);
+        block.put("type", MessageBlockTypeEnum.SENDER.getCode());
+        block.put("label", speakerLabel.trim());
+        if (channelType != null && !channelType.isBlank()) {
+            block.put("channel", channelType.trim());
+        }
         return block;
     }
 
@@ -578,12 +596,17 @@ public class TurnPersistenceManager {
                 : content;
     }
 
-    private static String resolveUpdatedTitle(String currentTitle, String content) {
+    public static String resolveUpdatedTitle(String currentTitle, String content) {
         if (currentTitle != null && !currentTitle.isBlank()
                 && !ChatConstant.DEFAULT_CONVERSATION_TITLE.equals(currentTitle)) {
             return currentTitle;
         }
-        String snippet = content.trim().replaceAll("\\s+", " ");
+        String raw = content != null ? content.trim() : "";
+        String cleaned = LEADING_SPEAKER_PREFIX_PATTERN.matcher(raw).replaceFirst("").trim();
+        String snippet = cleaned.replaceAll("\\s+", " ");
+        if (snippet.isEmpty()) {
+            return ChatConstant.DEFAULT_CONVERSATION_TITLE;
+        }
         return snippet.length() > ChatConstant.AUTO_TITLE_SNIPPET_LENGTH
                 ? snippet.substring(0, ChatConstant.AUTO_TITLE_SNIPPET_LENGTH)
                 : snippet;

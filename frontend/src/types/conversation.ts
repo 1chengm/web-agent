@@ -1,3 +1,4 @@
+import type { ChannelChatScope, ChannelType } from './channel';
 import type { AgentMode } from './sse';
 import type { LatestArtifactDto, SiteInfo } from './site';
 
@@ -11,6 +12,8 @@ export interface Conversation {
   title: string;
   sessionId: string;
   siteId?: number | null;
+  sourceChannel?: ChannelType;
+  sourceScope?: ChannelChatScope;
   lastMessageAt: string;
   messageCount: number;
   archived?: boolean;

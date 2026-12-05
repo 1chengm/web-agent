@@ -6,6 +6,7 @@ import com.mcc.webagent.agent.context.TurnPptContext;
 import com.mcc.webagent.agent.tool.PptAgentToolFactory;
 import com.mcc.webagent.common.constant.AgentPromptConstant;
 import com.mcc.webagent.common.enums.AgentModeEnum;
+import com.mcc.webagent.common.enums.ChannelTypeEnum;
 import com.mcc.webagent.common.enums.ModelSlotEnum;
 import com.mcc.webagent.service.PptService;
 import com.mcc.webagent.service.VisualSelectionService;
@@ -34,6 +35,9 @@ public class PptModeHandler implements AgentModeHandler {
 
     private static final int PPT_MAX_ITERS = 10;
 
+    private static final String IM_CHANNEL_HINT =
+            "<im_channel_hint>当前用户在 IM 聊天框交互：生成大纲后请简要总结即可（系统会自动展示完整大纲明细），未收到用户明确确认前不要自动调用 generate_ppt_deck。</im_channel_hint>\n\n";
+
     private final HarnessAgentExecutor harnessExecutor;
     private final PptAgentToolFactory toolFactory;
     private final PptService pptService;
@@ -54,6 +58,9 @@ public class PptModeHandler implements AgentModeHandler {
      */
     public String buildEffectiveUserPrompt(TurnExecutionContext ctx) {
         StringBuilder sb = new StringBuilder();
+        if (ctx.sourceChannel() != null && ctx.sourceChannel() != ChannelTypeEnum.WEB) {
+            sb.append(IM_CHANNEL_HINT);
+        }
         String deckSummary = pptService.buildAgentDeckSummary(ctx.userId(), ctx.conversationId());
         if (deckSummary != null && !deckSummary.isBlank()) {
             sb.append("<current_ppt_deck_state>\n")
@@ -72,7 +79,7 @@ public class PptModeHandler implements AgentModeHandler {
                     .append(ctx.attachmentIds().size())
                     .append(" 份参考文档附件（调用 generate_ppt_outline 时会自动解析引用）</attached_documents>\n\n");
         }
-        sb.append(ctx.userContent() != null ? ctx.userContent() : "");
+        sb.append(ctx.buildPrefixedUserContent());
         return sb.toString();
     }
 
@@ -101,6 +108,11 @@ public class PptModeHandler implements AgentModeHandler {
     @Override
     public void evictStateCache(Long userId, String sessionId) {
         harnessExecutor.evictStateCache(mode(), userId, sessionId);
+    }
+
+    @Override
+    public void evictStateCache(String agentUserKey, String sessionId) {
+        harnessExecutor.evictStateCache(mode(), agentUserKey, sessionId);
     }
 
     private Toolkit createToolkit() {

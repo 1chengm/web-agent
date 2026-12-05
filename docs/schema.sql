@@ -1,6 +1,6 @@
 -- =====================================================================
 -- web-agent · PostgreSQL schema (PG 15+)
--- 设计文档：docs/agent-architecture.md（v3.2）+ 认证/RBAC/邮箱/OAuth 终版规范
+-- 设计文档：docs/agent-architecture.md（v4.2）+ docs/auth-rbac-oauth.md
 --
 -- 重要：AgentScope 的内部持久化表由官方扩展自动创建，**不要手写**：
 --   · agentscope_store        ← PostgresBaseStore / JdbcBaseStore（workspace / MEMORY.md / sessions）
@@ -207,6 +207,9 @@ create table if not exists chat_conversation (
     fork_from_message_id   bigint,
     title                  text        not null default '新对话',
     session_id             text        not null,        -- = "chat-" + id，对应 RuntimeContext.sessionId
+    source_channel         varchar(32) not null default 'web',
+    source_scope           varchar(16) not null default 'dm',
+    agent_user_key         varchar(128),
     last_message_at        timestamptz not null default now(),
     message_count          int         not null default 0,
     archived               boolean     not null default false,
@@ -408,6 +411,59 @@ alter table ppt_deck add column if not exists error_msg text;
 
 create unique index if not exists uk_ppt_deck_conversation on ppt_deck (conversation_id);
 create index if not exists idx_ppt_deck_user on ppt_deck (user_id, updated_at desc);
+
+-- =====================================================================
+-- 3.6 channel_user_identity —— IM 渠道外部身份 ↔ users.id 映射表（1:N，支持飞书/QQ/预留 Telegram）
+-- =====================================================================
+alter table chat_conversation add column if not exists source_channel varchar(32) not null default 'web';
+alter table chat_conversation add column if not exists source_scope varchar(16) not null default 'dm';
+alter table chat_conversation add column if not exists agent_user_key varchar(128);
+
+create table if not exists channel_user_identity (
+    id                bigserial    primary key,
+    user_id           bigint       not null references users (id),
+    channel_type      varchar(32)  not null,                 -- feishu / qq_bot / telegram
+    app_id            varchar(128) not null default '',
+    identity_scope    varchar(32)  not null,                 -- unified / dm / group_member
+    external_group_id varchar(128) not null default '',      -- 仅 group_member 时填群 ID
+    external_user_id  varchar(128) not null,                 -- 飞书 open_id / QQ user_openid 或 member_openid
+    union_id          varchar(128),
+    external_nickname varchar(128),
+    delete_flag       smallint     not null default 0,       -- 0=有效 1=已解绑
+    last_active_at    timestamptz,
+    created_at        timestamptz  not null default now(),
+    updated_at        timestamptz  not null default now()
+);
+
+create unique index if not exists uk_channel_ext_uid
+    on channel_user_identity (channel_type, app_id, identity_scope, external_group_id, external_user_id)
+    where delete_flag = 0;
+
+create unique index if not exists uk_channel_user_scope
+    on channel_user_identity (user_id, channel_type, app_id, identity_scope, external_group_id)
+    where delete_flag = 0;
+
+create index if not exists idx_channel_identity_user
+    on channel_user_identity (user_id)
+    where delete_flag = 0;
+
+-- =====================================================================
+-- 3.7 channel_conversation_binding —— IM 聊天窗口 ↔ 当前活跃 Web 会话指针表
+-- =====================================================================
+create table if not exists channel_conversation_binding (
+    id                     bigserial    primary key,
+    channel_type           varchar(32)  not null,            -- feishu / qq_bot / telegram
+    app_id                 varchar(128) not null default '',
+    chat_scope             varchar(16)  not null,            -- dm / group
+    external_chat_id       varchar(128) not null,            -- 私聊填 external_user_id，群聊填 external_group_id
+    owner_user_id          bigint       not null references users (id),
+    active_conversation_id bigint       references chat_conversation (id),
+    created_at             timestamptz  not null default now(),
+    updated_at             timestamptz  not null default now()
+);
+
+create unique index if not exists uk_channel_chat_binding
+    on channel_conversation_binding (channel_type, app_id, chat_scope, external_chat_id);
 
 -- =====================================================================
 -- 4. M4 扩展表（MVP 暂不启用，保留设计供后续按需放开）

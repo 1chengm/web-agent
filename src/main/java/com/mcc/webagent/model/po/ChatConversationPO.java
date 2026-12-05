@@ -59,6 +59,21 @@ public class ChatConversationPO {
     private String sessionId;
 
     /**
+     * 来源渠道编码（{@code web} / {@code feishu} / {@code qq_bot} / {@code telegram}）。
+     */
+    private String sourceChannel;
+
+    /**
+     * 来源会话作用域（{@code dm} / {@code group}）。
+     */
+    private String sourceScope;
+
+    /**
+     * AgentScope 隔离记忆域键（DM/Web 为空并回退 {@code String.valueOf(userId)}，群聊为 {@code group:{channel}:{groupId}}）。
+     */
+    private String agentUserKey;
+
+    /**
      * 最近一条消息活跃时间。
      */
     private OffsetDateTime lastMessageAt;

@@ -4,8 +4,11 @@ import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.mcc.webagent.common.enums.AgentModeEnum;
 import com.mcc.webagent.common.enums.ArtifactKindEnum;
 import com.mcc.webagent.common.enums.ArtifactStatusEnum;
+import com.mcc.webagent.common.enums.ChannelChatScopeEnum;
+import com.mcc.webagent.common.enums.ChannelTypeEnum;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.enums.PptDeckStatusEnum;
 import com.mcc.webagent.common.enums.PptStageEnum;
@@ -18,8 +21,10 @@ import com.mcc.webagent.mapper.ChatConversationMapper;
 import com.mcc.webagent.mapper.ChatMessageMapper;
 import com.mcc.webagent.mapper.ChatTurnMapper;
 import com.mcc.webagent.mapper.PptDeckMapper;
+import com.mcc.webagent.model.dto.ConversationDTO;
 import com.mcc.webagent.model.dto.PptOutlineDTO;
 import com.mcc.webagent.model.dto.SiteDTO;
+import com.mcc.webagent.model.param.CreateChannelConversationParam;
 import com.mcc.webagent.model.po.ArtifactPO;
 import com.mcc.webagent.model.po.ChatConversationPO;
 import com.mcc.webagent.model.po.ChatMessagePO;
@@ -153,7 +158,7 @@ class ConversationServiceImplTest {
         assertThat(cloned.get(1).getTextPreview()).isEqualTo("你好，请问有什么可以帮您？");
 
         verify(agentStateManager).cloneState(
-                eq(1L),
+                eq("1"),
                 eq("chat-10"),
                 eq("chat-99"),
                 eq(2),
@@ -205,7 +210,7 @@ class ConversationServiceImplTest {
 
         verify(messageMapper, times(2)).insert(any(ChatMessagePO.class));
         verify(agentStateManager).cloneState(
-                eq(1L),
+                eq("1"),
                 eq("chat-10"),
                 eq("chat-88"),
                 eq(2),
@@ -448,6 +453,30 @@ class ConversationServiceImplTest {
         when(turnMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(null);
         ConversationDetailVO idleDetail = service.getConversationDetail(1L, 50L);
         assertThat(idleDetail.getActiveTurn()).isNull();
+    }
+
+    @Test
+    void createChannelConversationPersistsSourceChannelScopeAndAgentUserKey() {
+        doAnswer(inv -> {
+            ChatConversationPO inserted = inv.getArgument(0);
+            inserted.setId(301L);
+            return 1;
+        }).when(conversationMapper).insert(any(ChatConversationPO.class));
+
+        ConversationDTO created = service.createChannelConversation(CreateChannelConversationParam.builder()
+                .ownerUserId(900L)
+                .mode(AgentModeEnum.CHAT)
+                .title("飞书群聊讨论")
+                .sourceChannel(ChannelTypeEnum.FEISHU)
+                .sourceScope(ChannelChatScopeEnum.GROUP)
+                .agentUserKey("group:feishu:oc_88")
+                .build());
+
+        assertThat(created.getId()).isEqualTo(301L);
+        assertThat(created.getSourceChannel()).isEqualTo("feishu");
+        assertThat(created.getSourceScope()).isEqualTo("group");
+        assertThat(created.resolveAgentUserKey()).isEqualTo("group:feishu:oc_88");
+        assertThat(created.isGroupScope()).isTrue();
     }
 
     private static ChatConversationPO buildConversation(Long id, Long userId, boolean deleted) {

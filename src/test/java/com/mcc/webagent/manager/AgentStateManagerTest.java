@@ -176,6 +176,26 @@ class AgentStateManagerTest {
         assertThat(cap3.getValue().getContext().get(0).getTextContent()).isEqualTo("保留问");
     }
 
+    @Test
+    void stringAgentUserKeyOverloadsIsolateGroupStatesCompletely() {
+        String groupKey = "group:qq_bot:grp-88";
+        AgentState groupState = AgentState.builder()
+                .userId(groupKey)
+                .sessionId("chat-99")
+                .context(List.of(userMsg("[发言人: 群友#a3f9] 你好"), assistantMsg("你好！")))
+                .build();
+        when(stateStore.get(groupKey, "chat-99", "agent_state", AgentState.class))
+                .thenReturn(Optional.of(groupState));
+
+        assertThat(manager.getContextSize(groupKey, "chat-99")).isEqualTo(2);
+
+        manager.cloneState(groupKey, "chat-99", "chat-100", null, false, List.of());
+        verify(stateStore).save(eq(groupKey), eq("chat-100"), eq("agent_state"), any(AgentState.class));
+
+        manager.rewindStateBeforeLastTurn(groupKey, "chat-99", 0, List.of());
+        verify(stateStore).save(eq(groupKey), eq("chat-99"), eq("agent_state"), any(AgentState.class));
+    }
+
     private static Msg userMsg(String text) {
         return Msg.builder().role(MsgRole.USER).textContent(text).build();
     }

@@ -268,6 +268,18 @@ export function normalizeMessageBlocks(
           items: validAttachments,
         });
       }
+      continue;
+    }
+
+    if (rawType === 'sender') {
+      const label = typeof item.label === 'string' ? item.label.trim() : '';
+      if (label.length > 0) {
+        result.push({
+          type: 'sender',
+          label,
+          channel: typeof item.channel === 'string' && item.channel.trim() ? item.channel.trim() : undefined,
+        });
+      }
     }
   }
 

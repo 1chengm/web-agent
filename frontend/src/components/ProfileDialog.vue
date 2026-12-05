@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import {
+  Bot,
   Brain,
   Camera,
+  Check,
   CheckCircle2,
   ChevronDown,
+  Copy,
   Eye,
   EyeOff,
   KeyRound,
@@ -12,12 +15,14 @@ import {
   Loader2,
   LogOut,
   Mail,
+  RefreshCw,
   ShieldCheck,
   Trash2,
   Unlink,
   UserRound,
   X,
 } from 'lucide-vue-next';
+import * as channelApi from '@/api/channel';
 import * as userApi from '@/api/user';
 import type { DailyMemoryItem } from '@/api/user';
 import { ApiError } from '@/api/client';
@@ -25,6 +30,7 @@ import GitHubIcon from '@/components/GitHubIcon.vue';
 import QqIcon from '@/components/QqIcon.vue';
 import { useEmailCountdown } from '@/composables/useEmailCountdown';
 import { useAuthStore } from '@/stores/auth';
+import type { ChannelBindCodeResponse, ChannelBindingItem } from '@/types/channel';
 import {
   getUserDisplayName,
   getUserInitial,
@@ -32,6 +38,7 @@ import {
   isValidEmailCode,
   redirectToExternalUrl,
 } from '@/utils/auth';
+import { buildCopyAnnouncement, copyTextToClipboard } from '@/utils/clipboard';
 
 export type ProfileTab = 'profile' | 'security' | 'memory';
 
@@ -109,6 +116,21 @@ const unbindConfirmProvider = ref<OAuthProviderKey | null>(null);
 const oauthError = ref<string | null>(null);
 const oauthSuccess = ref<string | null>(null);
 
+// Tab 2 Section 4: IM Channel Bot Binding (Feishu / QQ)
+const channelBindings = ref<ChannelBindingItem[]>([]);
+const channelBindingsLoaded = ref(false);
+const channelBindingsLoading = ref(false);
+const generatingBindCode = ref(false);
+const channelBindCode = ref<ChannelBindCodeResponse | null>(null);
+const bindCodeCountdown = useEmailCountdown();
+const bindCodeCopyState = ref<'copied' | 'failed' | null>(null);
+const bindCodeCopyAnnouncement = ref('');
+let bindCodeCopyTimer: ReturnType<typeof setTimeout> | null = null;
+const channelUnbindConfirmId = ref<number | null>(null);
+const channelUnbindingId = ref<number | null>(null);
+const channelError = ref<string | null>(null);
+const channelSuccess = ref<string | null>(null);
+
 // Tab 3: Long-term memory state (User-level shared across chat / web_app / ppt)
 const memoryLoaded = ref(false);
 const memoryLoading = ref(false);
@@ -156,13 +178,34 @@ function resetSecurityState(): void {
   oauthBusyProvider.value = null;
   oauthError.value = null;
   oauthSuccess.value = props.notice ?? null;
+
+  channelBindingsLoaded.value = false;
+  channelBindCode.value = null;
+  bindCodeCountdown.stop();
+  clearBindCodeCopyState();
+  channelUnbindConfirmId.value = null;
+  channelUnbindingId.value = null;
+  channelError.value = null;
+  channelSuccess.value = null;
 }
+
+function clearBindCodeCopyState(): void {
+  if (bindCodeCopyTimer !== null) {
+    clearTimeout(bindCodeCopyTimer);
+    bindCodeCopyTimer = null;
+  }
+  bindCodeCopyState.value = null;
+  bindCodeCopyAnnouncement.value = '';
+}
+
+onBeforeUnmount(() => {
+  clearBindCodeCopyState();
+});
 
 watch(
   () => props.open,
   (open) => {
     if (open) {
-      activeTab.value = props.initialTab ?? 'profile';
       nickname.value = authStore.user?.nickname ?? '';
       errorMessage.value = null;
       successMessage.value = null;
@@ -171,18 +214,28 @@ watch(
       clearConfirmOpen.value = false;
       memoryLoaded.value = false;
       resetSecurityState();
+      activeTab.value = props.initialTab ?? 'profile';
     } else {
       emailCountdown.stop();
+      bindCodeCountdown.stop();
+      clearBindCodeCopyState();
     }
   },
   { immediate: true },
 );
 
-watch(activeTab, (tab) => {
-  if (tab === 'memory' && !memoryLoaded.value && !memoryLoading.value) {
-    void loadUserMemory();
-  }
-});
+watch(
+  () => [props.open, activeTab.value] as const,
+  ([open, tab]) => {
+    if (!open) return;
+    if (tab === 'memory' && !memoryLoaded.value && !memoryLoading.value) {
+      void loadUserMemory();
+    } else if (tab === 'security' && !channelBindingsLoaded.value && !channelBindingsLoading.value) {
+      void loadChannelBindings();
+    }
+  },
+  { immediate: true },
+);
 
 function clearFeedback(): void {
   errorMessage.value = null;
@@ -363,6 +416,96 @@ async function handleConfirmUnbindOAuth(provider: OAuthProviderKey, label: strin
     unbindConfirmProvider.value = null;
   } finally {
     oauthBusyProvider.value = null;
+  }
+}
+
+function formatChannelScopeLabel(item: ChannelBindingItem): string {
+  const ch = (item.channelType || '').trim().toLowerCase();
+  const scope = (item.identityScope || '').trim().toLowerCase();
+  if (ch === 'feishu') return '飞书';
+  if (ch === 'qq_bot') {
+    if (scope === 'group_member') return 'QQ 群聊';
+    if (scope === 'dm') return 'QQ 私聊';
+    return 'QQ';
+  }
+  if (ch === 'telegram') return 'Telegram';
+  return item.channelType || 'IM 渠道';
+}
+
+function channelScopeBadgeClass(item: ChannelBindingItem): string {
+  const ch = (item.channelType || '').trim().toLowerCase();
+  if (ch === 'feishu') return 'bg-sky-500/12 text-sky-700 dark:text-sky-300';
+  if (ch === 'qq_bot') return 'bg-indigo-500/12 text-indigo-700 dark:text-indigo-300';
+  return 'bg-slate-500/12 text-slate-700 dark:text-slate-300';
+}
+
+function formatCountdownClock(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+async function loadChannelBindings(): Promise<void> {
+  channelBindingsLoading.value = true;
+  channelError.value = null;
+  try {
+    const list = await channelApi.listChannelBindings();
+    channelBindings.value = Array.isArray(list) ? list : [];
+    channelBindingsLoaded.value = true;
+  } catch (err) {
+    channelError.value = describeError(err, '加载已绑定 IM 渠道列表失败');
+  } finally {
+    channelBindingsLoading.value = false;
+  }
+}
+
+async function handleGenerateChannelBindCode(): Promise<void> {
+  if (generatingBindCode.value) return;
+  channelError.value = null;
+  channelSuccess.value = null;
+  clearBindCodeCopyState();
+  generatingBindCode.value = true;
+  try {
+    const res = await channelApi.generateChannelBindCode();
+    channelBindCode.value = res;
+    bindCodeCountdown.start(res.expiresInSeconds || 300);
+  } catch (err) {
+    channelError.value = describeError(err, '生成 IM 绑定码失败');
+  } finally {
+    generatingBindCode.value = false;
+  }
+}
+
+async function handleCopyChannelBindCode(): Promise<void> {
+  const hint = channelBindCode.value?.commandHint;
+  if (!hint) return;
+  clearBindCodeCopyState();
+  const ok = await copyTextToClipboard(hint);
+  bindCodeCopyState.value = ok ? 'copied' : 'failed';
+  bindCodeCopyAnnouncement.value = '';
+  await nextTick();
+  bindCodeCopyAnnouncement.value = buildCopyAnnouncement(ok);
+  bindCodeCopyTimer = setTimeout(() => {
+    clearBindCodeCopyState();
+  }, 2000);
+}
+
+async function handleConfirmUnbindChannel(item: ChannelBindingItem): Promise<void> {
+  if (channelUnbindingId.value !== null) return;
+  channelError.value = null;
+  channelSuccess.value = null;
+  channelUnbindingId.value = item.id;
+  try {
+    await channelApi.unbindChannel(item.id);
+    channelBindings.value = channelBindings.value.filter((b) => b.id !== item.id);
+    channelUnbindConfirmId.value = null;
+    channelSuccess.value = `已解绑 ${formatChannelScopeLabel(item)}`;
+  } catch (err) {
+    channelError.value = describeError(err, `解绑 ${formatChannelScopeLabel(item)} 失败`);
+    channelUnbindConfirmId.value = null;
+  } finally {
+    channelUnbindingId.value = null;
   }
 }
 
@@ -1025,6 +1168,212 @@ function formatUpdatedAt(iso?: string | null): string {
               role="status"
             >
               {{ oauthSuccess }}
+            </p>
+          </section>
+
+          <!-- Section 4: IM Bot Channel Bindings (Feishu / QQ Reverse /bind Code) -->
+          <section
+            data-testid="security-channel-section"
+            class="space-y-3 rounded-xl border p-4 wa-subtle"
+            style="border-color: var(--wa-border)"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <Bot class="h-4 w-4 text-[#0D6E76]" aria-hidden="true" />
+                <h3 class="text-xs font-semibold" style="color: var(--wa-text-primary)">
+                  IM 机器人绑定（飞书 / QQ）
+                </h3>
+              </div>
+              <button
+                type="button"
+                data-testid="generate-channel-bind-code-btn"
+                :disabled="generatingBindCode"
+                class="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-55"
+                style="background-color: var(--wa-brand); color: var(--wa-brand-fg)"
+                @click="handleGenerateChannelBindCode"
+              >
+                <Loader2 v-if="generatingBindCode" class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                <RefreshCw v-else-if="channelBindCode" class="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{{ channelBindCode ? '重新生成绑定码' : '生成 8 位绑定码' }}</span>
+              </button>
+            </div>
+
+            <p class="text-[11.5px] leading-relaxed" style="color: var(--wa-text-secondary)">
+              在飞书或 QQ 私聊/群聊发送该指令即可绑定或无缝换绑，无需重复注册；IM 私聊会话将自动同步至本工作台侧栏。
+            </p>
+
+            <!-- Active Reverse Bind Code Display Card -->
+            <div
+              v-if="channelBindCode"
+              data-testid="channel-bind-code-box"
+              class="space-y-2 rounded-xl border p-3 wa-surface"
+              style="border-color: var(--wa-border)"
+            >
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <code
+                  data-testid="channel-bind-command-text"
+                  class="select-all rounded-lg px-2.5 py-1 font-mono text-sm font-bold tracking-wider wa-subtle"
+                  style="color: var(--wa-text-primary)"
+                >
+                  {{ channelBindCode.commandHint }}
+                </code>
+
+                <div class="flex items-center gap-2">
+                  <span
+                    data-testid="channel-bind-code-countdown"
+                    class="rounded-full px-2 py-0.5 font-mono text-[11px] font-medium"
+                    :class="
+                      bindCodeCountdown.isCountingDown.value
+                        ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-amber-500/12 text-amber-700 dark:text-amber-300'
+                    "
+                  >
+                    {{
+                      bindCodeCountdown.isCountingDown.value
+                        ? `有效 ${formatCountdownClock(bindCodeCountdown.remainingSeconds.value)}`
+                        : '已过期，请重新生成'
+                    }}
+                  </span>
+
+                  <button
+                    type="button"
+                    data-testid="copy-channel-bind-code-btn"
+                    class="inline-flex min-h-7.5 items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition hover:border-[#0D6E76] wa-surface"
+                    style="border-color: var(--wa-border); color: var(--wa-text-primary)"
+                    @click="handleCopyChannelBindCode"
+                  >
+                    <Check
+                      v-if="bindCodeCopyState === 'copied'"
+                      class="h-3.5 w-3.5 text-emerald-500"
+                      aria-hidden="true"
+                    />
+                    <Copy v-else class="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{{ bindCodeCopyState === 'copied' ? '已复制' : '一键复制' }}</span>
+                  </button>
+                </div>
+              </div>
+              <span class="visually-hidden" role="status">{{ bindCodeCopyAnnouncement }}</span>
+            </div>
+
+            <!-- Bound IM Channel Identities -->
+            <div class="space-y-2" data-testid="channel-bindings-list">
+              <div
+                v-if="channelBindingsLoading"
+                class="flex items-center justify-center gap-2 py-4 text-xs"
+                style="color: var(--wa-text-muted)"
+              >
+                <Loader2 class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                <span>正在加载已绑定 IM 渠道…</span>
+              </div>
+
+              <p
+                v-else-if="channelBindings.length === 0"
+                class="rounded-xl border border-dashed px-3 py-3.5 text-center text-xs"
+                style="border-color: var(--wa-border); color: var(--wa-text-muted)"
+              >
+                暂未绑定飞书或 QQ 机器人，点击右上角生成 8 位绑定码即可接入。
+              </p>
+
+              <div
+                v-for="binding in channelBindings"
+                v-else
+                :key="binding.id"
+                :data-testid="`channel-binding-row-${binding.id}`"
+                class="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border p-3 wa-surface"
+                style="border-color: var(--wa-border)"
+              >
+                <div class="min-w-0 flex-1 space-y-1">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span
+                      class="inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-medium"
+                      :class="channelScopeBadgeClass(binding)"
+                    >
+                      {{ formatChannelScopeLabel(binding) }}
+                    </span>
+                    <span
+                      class="truncate text-xs font-semibold"
+                      style="color: var(--wa-text-primary)"
+                    >
+                      {{
+                        binding.externalNickname ||
+                        binding.externalUserId ||
+                        formatChannelScopeLabel(binding)
+                      }}
+                    </span>
+                  </div>
+                  <p
+                    v-if="binding.createdAt"
+                    class="text-[11px]"
+                    style="color: var(--wa-text-muted)"
+                  >
+                    绑定于 {{ formatUpdatedAt(binding.createdAt) }}
+                  </p>
+                </div>
+
+                <div class="flex shrink-0 items-center gap-1.5">
+                  <template v-if="channelUnbindConfirmId !== binding.id">
+                    <button
+                      type="button"
+                      :data-testid="`channel-unbind-btn-${binding.id}`"
+                      :disabled="channelUnbindingId !== null"
+                      class="inline-flex min-h-8 items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition hover:border-red-500/40 hover:text-red-500 disabled:opacity-55 wa-surface"
+                      style="border-color: var(--wa-border); color: var(--wa-text-secondary)"
+                      @click="
+                        channelUnbindConfirmId = binding.id;
+                        channelError = null;
+                        channelSuccess = null;
+                      "
+                    >
+                      <Unlink class="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>解绑</span>
+                    </button>
+                  </template>
+                  <template v-else>
+                    <button
+                      type="button"
+                      :data-testid="`channel-unbind-confirm-btn-${binding.id}`"
+                      :disabled="channelUnbindingId !== null"
+                      class="inline-flex min-h-8 items-center gap-1 rounded-lg bg-red-600 px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-red-700 disabled:opacity-55"
+                      @click="handleConfirmUnbindChannel(binding)"
+                    >
+                      <Loader2
+                        v-if="channelUnbindingId === binding.id"
+                        class="h-3.5 w-3.5 animate-spin"
+                        aria-hidden="true"
+                      />
+                      <span>确认解绑</span>
+                    </button>
+                    <button
+                      type="button"
+                      :data-testid="`channel-unbind-cancel-btn-${binding.id}`"
+                      :disabled="channelUnbindingId !== null"
+                      class="inline-flex min-h-8 items-center rounded-lg border px-2.5 py-1 text-xs transition wa-surface"
+                      style="border-color: var(--wa-border); color: var(--wa-text-secondary)"
+                      @click="channelUnbindConfirmId = null"
+                    >
+                      <span>取消</span>
+                    </button>
+                  </template>
+                </div>
+              </div>
+            </div>
+
+            <p
+              v-if="channelError"
+              data-testid="security-channel-error"
+              class="rounded-lg bg-red-500/10 px-3 py-1.5 text-xs text-red-500"
+              role="alert"
+            >
+              {{ channelError }}
+            </p>
+            <p
+              v-if="channelSuccess"
+              data-testid="security-channel-success"
+              class="rounded-lg bg-emerald-500/10 px-3 py-1.5 text-xs"
+              style="color: var(--wa-emerald-text)"
+              role="status"
+            >
+              {{ channelSuccess }}
             </p>
           </section>
         </div>

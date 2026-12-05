@@ -133,4 +133,57 @@ class ArtifactServiceImplTest {
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCodeEnum.FORBIDDEN);
     }
+
+    @Test
+    void openPublicSignedDownloadOnlyAllowsReadyPptFileArtifacts() {
+        ArtifactPO readyPpt = new ArtifactPO();
+        readyPpt.setId(710L);
+        readyPpt.setKind(ArtifactKindEnum.PPT_FILE.getCode());
+        readyPpt.setStatus(ArtifactStatusEnum.READY.getDbCode());
+        readyPpt.setBucket("web-agent");
+        readyPpt.setObjectKey("ppt/900/12/v1.pptx");
+        readyPpt.setFilename("quarterly.pptx");
+        readyPpt.setContentType("application/vnd.openxmlformats-officedocument.presentationml.presentation");
+        readyPpt.setSizeBytes(4L);
+        when(artifactMapper.selectById(710L)).thenReturn(readyPpt);
+        when(storageManager.getObject("web-agent", "ppt/900/12/v1.pptx"))
+                .thenReturn(new ByteArrayInputStream(new byte[]{1, 2, 3, 4}));
+
+        ArtifactDownloadDTO dl = service.openPublicSignedDownload(710L);
+        assertThat(dl.filename()).isEqualTo("quarterly.pptx");
+
+        // 严禁放行 upload / site_src / site_dist
+        ArtifactPO uploadArtifact = new ArtifactPO();
+        uploadArtifact.setId(711L);
+        uploadArtifact.setKind(ArtifactKindEnum.UPLOAD.getCode());
+        uploadArtifact.setStatus(ArtifactStatusEnum.READY.getDbCode());
+        uploadArtifact.setObjectKey("attachments/a.pdf");
+        when(artifactMapper.selectById(711L)).thenReturn(uploadArtifact);
+        assertThatThrownBy(() -> service.openPublicSignedDownload(711L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCodeEnum.FORBIDDEN);
+
+        ArtifactPO siteSrcArtifact = new ArtifactPO();
+        siteSrcArtifact.setId(712L);
+        siteSrcArtifact.setKind(ArtifactKindEnum.SITE_SRC.getCode());
+        siteSrcArtifact.setStatus(ArtifactStatusEnum.READY.getDbCode());
+        siteSrcArtifact.setObjectKey("sites/src.tar.gz");
+        when(artifactMapper.selectById(712L)).thenReturn(siteSrcArtifact);
+        assertThatThrownBy(() -> service.openPublicSignedDownload(712L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCodeEnum.FORBIDDEN);
+
+        // 严禁放行未就绪的 GENERATING PPT
+        ArtifactPO generatingPpt = new ArtifactPO();
+        generatingPpt.setId(713L);
+        generatingPpt.setKind(ArtifactKindEnum.PPT_FILE.getCode());
+        generatingPpt.setStatus(ArtifactStatusEnum.GENERATING.getDbCode());
+        when(artifactMapper.selectById(713L)).thenReturn(generatingPpt);
+        assertThatThrownBy(() -> service.openPublicSignedDownload(713L))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCodeEnum.INVALID_PARAM);
+    }
 }

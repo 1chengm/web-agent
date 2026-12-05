@@ -59,6 +59,16 @@ public class ConversationVO {
     private Long siteId;
 
     /**
+     * 来源渠道编码（{@code web} / {@code feishu} / {@code qq_bot} / {@code telegram}）。
+     */
+    private String sourceChannel;
+
+    /**
+     * 来源会话作用域（{@code dm} / {@code group}）。
+     */
+    private String sourceScope;
+
+    /**
      * 最近消息活跃时间。
      */
     private OffsetDateTime lastMessageAt;

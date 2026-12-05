@@ -45,8 +45,8 @@ import java.util.function.Consumer;
 
 /**
  * 基于组合模式的 AgentScope {@link HarnessAgent} 统一运行执行器：
- * 集中托管各模式的 {@link HarnessAgent} 单例缓存、跨模式共享用户长期记忆（{@link SharedUserMemoryStore}）、
- * 轮次中间件、流式执行、协作式中断以及容器停机销毁，彻底取代模板继承基类。
+ * 集中托管各模式的双实例缓存（Web/DM 启用个人长期记忆 vs 群聊物理四禁隔离）、
+ * 跨模式共享用户长期记忆（{@link SharedUserMemoryStore}）、轮次中间件、流式执行、协作式中断以及容器停机销毁。
  *
  * @author mcc
  * @since 2026-11-29
@@ -57,12 +57,31 @@ public class HarnessAgentExecutor {
 
     public static final long CANCEL_FALLBACK_DELAY_MS = 1500L;
 
+    private static final String WORKSPACE_ROOT_DIR = "web-agent-workspaces";
+    private static final String NO_MEMORY_WORKSPACE_SUFFIX = "-nomem";
+
     private final WebAgentProperties properties;
     private final ModelFactory modelFactory;
     private final ObjectProvider<DistributedStore> distributedStoreProvider;
     private final ObjectProvider<SharedUserMemoryStore> sharedUserMemoryStoreProvider;
 
-    private final Map<AgentModeEnum, HarnessAgent> cachedAgents = new ConcurrentHashMap<>(4);
+    private final Map<AgentCacheKey, HarnessAgent> cachedAgents = new ConcurrentHashMap<>(8);
+
+    /**
+     * Agent 实例缓存复合键：按模式与是否启用长期记忆进行双实例物理隔离。
+     *
+     * @param mode          交互模式枚举
+     * @param memoryEnabled 是否启用个人长期记忆（Web/DM 为 {@code true}，IM 群聊为 {@code false}）
+     */
+    public record AgentCacheKey(AgentModeEnum mode, boolean memoryEnabled) {
+
+        /**
+         * 根据交互模式与 {@code disableLongTermMemory} 开关构造缓存键。
+         */
+        public static AgentCacheKey of(AgentModeEnum mode, boolean disableLongTermMemory) {
+            return new AgentCacheKey(mode, !disableLongTermMemory);
+        }
+    }
 
     /**
      * 执行单轮 {@link HarnessAgent} 流式推理、运行时上下文注入与停止中断句柄注册。
@@ -72,9 +91,10 @@ public class HarnessAgentExecutor {
             HarnessRunSpec spec,
             Consumer<TurnExecutionHandle> onHandleReady) {
 
-        HarnessAgent agent = getOrCreateAgent(spec);
+        AgentCacheKey cacheKey = AgentCacheKey.of(spec.mode(), ctx.disableLongTermMemory());
+        HarnessAgent agent = getOrCreateAgent(spec, cacheKey);
         RuntimeContext runtimeContext = RuntimeContext.builder()
-                .userId(String.valueOf(ctx.userId()))
+                .userId(ctx.resolveAgentUserKey())
                 .sessionId(ctx.sessionId())
                 .build();
         runtimeContext.put(AgentEventMapper.class, ctx.eventMapper());
@@ -87,7 +107,7 @@ public class HarnessAgentExecutor {
 
         String text = (spec.effectiveUserInput() != null && !spec.effectiveUserInput().isBlank())
                 ? spec.effectiveUserInput()
-                : ctx.userContent();
+                : ctx.buildPrefixedUserContent();
         Msg inputMsg = Msg.builder()
                 .role(MsgRole.USER)
                 .textContent(text)
@@ -123,9 +143,29 @@ public class HarnessAgentExecutor {
      * 驱逐指定模式下某用户会话在 JVM 内存中的 AgentScope 状态缓存。
      */
     public void evictStateCache(AgentModeEnum mode, Long userId, String sessionId) {
-        HarnessAgent agent = mode != null ? cachedAgents.get(mode) : null;
-        if (agent != null && userId != null && sessionId != null && !sessionId.isBlank()) {
-            agent.clearStateCache(String.valueOf(userId), sessionId);
+        if (userId != null) {
+            evictStateCache(mode, String.valueOf(userId), sessionId);
+        }
+    }
+
+    /**
+     * 按隔离键 {@code agentUserKey} 同时驱逐指定模式启用记忆与禁用记忆两个缓存位中的状态缓存。
+     */
+    public void evictStateCache(AgentModeEnum mode, String agentUserKey, String sessionId) {
+        if (mode == null
+                || agentUserKey == null
+                || agentUserKey.isBlank()
+                || sessionId == null
+                || sessionId.isBlank()) {
+            return;
+        }
+        HarnessAgent memoryAgent = cachedAgents.get(new AgentCacheKey(mode, true));
+        if (memoryAgent != null) {
+            memoryAgent.clearStateCache(agentUserKey, sessionId);
+        }
+        HarnessAgent noMemoryAgent = cachedAgents.get(new AgentCacheKey(mode, false));
+        if (noMemoryAgent != null) {
+            noMemoryAgent.clearStateCache(agentUserKey, sessionId);
         }
     }
 
@@ -137,37 +177,36 @@ public class HarnessAgentExecutor {
         return modelFactory.hasSlot(preferred) ? preferred : ModelSlotEnum.CHAT;
     }
 
-    private HarnessAgent getOrCreateAgent(HarnessRunSpec spec) {
-        return cachedAgents.computeIfAbsent(spec.mode(), ignored -> buildAgent(spec));
+    private HarnessAgent getOrCreateAgent(HarnessRunSpec spec, AgentCacheKey cacheKey) {
+        return cachedAgents.computeIfAbsent(cacheKey, key -> buildAgent(spec, key.memoryEnabled()));
     }
 
-    private HarnessAgent buildAgent(HarnessRunSpec spec) {
+    HarnessAgent buildAgent(HarnessRunSpec spec, boolean memoryEnabled) {
         DistributedStore distributedStore = distributedStoreProvider != null
                 ? distributedStoreProvider.getIfAvailable()
                 : null;
-        SharedUserMemoryStore sharedUserMemoryStore = sharedUserMemoryStoreProvider != null
-                ? sharedUserMemoryStoreProvider.getIfAvailable()
-                : null;
-        if (distributedStore == null || sharedUserMemoryStore == null) {
-            throw new IllegalStateException("DistributedStore 或 SharedUserMemoryStore 不可用");
+        if (distributedStore == null) {
+            throw new IllegalStateException("DistributedStore 不可用");
+        }
+
+        SharedUserMemoryStore sharedUserMemoryStore = null;
+        if (memoryEnabled) {
+            sharedUserMemoryStore = sharedUserMemoryStoreProvider != null
+                    ? sharedUserMemoryStoreProvider.getIfAvailable()
+                    : null;
+            if (sharedUserMemoryStore == null) {
+                throw new IllegalStateException("SharedUserMemoryStore 不可用");
+            }
         }
 
         String agentId = spec.agentId();
-        Path workspaceDir = Path.of(System.getProperty("java.io.tmpdir"), "web-agent-workspaces", agentId);
+        String workspaceDirName = memoryEnabled ? agentId : agentId + NO_MEMORY_WORKSPACE_SUFFIX;
+        Path workspaceDir = Path.of(System.getProperty("java.io.tmpdir"), WORKSPACE_ROOT_DIR, workspaceDirName);
         try {
             Files.createDirectories(workspaceDir);
         } catch (IOException e) {
             throw new IllegalStateException("创建 Agent 工作目录失败", e);
         }
-
-        MemoryConfig memoryConfig = MemoryConfig.builder()
-                .model(modelFactory.hasSlot(ModelSlotEnum.MEMORY)
-                        ? modelFactory.getModel(ModelSlotEnum.MEMORY)
-                        : modelFactory.getModel(ModelSlotEnum.CHAT))
-                .flushTrigger(properties.getMemory().isFlushEnabled()
-                        ? MemoryConfig.FlushTrigger.always()
-                        : MemoryConfig.FlushTrigger.never())
-                .build();
 
         HarnessAgent.Builder builder = HarnessAgent.builder()
                 .agentId(agentId)
@@ -176,8 +215,6 @@ public class HarnessAgentExecutor {
                 .model(modelFactory.getModel(resolveEffectiveModelSlot(spec.primaryModelSlot())))
                 .sysPrompt(spec.systemPrompt())
                 .distributedStore(distributedStore)
-                .filesystem(new RemoteFilesystemSpec(sharedUserMemoryStore).isolationScope(IsolationScope.USER))
-                .memory(memoryConfig)
                 .maxIters(spec.maxIters())
                 .checkRunning(false)
                 .disableShellTool()
@@ -197,6 +234,25 @@ public class HarnessAgentExecutor {
                         .build())
                 .middleware(new TurnOptionsMiddleware())
                 .middleware(new ToolArgsCaptureMiddleware(EventSourceEnum.MAIN));
+
+        if (memoryEnabled) {
+            MemoryConfig memoryConfig = MemoryConfig.builder()
+                    .model(modelFactory.hasSlot(ModelSlotEnum.MEMORY)
+                            ? modelFactory.getModel(ModelSlotEnum.MEMORY)
+                            : modelFactory.getModel(ModelSlotEnum.CHAT))
+                    .flushTrigger(properties.getMemory().isFlushEnabled()
+                            ? MemoryConfig.FlushTrigger.always()
+                            : MemoryConfig.FlushTrigger.never())
+                    .build();
+            builder.filesystem(new RemoteFilesystemSpec(sharedUserMemoryStore).isolationScope(IsolationScope.USER))
+                    .memory(memoryConfig);
+        } else {
+            // 群聊物理四禁隔离：不挂载 SharedUserMemoryStore，彻底禁用记忆钩子、记忆工具、工作区上下文与本地 Transcript
+            builder.disableMemoryHooks()
+                    .disableMemoryTools()
+                    .disableWorkspaceContext()
+                    .disableTranscript();
+        }
 
         Toolkit toolkit = spec.toolkitSupplier() != null ? spec.toolkitSupplier().get() : null;
         if (toolkit == null) {

@@ -86,11 +86,51 @@ async function syncConversationFromRoute(): Promise<void> {
   }
 }
 
+const VISIBILITY_SYNC_COOLDOWN_MS = 15_000;
+let lastVisibilitySyncAt = 0;
+
 function handleVisibilityResume(): void {
   if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
     return;
   }
   turnStore.ensureLiveConnection();
+  void syncImConversationsOnResume();
+}
+
+async function syncImConversationsOnResume(): Promise<void> {
+  const now = Date.now();
+  if (now - lastVisibilitySyncAt < VISIBILITY_SYNC_COOLDOWN_MS) {
+    return;
+  }
+  lastVisibilitySyncAt = now;
+
+  const prevActive = conversationStore.activeConversation;
+  const prevId = prevActive?.id ?? null;
+  const prevChannel = prevActive?.sourceChannel;
+  const prevLastMessageAt = prevActive?.lastMessageAt;
+  const prevMessageCount = prevActive?.messageCount;
+
+  try {
+    const latestList = await conversationStore.loadConversations();
+    if (
+      prevId == null ||
+      !prevChannel ||
+      prevChannel === 'web' ||
+      turnStore.isRunning ||
+      conversationStore.activeConversationId !== prevId
+    ) {
+      return;
+    }
+    const latest = latestList.find((c) => c.id === prevId);
+    if (
+      latest &&
+      (latest.lastMessageAt !== prevLastMessageAt || latest.messageCount !== prevMessageCount)
+    ) {
+      await conversationStore.selectConversation(prevId);
+    }
+  } catch {
+    // 切屏静默同步失败不干扰用户当前视图
+  }
 }
 
 function consumeOAuthBoundNotice(): void {
@@ -120,6 +160,7 @@ onMounted(async () => {
     window.addEventListener('online', handleVisibilityResume);
   }
   consumeOAuthBoundNotice();
+  lastVisibilitySyncAt = Date.now();
   void conversationStore.loadConversations();
   await syncConversationFromRoute();
 });

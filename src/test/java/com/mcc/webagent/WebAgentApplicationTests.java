@@ -7,6 +7,8 @@ import com.mcc.webagent.config.AuthTokenInterceptor;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.manager.ObjectStorageManager;
 import com.mcc.webagent.mapper.ArtifactMapper;
+import com.mcc.webagent.mapper.ChannelConversationBindingMapper;
+import com.mcc.webagent.mapper.ChannelUserIdentityMapper;
 import com.mcc.webagent.mapper.ChatConversationMapper;
 import com.mcc.webagent.mapper.ChatMessageMapper;
 import com.mcc.webagent.mapper.ChatTurnMapper;
@@ -20,6 +22,7 @@ import com.mcc.webagent.mapper.ToolCallLogMapper;
 import com.mcc.webagent.mapper.UserMapper;
 import com.mcc.webagent.mapper.UserOAuthIdentityMapper;
 import com.mcc.webagent.mapper.UserRoleMapper;
+import com.mcc.webagent.service.ChannelBindService;
 import com.mcc.webagent.service.EmailVerificationService;
 import com.mcc.webagent.service.OAuthService;
 import com.mcc.webagent.service.UserService;
@@ -80,6 +83,12 @@ class WebAgentApplicationTests {
     @MockitoBean
     private PptDeckMapper pptDeckMapper;
 
+    @MockitoBean
+    private ChannelUserIdentityMapper channelUserIdentityMapper;
+
+    @MockitoBean
+    private ChannelConversationBindingMapper channelConversationBindingMapper;
+
     @Autowired
     private WebAgentProperties properties;
 
@@ -97,6 +106,9 @@ class WebAgentApplicationTests {
 
     @Autowired
     private EmailVerificationService emailVerificationService;
+
+    @Autowired
+    private ChannelBindService channelBindService;
 
     @Autowired
     @Qualifier("jackson2ObjectMapper")
@@ -129,6 +141,9 @@ class WebAgentApplicationTests {
         assertThat(userService).isNotNull();
         assertThat(oauthService).isNotNull();
         assertThat(emailVerificationService).isNotNull();
+        assertThat(channelBindService).isNotNull();
+        assertThat(properties.getChannel().getFeishu().isEnabled()).isFalse();
+        assertThat(properties.getChannel().getQqBot().isEnabled()).isFalse();
         assertThat(jackson2ObjectMapper).isNotNull();
         assertThat(jackson3JsonMapper).isNotNull();
         assertThat(distributedStore).isNull();

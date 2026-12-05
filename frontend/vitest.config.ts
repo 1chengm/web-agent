@@ -18,7 +18,7 @@ export default defineConfig({
         },
       },
     },
-    include: ['tests/**/*.spec.ts'],
+    include: ['tests/**/*.spec.ts', 'src/**/__tests__/*.spec.ts'],
     clearMocks: true,
     restoreMocks: true,
   },

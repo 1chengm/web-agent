@@ -30,17 +30,25 @@ public class ChatModeHandler implements AgentModeHandler {
 
     @Override
     public void execute(TurnExecutionContext ctx, Consumer<TurnExecutionHandle> onHandleReady) {
+        String systemPrompt = ctx.disableLongTermMemory()
+                ? AgentPromptConstant.CHAT_GROUP_SYSTEM_PROMPT
+                : AgentPromptConstant.CHAT_SYSTEM_PROMPT;
         HarnessRunSpec spec = HarnessRunSpec.simple(
                 mode(),
                 primaryModelSlot(),
-                AgentPromptConstant.CHAT_SYSTEM_PROMPT,
+                systemPrompt,
                 CHAT_MAX_ITERS,
-                ctx.userContent());
+                ctx.buildPrefixedUserContent());
         harnessExecutor.execute(ctx, spec, onHandleReady);
     }
 
     @Override
     public void evictStateCache(Long userId, String sessionId) {
         harnessExecutor.evictStateCache(mode(), userId, sessionId);
+    }
+
+    @Override
+    public void evictStateCache(String agentUserKey, String sessionId) {
+        harnessExecutor.evictStateCache(mode(), agentUserKey, sessionId);
     }
 }

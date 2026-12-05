@@ -469,6 +469,31 @@ function modeIcon(mode: AgentMode) {
       return MessageSquare;
   }
 }
+
+function channelBadgeMeta(conv: Conversation): { label: string; className: string } | null {
+  const ch = conv.sourceChannel;
+  if (!ch || ch === 'web') return null;
+  const isGroup = conv.sourceScope === 'group';
+  if (ch === 'feishu') {
+    return {
+      label: isGroup ? '飞书群' : '飞书',
+      className: 'bg-sky-500/12 text-sky-700 dark:text-sky-300',
+    };
+  }
+  if (ch === 'qq_bot') {
+    return {
+      label: isGroup ? 'QQ群' : 'QQ',
+      className: 'bg-indigo-500/12 text-indigo-700 dark:text-indigo-300',
+    };
+  }
+  if (ch === 'telegram') {
+    return {
+      label: isGroup ? 'TG群' : 'TG',
+      className: 'bg-cyan-500/12 text-cyan-700 dark:text-cyan-300',
+    };
+  }
+  return null;
+}
 </script>
 
 <template>
@@ -643,6 +668,14 @@ function modeIcon(mode: AgentMode) {
                   aria-hidden="true"
                 />
                 <span class="min-w-0 flex-1 truncate">{{ conv.title }}</span>
+                <span
+                  v-if="channelBadgeMeta(conv)"
+                  :data-testid="`conv-channel-badge-${conv.id}`"
+                  class="shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-medium leading-none"
+                  :class="channelBadgeMeta(conv)!.className"
+                >
+                  {{ channelBadgeMeta(conv)!.label }}
+                </span>
                 <GitFork
                   v-if="conv.parentConversationId != null"
                   class="h-3 w-3 shrink-0 opacity-60"

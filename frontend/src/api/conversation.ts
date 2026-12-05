@@ -1,4 +1,5 @@
 import { apiRequest } from './client';
+import type { ChannelChatScope, ChannelType } from '@/types/channel';
 import type {
   Conversation,
   ConversationDetailResponse,
@@ -22,6 +23,29 @@ function normalizeMode(rawMode: unknown): AgentMode {
   return 'chat';
 }
 
+function normalizeChannelType(raw: unknown): ChannelType | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const normalized = raw.trim().toLowerCase();
+  if (
+    normalized === 'web' ||
+    normalized === 'feishu' ||
+    normalized === 'qq_bot' ||
+    normalized === 'telegram'
+  ) {
+    return normalized;
+  }
+  return undefined;
+}
+
+function normalizeChannelScope(raw: unknown): ChannelChatScope | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === 'dm' || normalized === 'group') {
+    return normalized;
+  }
+  return undefined;
+}
+
 export function normalizeConversation(raw: unknown): Conversation {
   const obj = isRecord(raw) ? raw : {};
   const id = Number(obj.id ?? 0);
@@ -38,6 +62,8 @@ export function normalizeConversation(raw: unknown): Conversation {
     title: typeof obj.title === 'string' && obj.title.trim().length > 0 ? obj.title : '新对话',
     sessionId: typeof obj.sessionId === 'string' ? obj.sessionId : `chat-${id}`,
     siteId: obj.siteId != null ? Number(obj.siteId) : null,
+    sourceChannel: normalizeChannelType(obj.sourceChannel),
+    sourceScope: normalizeChannelScope(obj.sourceScope),
     lastMessageAt:
       typeof obj.lastMessageAt === 'string'
         ? obj.lastMessageAt

@@ -55,5 +55,17 @@ public interface AgentModeHandler {
      * @param sessionId AgentScope 会话标识
      */
     default void evictStateCache(Long userId, String sessionId) {
+        if (userId != null) {
+            evictStateCache(String.valueOf(userId), sessionId);
+        }
+    }
+
+    /**
+     * 按隔离键 {@code agentUserKey} 与会话标识驱逐 JVM 内存中的 AgentScope 状态缓存。
+     *
+     * @param agentUserKey AgentScope 用户/群聊隔离键
+     * @param sessionId    AgentScope 会话标识
+     */
+    default void evictStateCache(String agentUserKey, String sessionId) {
     }
 }

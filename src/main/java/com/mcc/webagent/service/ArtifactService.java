@@ -27,4 +27,9 @@ public interface ArtifactService {
      * 鉴权打开指定产物的二进制下载流。
      */
     ArtifactDownloadDTO openDownload(Long userId, Long artifactId);
+
+    /**
+     * 供已通过无状态 HMAC 验签的公开下载端点使用，严格仅放行 {@code status == READY && kind == ppt_file} 的 PPT 产物。
+     */
+    ArtifactDownloadDTO openPublicSignedDownload(Long artifactId);
 }

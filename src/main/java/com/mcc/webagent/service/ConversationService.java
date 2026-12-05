@@ -2,6 +2,7 @@ package com.mcc.webagent.service;
 
 import com.mcc.webagent.model.dto.ConversationDTO;
 import com.mcc.webagent.model.param.ConversationPageParam;
+import com.mcc.webagent.model.param.CreateChannelConversationParam;
 import com.mcc.webagent.model.param.MessageQueryParam;
 import com.mcc.webagent.model.request.CreateConversationRequest;
 import com.mcc.webagent.model.request.ForkConversationRequest;
@@ -20,6 +21,11 @@ import com.mcc.webagent.model.vo.MessageListVO;
 public interface ConversationService {
 
     ConversationVO createConversation(Long userId, CreateConversationRequest request);
+
+    /**
+     * 供内部 IM 渠道入站服务创建携带渠道来源、作用域与双键记忆隔离标识的新会话。
+     */
+    ConversationDTO createChannelConversation(CreateChannelConversationParam param);
 
     ConversationListVO listConversations(ConversationPageParam param);
 

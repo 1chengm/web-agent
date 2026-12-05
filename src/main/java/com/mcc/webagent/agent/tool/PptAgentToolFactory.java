@@ -2,6 +2,7 @@ package com.mcc.webagent.agent.tool;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.agent.context.TurnPptContext;
+import com.mcc.webagent.model.dto.PptOutlineDTO;
 import com.mcc.webagent.model.vo.PptDeckVO;
 import com.mcc.webagent.service.PptService;
 import io.agentscope.core.agent.RuntimeContext;
@@ -14,6 +15,7 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -53,7 +55,7 @@ public class PptAgentToolFactory {
 
     private String toCompactResultJson(PptDeckVO vo, String action) {
         try {
-            Map<String, Object> summary = new LinkedHashMap<>(8);
+            Map<String, Object> summary = new LinkedHashMap<>(12);
             summary.put("action", action);
             summary.put("deckId", vo.getId());
             summary.put("artifactId", vo.getArtifactId());
@@ -67,6 +69,23 @@ public class PptAgentToolFactory {
                     : 0);
             summary.put("generatedSlides", vo.getSlides() != null ? vo.getSlides().size() : 0);
             summary.put("downloadUrl", vo.getDownloadUrl());
+            if (TOOL_GENERATE_OUTLINE.equals(action)
+                    && vo.getOutline() != null
+                    && vo.getOutline().getSlides() != null
+                    && !vo.getOutline().getSlides().isEmpty()) {
+                List<Map<String, Object>> compactSlides = new ArrayList<>(vo.getOutline().getSlides().size());
+                for (PptOutlineDTO.SlideOutlineItem item : vo.getOutline().getSlides()) {
+                    if (item == null) {
+                        continue;
+                    }
+                    Map<String, Object> slideSummary = new LinkedHashMap<>(4);
+                    slideSummary.put("pageIndex", item.getPageIndex());
+                    slideSummary.put("title", item.getTitle());
+                    slideSummary.put("keyPoints", item.getKeyPoints() != null ? item.getKeyPoints() : Collections.emptyList());
+                    compactSlides.add(slideSummary);
+                }
+                summary.put("outline", compactSlides);
+            }
             return jackson2.writeValueAsString(summary);
         } catch (Exception e) {
             return "{\"status\":\"" + vo.getStatus() + "\",\"deckId\":" + vo.getId() + "}";

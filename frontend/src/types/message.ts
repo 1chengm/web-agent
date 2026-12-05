@@ -24,6 +24,12 @@ export interface AttachmentBlock {
   items: AttachmentItem[];
 }
 
+export interface SenderBlock {
+  type: 'sender';
+  label: string;
+  channel?: string;
+}
+
 export interface TextBlock {
   type: 'text';
   source?: EventSourceOrigin;
@@ -87,7 +93,8 @@ export type MessageBlock =
   | ToolResultBlock
   | ArtifactBlock
   | SelectionBlock
-  | AttachmentBlock;
+  | AttachmentBlock
+  | SenderBlock;
 
 export interface ChatMessage {
   id: number;

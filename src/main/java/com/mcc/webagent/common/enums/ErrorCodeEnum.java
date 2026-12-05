@@ -147,6 +147,16 @@ public enum ErrorCodeEnum {
      */
     OAUTH_UNBIND_LOCKOUT(20017, HttpStatus.BAD_REQUEST, "解绑后将无法登录，请先绑定并验证邮箱或其他第三方账号"),
 
+    /**
+     * IM 渠道不受支持或未启用。
+     */
+    CHANNEL_UNSUPPORTED(20018, HttpStatus.BAD_REQUEST, "不支持或未启用的 IM 渠道"),
+
+    /**
+     * IM 渠道反向绑定码无效或已过期。
+     */
+    CHANNEL_BIND_CODE_INVALID(20019, HttpStatus.BAD_REQUEST, "绑定码无效或已过期，请在 Epsilon 个人中心重新获取"),
+
     // ==================== 30xxx 对话与站点业务错误 ====================
 
     /**
@@ -180,6 +190,11 @@ public enum ErrorCodeEnum {
      * 目标文件不存在或对象键非法。
      */
     FILE_NOT_FOUND(40004, HttpStatus.NOT_FOUND, "File not found"),
+
+    /**
+     * 产物公开下载链接的 HMAC 签名无效或已过期。
+     */
+    ARTIFACT_DOWNLOAD_SIGN_INVALID(40005, HttpStatus.FORBIDDEN, "下载链接签名无效或已过期"),
 
     // ==================== 50xxx 服务端与第三方依赖错误 ====================
 

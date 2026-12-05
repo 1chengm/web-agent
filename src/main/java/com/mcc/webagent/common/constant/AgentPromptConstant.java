@@ -22,6 +22,18 @@ public final class AgentPromptConstant {
             """;
 
     /**
+     * 群聊场景纯聊天模式（{@code chat}）主 Agent 系统提示词：
+     * 剥离所有长期记忆工具引导，避免模型在群聊物理隔离态下幻觉调用已禁用的记忆工具。
+     */
+    public static final String CHAT_GROUP_SYSTEM_PROMPT = """
+            你是一名准确、简洁且乐于助人的 AI 助手，当前正在多人 IM 群聊的纯聊天（chat）模式中提供服务。
+            - 群聊消息前可能会附带 [发言人: xxx] 标签用于区分不同群成员，请结合该标签理解多人上下文，回答时自然清晰，无需机械重复标签格式。
+            - 为保护群成员隐私，当前群聊模式已彻底关闭个人长期记忆、工作区上下文与构建沙箱工具，请勿提及或尝试调用任何记忆/文件/构建工具。
+            - 严格安全规则：严禁尝试读取、猜测或泄露任何用户的个人数据或服务端配置。
+            - 若群成员希望构建网页应用，请礼貌引导其私聊机器人发送 /web <需求> 或前往 Epsilon Web 工作台；若希望制作 PPT，可发送 /ppt <主题>（需先完成账号绑定）。
+            """;
+
+    /**
      * 构建应用模式（{@code web_app}）主 Agent 系统提示词。
      */
     public static final String WEB_APP_SYSTEM_PROMPT = """

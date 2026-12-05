@@ -108,6 +108,25 @@ public class ArtifactServiceImpl implements ArtifactService {
     @Override
     public ArtifactDownloadDTO openDownload(Long userId, Long artifactId) {
         ArtifactPO artifact = findOwnedArtifact(userId, artifactId);
+        return openReadyBinaryStream(artifact, artifactId);
+    }
+
+    @Override
+    public ArtifactDownloadDTO openPublicSignedDownload(Long artifactId) {
+        if (artifactId == null || artifactId <= 0L) {
+            throw BusinessException.badRequest("产物 ID 非法");
+        }
+        ArtifactPO artifact = artifactMapper.selectById(artifactId);
+        if (artifact == null) {
+            throw BusinessException.notFound("产物不存在：" + artifactId);
+        }
+        if (!ArtifactKindEnum.PPT_FILE.getCode().equals(artifact.getKind())) {
+            throw BusinessException.forbidden("该类型产物不支持公开签名下载");
+        }
+        return openReadyBinaryStream(artifact, artifactId);
+    }
+
+    private ArtifactDownloadDTO openReadyBinaryStream(ArtifactPO artifact, Long artifactId) {
         if (!ArtifactStatusEnum.READY.getDbCode().equals(artifact.getStatus())
                 || artifact.getObjectKey() == null
                 || artifact.getObjectKey().isBlank()) {

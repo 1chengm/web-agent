@@ -31,6 +31,7 @@ public class WebMvcConfig implements WebMvcConfigurer {
                         "/api/users/logout",
                         "/api/users/oauth/*/authorize",
                         "/api/users/oauth/*/callback",
-                        "/api/files/view/**");
+                        "/api/files/view/**",
+                        "/api/artifacts/*/public-download/**");
     }
 }

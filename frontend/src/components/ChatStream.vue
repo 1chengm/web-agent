@@ -24,6 +24,7 @@ import type {
   AttachmentItem,
   ChatMessage,
   SelectionBlock,
+  SenderBlock,
 } from '@/types/message';
 import {
   formatSelectionBadgeLocation,
@@ -189,6 +190,24 @@ function getMessageAttachments(msg: ChatMessage): AttachmentItem[] {
     }
   }
   return items;
+}
+
+function getMessageSender(msg: ChatMessage): SenderBlock | null {
+  for (const blk of msg.blocks) {
+    if (blk.type === 'sender') {
+      return blk;
+    }
+  }
+  return null;
+}
+
+function formatSenderChannelTag(channel?: string): string {
+  if (!channel) return '';
+  const lower = channel.trim().toLowerCase();
+  if (lower === 'feishu') return '飞书';
+  if (lower === 'qq_bot') return 'QQ';
+  if (lower === 'telegram') return 'TG';
+  return channel;
 }
 
 function formatAttachmentBytes(bytes?: number): string {
@@ -562,6 +581,21 @@ watch(
 
           <!-- Read-only User Bubble -->
           <template v-else>
+            <div
+              v-if="getMessageSender(msg)"
+              data-testid="user-sender-badge"
+              class="inline-flex items-center gap-1.5 pr-1 text-[11px]"
+              style="color: var(--wa-text-muted)"
+            >
+              <span class="font-medium">{{ getMessageSender(msg)!.label }}</span>
+              <span
+                v-if="formatSenderChannelTag(getMessageSender(msg)!.channel)"
+                class="rounded px-1 py-0.5 text-[10px] leading-none wa-subtle"
+              >
+                {{ formatSenderChannelTag(getMessageSender(msg)!.channel) }}
+              </span>
+            </div>
+
             <div
               class="min-w-0 max-w-[90%] sm:max-w-[85%] rounded-2xl px-3.5 py-2.5 sm:px-4 sm:py-3 text-[14.5px] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]"
               style="background-color: var(--wa-user-bubble); color: var(--wa-text-primary)"

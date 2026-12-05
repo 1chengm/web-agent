@@ -12,3 +12,8 @@ webagent:
   ppt:
     image:
       enabled: false
+  channel:
+    feishu:
+      enabled: false
+    qq-bot:
+      enabled: false

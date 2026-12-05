@@ -43,6 +43,46 @@ public final class RedisKeyConstant {
      */
     public static final String OAUTH_STATE_PREFIX = "oauth:state:";
 
+    /**
+     * IM 渠道反向绑定码键前缀，完整格式：channel:bind:code:{code}。
+     */
+    public static final String CHANNEL_BIND_CODE_PREFIX = "channel:bind:code:";
+
+    /**
+     * IM 渠道绑定码试错频控键前缀，完整格式：channel:bind:fail:{channel}:{externalUserId}。
+     */
+    public static final String CHANNEL_BIND_FAIL_PREFIX = "channel:bind:fail:";
+
+    /**
+     * IM 渠道入站事件幂等去重键前缀，完整格式：channel:dedup:{channel}:{eventId}。
+     */
+    public static final String CHANNEL_EVENT_DEDUP_PREFIX = "channel:dedup:";
+
+    /**
+     * IM 聊天窗口短粒度串行锁键前缀，完整格式：channel:chat:lock:{channel}:{appId}:{scope}:{chatId}。
+     */
+    public static final String CHANNEL_CHAT_LOCK_PREFIX = "channel:chat:lock:";
+
+    /**
+     * IM 渠道 AccessToken 缓存键前缀，完整格式：channel:token:{channel}:{appId}。
+     */
+    public static final String CHANNEL_ACCESS_TOKEN_PREFIX = "channel:token:";
+
+    /**
+     * QQ 机器人同 msg_id 被动回复递增序号键前缀，完整格式：channel:qq:msgseq:{msgId}。
+     */
+    public static final String CHANNEL_QQ_MSGSEQ_PREFIX = "channel:qq:msgseq:";
+
+    /**
+     * IM 群聊每小时聊天频控键前缀，完整格式：channel:group:chat:{yyyyMMddHH}:{channel}:{groupId}。
+     */
+    public static final String CHANNEL_GROUP_CHAT_LIMIT_PREFIX = "channel:group:chat:";
+
+    /**
+     * IM 群聊每小时 PPT 频控键前缀，完整格式：channel:group:ppt:{yyyyMMddHH}:{channel}:{groupId}。
+     */
+    public static final String CHANNEL_GROUP_PPT_LIMIT_PREFIX = "channel:group:ppt:";
+
     private RedisKeyConstant() {
     }
 
@@ -99,5 +139,66 @@ public final class RedisKeyConstant {
      */
     public static String buildOAuthStateKey(String state) {
         return OAUTH_STATE_PREFIX + state;
+    }
+
+    /**
+     * 构造 IM 渠道反向绑定码 Redis 键。
+     */
+    public static String buildChannelBindCodeKey(String code) {
+        return CHANNEL_BIND_CODE_PREFIX + code;
+    }
+
+    /**
+     * 构造 IM 渠道绑定码试错频控 Redis 键。
+     */
+    public static String buildChannelBindFailKey(String channelType, String externalUserId) {
+        return CHANNEL_BIND_FAIL_PREFIX + channelType + ":" + externalUserId;
+    }
+
+    /**
+     * 构造 IM 渠道入站事件去重 Redis 键。
+     */
+    public static String buildChannelEventDedupKey(String channelType, String eventId) {
+        return CHANNEL_EVENT_DEDUP_PREFIX + channelType + ":" + eventId;
+    }
+
+    /**
+     * 构造 IM 聊天窗口串行锁 Redis 键。
+     */
+    public static String buildChannelChatLockKey(
+            String channelType,
+            String appId,
+            String chatScope,
+            String externalChatId) {
+        String safeAppId = appId != null ? appId : "";
+        return CHANNEL_CHAT_LOCK_PREFIX + channelType + ":" + safeAppId + ":" + chatScope + ":" + externalChatId;
+    }
+
+    /**
+     * 构造 IM 渠道 AccessToken 缓存 Redis 键。
+     */
+    public static String buildChannelAccessTokenKey(String channelType, String appId) {
+        return CHANNEL_ACCESS_TOKEN_PREFIX + channelType + ":" + appId;
+    }
+
+    /**
+     * 构造 QQ 机器人被动回复 msg_seq 递增 Redis 键。
+     */
+    public static String buildQqMsgSeqKey(String msgId) {
+        return CHANNEL_QQ_MSGSEQ_PREFIX + msgId;
+    }
+
+    /**
+     * 构造 IM 群聊每小时聊天频控 Redis 键。
+     */
+    public static String buildChannelGroupChatLimitKey(String yyyyMMddHH, String channelType, String externalGroupId) {
+        return CHANNEL_GROUP_CHAT_LIMIT_PREFIX + yyyyMMddHH + ":" + channelType + ":" + externalGroupId;
+    }
+
+    /**
+     * 构造 IM 群聊每小时 PPT 频控 Redis 键。
+     */
+    public static String buildChannelGroupPptLimitKey(String yyyyMMddHH, String channelType, String externalGroupId) {
+        return CHANNEL_GROUP_PPT_LIMIT_PREFIX + yyyyMMddHH + ":" + channelType + ":" + externalGroupId;
     }
 }

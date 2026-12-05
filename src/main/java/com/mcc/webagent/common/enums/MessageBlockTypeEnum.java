@@ -46,7 +46,12 @@ public enum MessageBlockTypeEnum {
     /**
      * 用户在本轮上传挂载的附件清单块（供历史对话气泡展示与 {@code editLastTurn} 自动继承）。
      */
-    ATTACHMENT("attachment");
+    ATTACHMENT("attachment"),
+
+    /**
+     * IM 群聊发言人轻量元数据块（记录发言人展示标签与来源渠道，不污染正文内容）。
+     */
+    SENDER("sender");
 
     private final String code;
 

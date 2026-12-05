@@ -6,6 +6,8 @@ import com.mcc.webagent.common.constant.ChatConstant;
 import com.mcc.webagent.common.enums.AgentModeEnum;
 import com.mcc.webagent.common.enums.ArtifactKindEnum;
 import com.mcc.webagent.common.enums.ArtifactStatusEnum;
+import com.mcc.webagent.common.enums.ChannelChatScopeEnum;
+import com.mcc.webagent.common.enums.ChannelTypeEnum;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.enums.TurnStatusEnum;
 import com.mcc.webagent.common.exception.BusinessException;
@@ -23,6 +25,7 @@ import com.mcc.webagent.mapper.SiteMapper;
 import com.mcc.webagent.model.dto.ConversationDTO;
 import com.mcc.webagent.model.dto.SiteDTO;
 import com.mcc.webagent.model.param.ConversationPageParam;
+import com.mcc.webagent.model.param.CreateChannelConversationParam;
 import com.mcc.webagent.model.param.MessageQueryParam;
 import com.mcc.webagent.model.po.ArtifactPO;
 import com.mcc.webagent.model.po.ChatConversationPO;
@@ -89,7 +92,9 @@ public class ConversationServiceImpl implements ConversationService {
     public ConversationVO createConversation(Long userId, CreateConversationRequest request) {
         AgentModeEnum mode = resolveCreateMode(request != null ? request.getMode() : null);
         String title = normalizeTitle(request != null ? request.getTitle() : null, ChatConstant.DEFAULT_CONVERSATION_TITLE);
-        ChatConversationPO convPO = insertConversationRecord(userId, mode, null, null, 0, title);
+        ChatConversationPO convPO = insertConversationRecord(
+                userId, mode, null, null, 0, title,
+                ChannelTypeEnum.WEB.getCode(), ChannelChatScopeEnum.DM.getCode(), null);
 
         Long siteId = null;
         if (mode == AgentModeEnum.WEB_APP) {
@@ -97,6 +102,39 @@ public class ConversationServiceImpl implements ConversationService {
             siteId = siteDTO.getId();
         }
         return toConversationVO(convPO, siteId);
+    }
+
+    @Override
+    public ConversationDTO createChannelConversation(CreateChannelConversationParam param) {
+        if (param == null || param.getOwnerUserId() == null) {
+            throw BusinessException.badRequest("渠道会话归属用户 ID 不能为空");
+        }
+        AgentModeEnum mode = param.getMode() != null ? param.getMode() : AgentModeEnum.CHAT;
+        if (!mode.isMvpEnabled()) {
+            throw BusinessException.notImplemented("该模式暂未开放：" + mode.getCode());
+        }
+        ChannelTypeEnum sourceChannel = param.getSourceChannel() != null ? param.getSourceChannel() : ChannelTypeEnum.WEB;
+        ChannelChatScopeEnum sourceScope = param.getSourceScope() != null ? param.getSourceScope() : ChannelChatScopeEnum.DM;
+        String title = normalizeTitle(param.getTitle(), ChatConstant.DEFAULT_CONVERSATION_TITLE);
+        String agentUserKey = (param.getAgentUserKey() != null && !param.getAgentUserKey().isBlank())
+                ? param.getAgentUserKey().trim()
+                : null;
+
+        ChatConversationPO convPO = insertConversationRecord(
+                param.getOwnerUserId(),
+                mode,
+                null,
+                null,
+                0,
+                title,
+                sourceChannel.getCode(),
+                sourceScope.getCode(),
+                agentUserKey);
+
+        if (mode == AgentModeEnum.WEB_APP) {
+            siteService.createForConversation(param.getOwnerUserId(), convPO.getId(), title);
+        }
+        return BeanCopyUtils.copy(convPO, ConversationDTO::new);
     }
 
     @Override
@@ -235,13 +273,27 @@ public class ConversationServiceImpl implements ConversationService {
                 : ChatConstant.DEFAULT_CONVERSATION_TITLE;
         String forkedTitle = normalizeTitle(baseTitle + " " + titleSuffix, ChatConstant.DEFAULT_FORK_TITLE);
 
+        ConversationDTO sourceDTO = BeanCopyUtils.copy(source, ConversationDTO::new);
+        String sourceAgentUserKey = sourceDTO.resolveAgentUserKey();
+        boolean preserveGroupScope = sourceDTO.isGroupScope();
+        String forkedSourceChannel = preserveGroupScope
+                ? sourceDTO.resolveSourceChannel().getCode()
+                : ChannelTypeEnum.WEB.getCode();
+        String forkedSourceScope = preserveGroupScope
+                ? ChannelChatScopeEnum.GROUP.getCode()
+                : ChannelChatScopeEnum.DM.getCode();
+        String forkedAgentUserKey = preserveGroupScope ? sourceAgentUserKey : null;
+
         ChatConversationPO forked = insertConversationRecord(
                 userId,
                 targetMode,
                 source.getId(),
                 actualForkFromMessageId,
                 messagesToClone.size(),
-                forkedTitle);
+                forkedTitle,
+                forkedSourceChannel,
+                forkedSourceScope,
+                forkedAgentUserKey);
 
         for (ChatMessagePO srcMsg : messagesToClone) {
             ChatMessagePO copy = new ChatMessagePO();
@@ -258,7 +310,7 @@ public class ConversationServiceImpl implements ConversationService {
 
         if (agentStateManager != null) {
             agentStateManager.cloneState(
-                    userId,
+                    sourceAgentUserKey,
                     source.getSessionId(),
                     forked.getSessionId(),
                     sliceLimit,
@@ -401,7 +453,10 @@ public class ConversationServiceImpl implements ConversationService {
             Long parentConversationId,
             Long forkFromMessageId,
             int initialMessageCount,
-            String title) {
+            String title,
+            String sourceChannel,
+            String sourceScope,
+            String agentUserKey) {
 
         OffsetDateTime now = OffsetDateTime.now();
         ChatConversationPO convPO = new ChatConversationPO();
@@ -412,6 +467,9 @@ public class ConversationServiceImpl implements ConversationService {
         convPO.setForkFromMessageId(forkFromMessageId);
         convPO.setTitle(title);
         convPO.setSessionId(ChatConstant.TEMP_SESSION_ID_PREFIX + UUID.randomUUID());
+        convPO.setSourceChannel(sourceChannel != null ? sourceChannel : ChannelTypeEnum.WEB.getCode());
+        convPO.setSourceScope(sourceScope != null ? sourceScope : ChannelChatScopeEnum.DM.getCode());
+        convPO.setAgentUserKey(agentUserKey);
         convPO.setLastMessageAt(now);
         convPO.setMessageCount(initialMessageCount);
         convPO.setArchived(Boolean.FALSE);

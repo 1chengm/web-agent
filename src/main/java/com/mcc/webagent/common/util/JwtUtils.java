@@ -129,6 +129,20 @@ public class JwtUtils {
     }
 
     /**
+     * 解析当前生效的原始签名密钥字符串（未配置 {@code webagent.jwt.secret} 时回退开发环境兜底密钥），
+     * 供同源内部工具（如产物公开下载 HMAC 签名）进行密码学域分离派生子密钥。
+     *
+     * @return 非空原始密钥字符串
+     */
+    public String getEffectiveSecretRaw() {
+        String raw = jwtProps().getSecret();
+        if (raw == null || raw.isBlank()) {
+            return FALLBACK_DEV_SECRET;
+        }
+        return raw;
+    }
+
+    /**
      * 构造登录/注册成功后下发的 {@code Set-Cookie} 响应头对象。
      *
      * @param token JWT 字符串

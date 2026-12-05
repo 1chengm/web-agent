@@ -72,6 +72,11 @@ public class WebAgentProperties {
     private Ppt ppt = new Ppt();
 
     /**
+     * IM 多渠道接入配置（飞书官方长连接 + QQ 开放平台机器人）。
+     */
+    private Channel channel = new Channel();
+
+    /**
      * DashScope 平台全局配置项。
      */
     @Data
@@ -280,6 +285,51 @@ public class WebAgentProperties {
             private String apiKey = "";
             private int concurrency = 4;
             private int timeoutSeconds = 60;
+        }
+    }
+
+    /**
+     * IM 多渠道接入配置（前缀 {@code webagent.channel}）。
+     */
+    @Data
+    public static class Channel {
+        private String publicBaseUrl = "https://www.epsilon.beauty";
+        private int bindCodeTtlSeconds = 300;
+        private int bindMaxFailAttempts = 5;
+        private int bindFailCooldownSeconds = 600;
+        private int eventDedupTtlSeconds = 86400;
+        private int chatLockTtlSeconds = 30;
+        private long downloadSignTtlSeconds = 86400L;
+        private String downloadSignSecret = "";
+        private Long groupBotUserId;
+        private boolean allowUnboundGroupChat = true;
+        private int groupHourlyChatLimit = 60;
+        private int groupHourlyPptLimit = 5;
+        private Feishu feishu = new Feishu();
+        private QqBot qqBot = new QqBot();
+
+        /**
+         * 飞书机器人长连接与 OpenAPI 配置。
+         */
+        @Data
+        public static class Feishu {
+            private boolean enabled = false;
+            private String appId = "";
+            private String appSecret = "";
+            private String apiBaseUrl = "https://open.feishu.cn/open-apis";
+        }
+
+        /**
+         * QQ 开放平台机器人 WebSocket Gateway 与 OpenAPI v2 配置。
+         */
+        @Data
+        public static class QqBot {
+            private boolean enabled = false;
+            private String appId = "";
+            private String clientSecret = "";
+            private String tokenUrl = "https://bots.qq.com/app/getAppAccessToken";
+            private String apiBaseUrl = "https://api.sgroup.qq.com";
+            private boolean sandbox = false;
         }
     }
 }

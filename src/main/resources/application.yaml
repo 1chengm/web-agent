@@ -147,3 +147,28 @@ webagent:
       api-key: ${WEBAGENT_PPT_IMAGE_API_KEY:}
       concurrency: ${WEBAGENT_PPT_IMAGE_CONCURRENCY:4}
       timeout-seconds: ${WEBAGENT_PPT_IMAGE_TIMEOUT_SECONDS:60}
+  channel:
+    public-base-url: ${WEBAGENT_CHANNEL_PUBLIC_BASE_URL:https://www.epsilon.beauty}
+    bind-code-ttl-seconds: ${WEBAGENT_CHANNEL_BIND_CODE_TTL_SECONDS:300}
+    bind-max-fail-attempts: ${WEBAGENT_CHANNEL_BIND_MAX_FAIL_ATTEMPTS:5}
+    bind-fail-cooldown-seconds: ${WEBAGENT_CHANNEL_BIND_FAIL_COOLDOWN_SECONDS:600}
+    event-dedup-ttl-seconds: ${WEBAGENT_CHANNEL_EVENT_DEDUP_TTL_SECONDS:86400}
+    chat-lock-ttl-seconds: ${WEBAGENT_CHANNEL_CHAT_LOCK_TTL_SECONDS:30}
+    download-sign-ttl-seconds: ${WEBAGENT_CHANNEL_DOWNLOAD_SIGN_TTL_SECONDS:86400}
+    download-sign-secret: ${WEBAGENT_CHANNEL_DOWNLOAD_SIGN_SECRET:}
+    group-bot-user-id: ${WEBAGENT_CHANNEL_GROUP_BOT_USER_ID:}
+    allow-unbound-group-chat: ${WEBAGENT_CHANNEL_ALLOW_UNBOUND_GROUP_CHAT:true}
+    group-hourly-chat-limit: ${WEBAGENT_CHANNEL_GROUP_HOURLY_CHAT_LIMIT:60}
+    group-hourly-ppt-limit: ${WEBAGENT_CHANNEL_GROUP_HOURLY_PPT_LIMIT:5}
+    feishu:
+      enabled: ${WEBAGENT_CHANNEL_FEISHU_ENABLED:false}
+      app-id: ${WEBAGENT_CHANNEL_FEISHU_APP_ID:}
+      app-secret: ${WEBAGENT_CHANNEL_FEISHU_APP_SECRET:}
+      api-base-url: ${WEBAGENT_CHANNEL_FEISHU_API_BASE_URL:https://open.feishu.cn/open-apis}
+    qq-bot:
+      enabled: ${WEBAGENT_CHANNEL_QQ_BOT_ENABLED:false}
+      app-id: ${WEBAGENT_CHANNEL_QQ_BOT_APP_ID:}
+      client-secret: ${WEBAGENT_CHANNEL_QQ_BOT_CLIENT_SECRET:}
+      token-url: ${WEBAGENT_CHANNEL_QQ_BOT_TOKEN_URL:https://bots.qq.com/app/getAppAccessToken}
+      api-base-url: ${WEBAGENT_CHANNEL_QQ_BOT_API_BASE_URL:https://api.sgroup.qq.com}
+      sandbox: ${WEBAGENT_CHANNEL_QQ_BOT_SANDBOX:false}

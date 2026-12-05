@@ -4,15 +4,20 @@ import com.mcc.webagent.agent.context.TurnExecutionContext;
 import com.mcc.webagent.agent.context.TurnExecutionHandle;
 import com.mcc.webagent.agent.event.AgentEventMapper;
 import com.mcc.webagent.agent.event.SseFramePayloads;
+import com.mcc.webagent.agent.event.TurnCompletionCallback;
+import com.mcc.webagent.agent.event.TurnCompletionResult;
 import com.mcc.webagent.agent.mode.AgentModeHandler;
 import com.mcc.webagent.agent.mode.AgentModeRegistry;
 import com.mcc.webagent.agent.model.ModelFactory;
 import com.mcc.webagent.common.constant.ChatConstant;
 import com.mcc.webagent.common.constant.HttpHeaderConstant;
 import com.mcc.webagent.common.enums.AgentModeEnum;
+import com.mcc.webagent.common.enums.ArtifactKindEnum;
+import com.mcc.webagent.common.enums.ArtifactStatusEnum;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.enums.EventSourceEnum;
 import com.mcc.webagent.common.enums.FinishReasonEnum;
+import com.mcc.webagent.common.enums.MessageBlockTypeEnum;
 import com.mcc.webagent.common.enums.ModelSlotEnum;
 import com.mcc.webagent.common.enums.SseEventTypeEnum;
 import com.mcc.webagent.common.enums.TurnStatusEnum;
@@ -23,6 +28,7 @@ import com.mcc.webagent.manager.TurnPersistenceManager;
 import com.mcc.webagent.model.dto.ConversationDTO;
 import com.mcc.webagent.model.dto.SiteDTO;
 import com.mcc.webagent.model.dto.VisualSelectionDTO;
+import com.mcc.webagent.model.param.InternalSubmitTurnParam;
 import com.mcc.webagent.model.po.ChatMessagePO;
 import com.mcc.webagent.model.po.ChatTurnPO;
 import com.mcc.webagent.model.request.EditLastTurnRequest;
@@ -41,9 +47,10 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
-import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
@@ -128,7 +135,37 @@ public class TurnServiceImpl implements TurnService {
         boolean enableWebSearch = Boolean.TRUE.equals(request.getEnableWebSearch());
         return launchTurn(
                 userId, convDTO, mode, handler, request.getContent(),
-                boundAttachments, sanitizedSelections, enableThinking, enableWebSearch);
+                boundAttachments, sanitizedSelections, null, enableThinking, enableWebSearch, null, null);
+    }
+
+    @Override
+    public SubmitTurnVO submitInternalTurn(InternalSubmitTurnParam param) {
+        if (param == null || param.getUserId() == null || param.getConversationId() == null) {
+            throw BusinessException.badRequest("userId、conversationId 与 content 为必填参数");
+        }
+        validateContent(param.getContent());
+
+        ConversationDTO convDTO = conversationService.findOwnedConversation(
+                param.getUserId(), param.getConversationId());
+        AgentModeEnum mode = resolveMode(convDTO);
+        AgentModeHandler handler = modeRegistry.requireHandler(mode);
+        Map<String, Object> senderBlock = persistenceManager.buildSenderBlock(
+                param.getSenderLabel(), param.getSenderChannel());
+        boolean enableThinking = param.getEnableThinking() == null || param.getEnableThinking();
+        boolean enableWebSearch = Boolean.TRUE.equals(param.getEnableWebSearch());
+        return launchTurn(
+                param.getUserId(),
+                convDTO,
+                mode,
+                handler,
+                param.getContent(),
+                Collections.emptyList(),
+                Collections.emptyList(),
+                senderBlock,
+                enableThinking,
+                enableWebSearch,
+                param.getPromptPrefix(),
+                param.getCompletionCallback());
     }
 
     @Override
@@ -172,19 +209,20 @@ public class TurnServiceImpl implements TurnService {
         List<ChatMessagePO> remainingMessages =
                 persistenceManager.listMessagesBefore(convDTO.getId(), lastUserMsg.getId());
 
+        String agentUserKey = convDTO.resolveAgentUserKey();
         agentStateManager.rewindStateBeforeLastTurn(
-                userId,
+                agentUserKey,
                 convDTO.getSessionId(),
                 beforeContextSize,
                 remainingMessages);
-        handler.evictStateCache(userId, convDTO.getSessionId());
+        handler.evictStateCache(agentUserKey, convDTO.getSessionId());
         persistenceManager.rewindMessagesFrom(convDTO, lastUserMsg.getId());
 
         boolean enableThinking = request.getEnableThinking() == null || request.getEnableThinking();
         boolean enableWebSearch = Boolean.TRUE.equals(request.getEnableWebSearch());
         return launchTurn(
                 userId, convDTO, mode, handler, request.getContent(),
-                inheritedAttachmentIds, inheritedSelections, enableThinking, enableWebSearch);
+                inheritedAttachmentIds, inheritedSelections, null, enableThinking, enableWebSearch, null, null);
     }
 
     @Override
@@ -229,13 +267,17 @@ public class TurnServiceImpl implements TurnService {
             String content,
             List<Long> attachmentIds,
             List<VisualSelectionDTO> selections,
+            Map<String, Object> senderBlock,
             boolean enableThinking,
-            boolean enableWebSearch) {
+            boolean enableWebSearch,
+            String promptPrefix,
+            TurnCompletionCallback completionCallback) {
 
         ModelSlotEnum preferredSlot = handler.primaryModelSlot() != null ? handler.primaryModelSlot() : ModelSlotEnum.CHAT;
         ModelSlotEnum effectiveSlot = modelFactory.hasSlot(preferredSlot) ? preferredSlot : ModelSlotEnum.CHAT;
         String modelId = modelFactory.hasSlot(effectiveSlot) ? modelFactory.getModelName(effectiveSlot) : null;
-        int beforeContextSize = agentStateManager.getContextSize(userId, convDTO.getSessionId());
+        int beforeContextSize = agentStateManager.getContextSize(
+                convDTO.resolveAgentUserKey(), convDTO.getSessionId());
         ChatTurnPO turnPO = persistenceManager.insertRunningTurn(
                 convDTO.getId(), userId, mode, modelId, beforeContextSize);
 
@@ -249,17 +291,23 @@ public class TurnServiceImpl implements TurnService {
         Map<String, Object> selectionBlock = (visualSelectionService != null && selections != null && !selections.isEmpty())
                 ? visualSelectionService.toMessageBlock(selections)
                 : null;
-        if (attachmentBlock != null && selectionBlock != null) {
-            persistenceManager.insertUserMessage(
-                    convDTO, turnPO.getId(), content, List.of(attachmentBlock, selectionBlock));
-        } else if (attachmentBlock != null) {
-            persistenceManager.insertUserMessage(
-                    convDTO, turnPO.getId(), content, List.of(attachmentBlock));
-        } else if (selectionBlock != null) {
-            persistenceManager.insertUserMessage(
-                    convDTO, turnPO.getId(), content, selectionBlock);
-        } else {
+
+        List<Map<String, Object>> prefixBlocks = new ArrayList<>(3);
+        if (senderBlock != null && !senderBlock.isEmpty()) {
+            prefixBlocks.add(senderBlock);
+        }
+        if (attachmentBlock != null) {
+            prefixBlocks.add(attachmentBlock);
+        }
+        if (selectionBlock != null && !selectionBlock.isEmpty()) {
+            prefixBlocks.add(selectionBlock);
+        }
+        if (prefixBlocks.isEmpty()) {
             persistenceManager.insertUserMessage(convDTO, turnPO.getId(), content);
+        } else if (senderBlock == null && attachmentBlock == null && selectionBlock != null && !selectionBlock.isEmpty()) {
+            persistenceManager.insertUserMessage(convDTO, turnPO.getId(), content, selectionBlock);
+        } else {
+            persistenceManager.insertUserMessage(convDTO, turnPO.getId(), content, prefixBlocks);
         }
 
         int startSeq = publishTurnStartFrame(turnPO.getId(), convDTO.getId(), mode);
@@ -271,7 +319,7 @@ public class TurnServiceImpl implements TurnService {
         List<VisualSelectionDTO> safeSelections = selections != null ? List.copyOf(selections) : Collections.emptyList();
         turnExecutor.submit(() -> runTurnAsync(
                 convDTO, turnPO, mode, handler, siteId, content, safeAttachments, safeSelections,
-                enableThinking, enableWebSearch, state));
+                enableThinking, enableWebSearch, promptPrefix, completionCallback, state));
 
         return new SubmitTurnVO(turnPO.getId(), TurnStatusEnum.RUNNING.getCode());
     }
@@ -322,6 +370,8 @@ public class TurnServiceImpl implements TurnService {
             List<VisualSelectionDTO> selections,
             boolean enableThinking,
             boolean enableWebSearch,
+            String promptPrefix,
+            TurnCompletionCallback completionCallback,
             ActiveTurnState state) {
 
         long startMs = System.currentTimeMillis();
@@ -341,7 +391,12 @@ public class TurnServiceImpl implements TurnService {
             TurnExecutionContext execCtx = new TurnExecutionContext(
                     turnPO.getUserId(), convDTO.getId(), turnPO.getId(), convDTO.getSessionId(),
                     mode, siteId, content, attachmentIds, selections, enableThinking, enableWebSearch,
-                    mapper, state.stopRequested);
+                    mapper, state.stopRequested,
+                    convDTO.resolveAgentUserKey(),
+                    convDTO.resolveSourceChannel(),
+                    convDTO.resolveSourceScope(),
+                    convDTO.isGroupScope(),
+                    promptPrefix);
             handler.execute(execCtx, state::setHandle);
             if (state.stopRequested.get()) {
                 finalStatus = TurnStatusEnum.STOPPED;
@@ -361,33 +416,40 @@ public class TurnServiceImpl implements TurnService {
                         "执行出错：" + (e.getMessage() != null ? e.getMessage() : "Execution failed"));
             }
         } finally {
-            finalizeTurn(convDTO, turnPO, mapper, startMs, finalStatus, finishReason, errorCode, state);
+            finalizeTurn(convDTO, turnPO, mode, mapper, startMs, finalStatus, finishReason, errorCode,
+                    completionCallback, state);
         }
     }
 
     private void finalizeTurn(
             ConversationDTO convDTO,
             ChatTurnPO turnPO,
+            AgentModeEnum mode,
             AgentEventMapper mapper,
             long startMs,
             TurnStatusEnum finalStatus,
             FinishReasonEnum finishReason,
             String errorCode,
+            TurnCompletionCallback completionCallback,
             ActiveTurnState state) {
 
         if (!state.finalized.compareAndSet(false, true)) {
             return;
         }
+        List<Map<String, Object>> blocks = Collections.emptyList();
+        TurnStatusEnum callbackStatus = finalStatus;
+        String callbackErrorCode = errorCode;
         try {
             long elapsedMs = Math.max(1L, System.currentTimeMillis() - startMs);
             Map<String, Object> usageFrame = mapper.usageAccumulator().toUsageFrameData(elapsedMs);
             turnEventService.publish(turnPO.getId(), SseEventTypeEnum.USAGE, usageFrame);
 
-            List<Map<String, Object>> blocks = mapper.snapshotBlocks();
+            blocks = mapper.snapshotBlocks();
             Long assistantMsgId = persistenceManager.insertAssistantMessage(
                     convDTO.getId(), turnPO.getId(), blocks, mapper.textPreview(), finishReason);
 
-            int afterContextSize = agentStateManager.getContextSize(turnPO.getUserId(), convDTO.getSessionId());
+            int afterContextSize = agentStateManager.getContextSize(
+                    convDTO.resolveAgentUserKey(), convDTO.getSessionId());
             persistenceManager.finalizeTurnRecord(
                     turnPO.getId(),
                     finalStatus,
@@ -403,10 +465,141 @@ public class TurnServiceImpl implements TurnService {
             persistenceManager.updateLastSeq(turnPO.getId(), lastSeq);
         } catch (Exception e) {
             logger.error("轮次终态落库失败，turnId={}, error={}", turnPO.getId(), e.getMessage(), e);
+            callbackStatus = TurnStatusEnum.ERROR;
+            callbackErrorCode = e.getClass().getSimpleName();
         } finally {
             activeTurns.remove(turnPO.getId());
             turnEventService.completeTurn(turnPO.getId());
         }
+
+        if (completionCallback != null) {
+            try {
+                TurnCompletionResult result = extractCompletionResult(
+                        convDTO.getId(), turnPO.getId(), mode, callbackStatus, callbackErrorCode, blocks);
+                completionCallback.onComplete(result);
+            } catch (Throwable t) {
+                logger.warn("执行内部轮次完成回调异常（已吞掉不影响终态），turnId={}, error={}",
+                        turnPO.getId(), t.getMessage(), t);
+            }
+        }
+    }
+
+    /**
+     * 仅扫描本轮 {@code blocks} 快照提取正文与本轮新产出的站点/PPT 产物标识，确保后续纯文字追问不重复触发产物回推。
+     */
+    static TurnCompletionResult extractCompletionResult(
+            Long conversationId,
+            Long turnId,
+            AgentModeEnum mode,
+            TurnStatusEnum finalStatus,
+            String errorCode,
+            List<Map<String, Object>> blocks) {
+
+        StringBuilder mainText = new StringBuilder();
+        StringBuilder fallbackText = new StringBuilder();
+        Long builtSiteId = null;
+        Integer builtSiteVersion = null;
+        Long pptArtifactId = null;
+        String pptStage = null;
+
+        if (blocks != null) {
+            for (Map<String, Object> block : blocks) {
+                if (block == null) {
+                    continue;
+                }
+                Object typeObj = block.get("type");
+                if (MessageBlockTypeEnum.TEXT.matches(typeObj)) {
+                    String text = block.get("text") != null ? String.valueOf(block.get("text")) : "";
+                    if (!text.isEmpty()) {
+                        String source = block.get("source") != null ? String.valueOf(block.get("source")) : null;
+                        if (source == null || source.isBlank() || EventSourceEnum.MAIN.matches(source)) {
+                            mainText.append(text);
+                        }
+                        fallbackText.append(text);
+                    }
+                    continue;
+                }
+                if (!MessageBlockTypeEnum.ARTIFACT.matches(typeObj)) {
+                    continue;
+                }
+                String kind = block.get("kind") != null ? String.valueOf(block.get("kind")).trim() : "";
+                String status = block.get("status") != null
+                        ? String.valueOf(block.get("status")).trim().toLowerCase(Locale.ROOT)
+                        : "";
+                Map<?, ?> meta = block.get("meta") instanceof Map<?, ?> m ? m : null;
+
+                if (ArtifactKindEnum.WEB_APP.getCode().equalsIgnoreCase(kind)
+                        && ArtifactStatusEnum.READY.getStreamCode().equals(status)) {
+                    Long siteId = parseLongOrNull(block.get("siteId"));
+                    if (siteId == null && meta != null) {
+                        siteId = parseLongOrNull(meta.get("siteId"));
+                    }
+                    Integer version = parseIntOrNull(block.get("version"));
+                    if (version == null && meta != null) {
+                        version = parseIntOrNull(meta.get("version"));
+                    }
+                    if (siteId != null) {
+                        builtSiteId = siteId;
+                    }
+                    if (version != null) {
+                        builtSiteVersion = version;
+                    }
+                } else if (ArtifactKindEnum.PPT.getCode().equalsIgnoreCase(kind)) {
+                    String metaStage = meta != null && meta.get("stage") != null
+                            ? String.valueOf(meta.get("stage")).trim().toLowerCase(Locale.ROOT)
+                            : "";
+                    Long artifactId = parseLongOrNull(block.get("artifactId"));
+                    if ("ready".equals(metaStage) || ArtifactStatusEnum.READY.getStreamCode().equals(status)) {
+                        pptStage = "ready";
+                        pptArtifactId = artifactId;
+                    } else if ("outline".equals(metaStage)) {
+                        pptStage = "outline";
+                        pptArtifactId = artifactId;
+                    }
+                }
+            }
+        }
+
+        String assistantText = !mainText.isEmpty() ? mainText.toString().trim() : fallbackText.toString().trim();
+        return new TurnCompletionResult(
+                conversationId,
+                turnId,
+                mode,
+                finalStatus,
+                errorCode,
+                assistantText,
+                builtSiteId,
+                builtSiteVersion,
+                pptArtifactId,
+                pptStage);
+    }
+
+    private static Long parseLongOrNull(Object raw) {
+        if (raw instanceof Number n) {
+            return n.longValue();
+        }
+        if (raw instanceof String s && !s.isBlank()) {
+            try {
+                return Long.parseLong(s.trim());
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static Integer parseIntOrNull(Object raw) {
+        if (raw instanceof Number n) {
+            return n.intValue();
+        }
+        if (raw instanceof String s && !s.isBlank()) {
+            try {
+                return Integer.parseInt(s.trim());
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
+        }
+        return null;
     }
 
     private void finalizeOrphanedTurn(ChatTurnPO turnPO) {
