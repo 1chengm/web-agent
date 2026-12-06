@@ -6,8 +6,10 @@ import com.mcc.webagent.common.constant.AgentPromptConstant;
 import com.mcc.webagent.common.enums.AgentModeEnum;
 import com.mcc.webagent.common.enums.ChannelChatScopeEnum;
 import com.mcc.webagent.common.enums.ChannelRouteActionEnum;
+import com.mcc.webagent.common.enums.ChannelTaskEventTypeEnum;
 import com.mcc.webagent.common.enums.ChannelTaskStatusEnum;
 import com.mcc.webagent.config.WebAgentProperties;
+import com.mcc.webagent.model.po.ChannelTaskEventPO;
 import com.mcc.webagent.model.po.ChannelTaskPO;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.TextBlock;
@@ -314,6 +316,34 @@ class ChannelRouterTest {
         assertEquals(ChannelRouteActionEnum.DIRECT_CHAT, progressQuery.action());
         assertTrue(AgentPromptConstant.CHANNEL_ROUTER_SYSTEM_PROMPT.contains("STOP_TASK"));
         assertTrue(AgentPromptConstant.CHANNEL_ROUTER_SYSTEM_PROMPT.contains("查询任务进度"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void llmRouterShouldInjectRecentBranchActivityIntoUserPrompt() {
+        ChannelTaskPO ppt = task(1, AgentModeEnum.PPT, "品牌发布会", ChannelTaskStatusEnum.READY);
+        ChannelTaskEventPO ev = new ChannelTaskEventPO();
+        ev.setTaskSeq(1);
+        ev.setMode(AgentModeEnum.PPT.getCode());
+        ev.setEventType(ChannelTaskEventTypeEnum.PPT_READY.getCode());
+        ev.setSummary("已完成 20 页 PPTX 导出（配图 10/10）");
+        ev.setCreatedAt(OffsetDateTime.now());
+
+        stubModelJson("{\"action\":\"DIRECT_CHAT\",\"targetTaskSeq\":null,\"confidence\":\"high\"}");
+        ChannelRouteDecision decision = router.route(
+                "刚才让我改的那几页配图都弄好了吗？",
+                ChannelChatScopeEnum.DM,
+                true,
+                List.of(ppt),
+                List.of(),
+                List.of(ev));
+
+        assertEquals(ChannelRouteActionEnum.DIRECT_CHAT, decision.action());
+        ArgumentCaptor<List<Msg>> msgsCaptor = ArgumentCaptor.forClass(List.class);
+        verify(mockModel).stream(msgsCaptor.capture(), anyList(), any(GenerateOptions.class));
+        String userPrompt = msgsCaptor.getValue().get(1).getTextContent();
+        assertTrue(userPrompt.contains("近期分支活动"));
+        assertTrue(userPrompt.contains("#1(PPT) PPT就绪：已完成 20 页 PPTX 导出（配图 10/10）"));
     }
 
     @Test

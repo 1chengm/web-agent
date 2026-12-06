@@ -11,6 +11,7 @@ import com.mcc.webagent.common.enums.ChannelRouteActionEnum;
 import com.mcc.webagent.common.enums.ChannelTaskStatusEnum;
 import com.mcc.webagent.common.enums.ModelSlotEnum;
 import com.mcc.webagent.config.WebAgentProperties;
+import com.mcc.webagent.model.po.ChannelTaskEventPO;
 import com.mcc.webagent.model.po.ChannelTaskPO;
 import com.mcc.webagent.model.po.ChatMessagePO;
 import io.agentscope.core.message.ContentBlock;
@@ -58,6 +59,7 @@ public class ChannelRouter {
     private static final int SHORT_INTENT_MAX_CHARS = 12;
     private static final int ROUTER_MAX_TOKENS = 256;
     private static final int ROUTER_TRUNK_SUMMARY_MAX_CHARS = 1200;
+    private static final int ROUTER_ACTIVITY_MAX_CHARS = 800;
     private static final int MAX_RAW_JSON_LOG_CHARS = 240;
 
     private static final Pattern LEADING_TASK_SEQ_PATTERN = Pattern.compile("^[#＃](\\d+)(?:\\s+(.*))?$", Pattern.DOTALL);
@@ -95,6 +97,17 @@ public class ChannelRouter {
             boolean allowLlmRouter,
             List<ChannelTaskPO> recentTasks,
             List<ChatMessagePO> recentTrunkMessages) {
+        return route(rawText, scope, allowLlmRouter, recentTasks, recentTrunkMessages, Collections.emptyList());
+    }
+
+    /** 执行完整 IM 路由（含跨分支近期活动事件流注入，提升连续修改与完成后的上下文感知准确率）。 */
+    public ChannelRouteDecision route(
+            String rawText,
+            ChannelChatScopeEnum scope,
+            boolean allowLlmRouter,
+            List<ChannelTaskPO> recentTasks,
+            List<ChatMessagePO> recentTrunkMessages,
+            List<ChannelTaskEventPO> recentEvents) {
         String scopeCode = scope != null ? scope.getCode() : "dm";
         int taskCount = recentTasks != null ? recentTasks.size() : 0;
         if (rawText == null || rawText.isBlank()) {
@@ -121,7 +134,7 @@ public class ChannelRouter {
         if (!allowLlmRouter || routerCfg == null || !routerCfg.isEnabled()) {
             return logFastDecision(scopeCode, taskCount, ChannelRouteDecision.directChat(trimmed));
         }
-        return classifyWithLlm(trimmed, scope, routerCfg, recentTasks, recentTrunkMessages, tasksBySeq);
+        return classifyWithLlm(trimmed, scope, routerCfg, recentTasks, recentTrunkMessages, recentEvents, tasksBySeq);
     }
 
     /** 在 120s CLARIFY 反问态下解析用户简短回复命中的候选任务编号（支持 {@code #1}、{@code 1}、{@code 第1个} 或唯一标题关键词）。 */
@@ -243,6 +256,7 @@ public class ChannelRouter {
             WebAgentProperties.Channel.Router routerCfg,
             List<ChannelTaskPO> recentTasks,
             List<ChatMessagePO> recentTrunkMessages,
+            List<ChannelTaskEventPO> recentEvents,
             Map<Integer, ChannelTaskPO> tasksBySeq) {
         String slotName = resolveRouterSlot(routerCfg);
         if (slotName == null) {
@@ -256,7 +270,8 @@ public class ChannelRouter {
             Model model = modelFactory.getModel(slotName);
             List<Msg> messages = List.of(
                     Msg.builder().role(MsgRole.SYSTEM).textContent(AgentPromptConstant.CHANNEL_ROUTER_SYSTEM_PROMPT).build(),
-                    Msg.builder().role(MsgRole.USER).textContent(buildUserPrompt(userText, scope, recentTasks, recentTrunkMessages)).build());
+                    Msg.builder().role(MsgRole.USER).textContent(
+                            buildUserPrompt(userText, scope, recentTasks, recentTrunkMessages, recentEvents)).build());
             GenerateOptions options = GenerateOptions.builder()
                     .temperature(0.0)
                     .maxTokens(ROUTER_MAX_TOKENS)
@@ -307,13 +322,20 @@ public class ChannelRouter {
             String userText,
             ChannelChatScopeEnum scope,
             List<ChannelTaskPO> recentTasks,
-            List<ChatMessagePO> recentTrunkMessages) {
+            List<ChatMessagePO> recentTrunkMessages,
+            List<ChannelTaskEventPO> recentEvents) {
         String ledger = ChannelContextFormatter.formatTaskLedgerForRouter(recentTasks);
+        String activity = ChannelContextFormatter.formatRecentActivityForRouter(recentEvents, ROUTER_ACTIVITY_MAX_CHARS);
         String trunk = ChannelContextFormatter.formatRecentTrunkMessagesForRouter(recentTrunkMessages, ROUTER_TRUNK_SUMMARY_MAX_CHARS);
-        return "聊天场景：" + (scope == ChannelChatScopeEnum.GROUP ? "GROUP（群聊）" : "DM（私聊）") + "\n"
-                + "近期任务账本：\n" + (ledger.isEmpty() ? "（无活跃任务）" : ledger) + "\n"
-                + "主干近期对话：\n" + (trunk.isEmpty() ? "（无近期对话）" : trunk) + "\n"
-                + "用户最新消息：\n" + userText;
+        StringBuilder sb = new StringBuilder(512);
+        sb.append("聊天场景：").append(scope == ChannelChatScopeEnum.GROUP ? "GROUP（群聊）" : "DM（私聊）").append('\n');
+        sb.append("近期任务账本：\n").append(ledger.isEmpty() ? "（无活跃任务）" : ledger).append('\n');
+        if (!activity.isEmpty()) {
+            sb.append("近期分支活动：\n").append(activity).append('\n');
+        }
+        sb.append("主干近期对话：\n").append(trunk.isEmpty() ? "（无近期对话）" : trunk).append('\n');
+        sb.append("用户最新消息：\n").append(userText);
+        return sb.toString();
     }
 
     private ChannelRouteDecision parseAndGuard(String rawOutput, String userText, Map<Integer, ChannelTaskPO> tasksBySeq) {

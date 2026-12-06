@@ -1,12 +1,16 @@
 package com.mcc.webagent.channel.util;
 
 import com.mcc.webagent.common.enums.AgentModeEnum;
+import com.mcc.webagent.common.enums.ChannelTaskEventTypeEnum;
 import com.mcc.webagent.common.enums.ChannelTaskStatusEnum;
 import com.mcc.webagent.common.enums.MessageBlockTypeEnum;
 import com.mcc.webagent.common.enums.MessageRoleEnum;
-import com.mcc.webagent.model.po.ChatMessagePO;
+import com.mcc.webagent.model.po.ChannelTaskEventPO;
 import com.mcc.webagent.model.po.ChannelTaskPO;
+import com.mcc.webagent.model.po.ChatMessagePO;
 
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -33,6 +37,13 @@ public final class ChannelContextFormatter {
     private static final String CLOSE_TRUNK_DELTA_TAG = "\n</recent_trunk_delta>\n\n";
     private static final String OPEN_RECENT_TASKS_TAG = "<recent_channel_tasks>\n";
     private static final String CLOSE_RECENT_TASKS_TAG = "\n</recent_channel_tasks>\n\n";
+    private static final String OPEN_RECENT_ACTIVITY_TAG = "<recent_channel_activity>\n";
+    private static final String CLOSE_RECENT_ACTIVITY_TAG = "\n</recent_channel_activity>\n\n";
+
+    private static final DateTimeFormatter EVENT_TIME_FORMATTER =
+            DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault());
+    private static final int DEFAULT_ACTIVITY_MAX_CHARS = 1000;
+    private static final int MAX_ACTIVITY_SUMMARY_CHARS = 140;
 
     private static final String SPEAKER_PREFIX_OPEN = "[发言人: ";
     private static final String SPEAKER_PREFIX_CLOSE = "] ";
@@ -86,6 +97,79 @@ public final class ChannelContextFormatter {
             return "";
         }
         return OPEN_RECENT_TASKS_TAG + ledger + CLOSE_RECENT_TASKS_TAG;
+    }
+
+    /**
+     * 将当前窗口近期跨分支控制面活动事件流包装为 {@code <recent_channel_activity>...</recent_channel_activity>}，
+     * 供主干 {@code CHAT} 即时感知各分支刚收到的指令与交付动态（超出预算时优先保留最新事件）。
+     */
+    public static String formatRecentActivityForTrunk(List<ChannelTaskEventPO> events, int maxChars) {
+        int budget = maxChars > 0 ? maxChars : DEFAULT_ACTIVITY_MAX_CHARS;
+        int overhead = OPEN_RECENT_ACTIVITY_TAG.length() + CLOSE_RECENT_ACTIVITY_TAG.length();
+        int bodyBudget = budget > overhead ? (budget - overhead) : Math.max(1, budget);
+        String body = formatRecentActivityForRouter(events, bodyBudget);
+        if (body.isEmpty()) {
+            return "";
+        }
+        return OPEN_RECENT_ACTIVITY_TAG + body + CLOSE_RECENT_ACTIVITY_TAG;
+    }
+
+    /**
+     * 将窗口近期跨分支活动事件渲染为紧凑纯文本时间线（供 Slow Path Router 与主干活动流共用，优先保留最新事件）。
+     */
+    public static String formatRecentActivityForRouter(List<ChannelTaskEventPO> events, int maxChars) {
+        if (events == null || events.isEmpty()) {
+            return "";
+        }
+        int budget = maxChars > 0 ? maxChars : DEFAULT_ACTIVITY_MAX_CHARS;
+        List<String> lines = new ArrayList<>(events.size());
+        for (ChannelTaskEventPO event : events) {
+            if (event == null || event.getTaskSeq() == null) {
+                continue;
+            }
+            String summary = safeSingleLine(event.getSummary(), "");
+            if (summary.isEmpty()) {
+                continue;
+            }
+            StringBuilder line = new StringBuilder(128);
+            if (event.getCreatedAt() != null) {
+                line.append('[').append(EVENT_TIME_FORMATTER.format(event.getCreatedAt())).append("] ");
+            }
+            line.append('#').append(event.getTaskSeq())
+                    .append('(').append(resolveRouterModeLabel(event.getMode())).append(") ")
+                    .append(resolveEventLabel(event.getEventType()));
+            if (event.getActorLabel() != null && !event.getActorLabel().isBlank()) {
+                line.append('[').append(safeSingleLine(event.getActorLabel(), "")).append(']');
+            }
+            line.append("：").append(truncateWithEllipsis(summary, MAX_ACTIVITY_SUMMARY_CHARS));
+            lines.add(line.toString());
+        }
+        if (lines.isEmpty()) {
+            return "";
+        }
+        List<String> keptReverse = new ArrayList<>(lines.size());
+        int used = 0;
+        for (int i = lines.size() - 1; i >= 0; i--) {
+            String line = lines.get(i);
+            int sep = keptReverse.isEmpty() ? 0 : 1;
+            if (used + sep + line.length() <= budget) {
+                keptReverse.add(line);
+                used += sep + line.length();
+            } else if (keptReverse.isEmpty()) {
+                keptReverse.add(truncateWithEllipsis(line, budget));
+                break;
+            } else {
+                break;
+            }
+        }
+        Collections.reverse(keptReverse);
+        return String.join("\n", keptReverse);
+    }
+
+    private static String resolveEventLabel(String eventType) {
+        return ChannelTaskEventTypeEnum.fromCode(eventType)
+                .map(ChannelTaskEventTypeEnum::getDisplayLabel)
+                .orElse(eventType != null && !eventType.isBlank() ? eventType.trim() : "动态");
     }
 
     /**

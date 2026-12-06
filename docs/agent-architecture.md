@@ -46,7 +46,7 @@ flowchart TD
     PptPipe["PPT 责任链流水线 processor/ppt/* + Apache POI / Qwen-Image"]
     Sandbox["Docker 构建沙箱 StdinDockerSandbox（webapp:site-{id} / 非 root agent）"]
     Publish["PublishService（纯 Java 校验 + MinIO 归档 + 原子 current 软链）"]
-    PG[("PostgreSQL 15+（17 张业务/RBAC/渠道表 + AgentScope JDBC 官方表）")]
+    PG[("PostgreSQL 15+（18 张业务/RBAC/渠道表 + AgentScope JDBC 官方表）")]
     Redis[("Redis（共 9 个 Key：SSE 流 + 沙箱锁 + 邮箱验证码 4 Key + OAuth state + IM 绑定码 & 群小时 Hash 限流）")]
     MinIO[("MinIO（头像 / dist+src 归档 / PPTX / 参考文档 / 配图）")]
     Disk[("/data/sites/{uid}/{siteId}/v{n} + current 原子软链")]
@@ -173,18 +173,20 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
 
 ### 5.4 PPT 生成流水线（`processor/ppt/*` + `strategy/ppt/*`）
 - **参考文档摄取**：`DocumentIngestManager` 基于 Apache PDFBox 3.0.5 与 Apache POI 5.4.1 解析用户上传的参考文档并写入 `artifact`；
-- **大纲与并发分页及配图防拖死/竞态**：`PptOutlineGenerateProcessor` → `PptSlidesGenerateProcessor`（默认 6 页并发 + 自动单页修复）→ `PptImageResolveProcessor`（默认单图超时 `45s`、`imageGenRetryTemplate` 最多重试 1 次、Stage 3 配图总时长预算硬上限 `stage-timeout-seconds = 180s`，超时优雅降级矢量占位进入 `.pptx` 导出；每张配图入 MinIO 后在 `slideCheckpointLock` 锁内原子回填 `imageUrl` → `saveSlidesCheckpoint` 增量落库 → 推 `slide_ready` SSE 帧，避免刷新丢图）；
-- **实时编辑与导出**：支持前端大纲修改、单页内容微调（`PptCanvasSlideUpdateProcessor`）、Agent 指令重写单页（`PptAgentSlideRewriteProcessor`）、实时切换主题（`PptThemeSwitchProcessor`），并通过 `PoiPptxExportStrategy` + 8 类 `PptBlockRenderStrategy` 原生导出可编辑 `.pptx`。
+- **大纲与并发分页及配图防拖死/竞态**：`PptOutlineGenerateProcessor` → `PptSlidesGenerateProcessor`（默认 6 页并发 + 自动单页修复）→ `PptImageResolveProcessor`（对接百炼 Token Plan `qwen-image-3.0-pro`，默认并发 `concurrency=4`、错峰 `stagger-delay-ms=500`、对齐 DashScope 官方默认读超时 `timeout-seconds=300`、关闭额外提示词扩写 `prompt-extend=false`、`imageGenRetryTemplate` 最多重试 1 次、Stage 3 配图总时长预算硬上限 `stage-timeout-seconds=600s`，超时优雅降级矢量占位进入 `.pptx` 导出；每张配图入 MinIO 后在 `slideCheckpointLock` 锁内原子回填 `imageUrl` → `saveSlidesCheckpoint` 增量落库 → 推 `slide_ready` SSE 帧，避免刷新丢图）；
+- **实时编辑与导出**：支持前端大纲修改、单页内容微调（`PptCanvasSlideUpdateProcessor`）、Agent 指令重写单页（`PptAgentSlideRewriteProcessor`）、实时切换主题（`PptThemeSwitchProcessor`），并通过 `PoiPptxExportStrategy` + 8 类 `PptBlockRenderStrategy` 原生导出可编辑 `.pptx`；Web 与 IM 下载文件名统一由 `PptDeckManager.buildPptxFilename(...)` 生成可读中文/规范标题（彻底消除 `deck-{id}.pptx` 硬编码）。
 
-### 5.5 IM 多渠道 SuperAgent Router 与主干-分支连续上下文架构（v0.6.5）
-- **零公网 Webhook 暴露、三态提示词与出站降级**：
+### 5.5 IM 多渠道 SuperAgent Router 与主干-分支实时状态回流架构（v0.6.6）
+- **零公网 Webhook 暴露、三态提示词、三元组缓存隔离与出站降级**：
   - 飞书走官方 `oapi-sdk:2.8.2` 长连接 WS（`FeishuWsGateway`，Java 21 虚拟线程启动），QQ 走 OpenAPI v2 WebSocket Gateway 状态机（`QqWsGateway`），均继承 `AbstractChannelWsGateway` 纯出站建连；`ChannelIngressServiceImpl` 直接持有通用有界 `ExpiringCache` 完成 15 分钟事件去重（上限 10,000）与 120s CLARIFY 态缓存（上限 2,000），全部 IM 对话/创作轮次默认开启思考 + 联网搜索；
-  - `ChatModeHandler` 按三态精准切换 `AgentPromptConstant` 系统提示词：Web 工作台 → `CHAT_SYSTEM_PROMPT`、IM 私聊 → `CHAT_IM_DM_SYSTEM_PROMPT`、IM 群聊 → `CHAT_GROUP_SYSTEM_PROMPT`；
+  - `ChatModeHandler` 按三态精准切换 `AgentPromptConstant` 系统提示词：Web 工作台 → `CHAT_SYSTEM_PROMPT`、IM 私聊 → `CHAT_IM_DM_SYSTEM_PROMPT`、IM 群聊 → `CHAT_GROUP_SYSTEM_PROMPT`；`HarnessAgentExecutor.AgentCacheKey(mode, memoryEnabled, imChannel)` 三元组隔离确保 Web Chat、IM 私聊 Chat、IM 群聊 Chat 各自持有独立的系统提示词与受控工具集，互不串味；
   - QQ 被动回复携带的 `msg_id` 超 5 分钟返回非 2xx 时，`QqBotHttpClient` 自动剥离 `msg_id`/`msg_seq` 降级为主动消息重试 1 次。
-- **常驻 `CHAT` 主干 + `channel_task` 单一真相源 + 轻量进度与打断**：
+- **常驻 `CHAT` 主干 + `channel_task` / `channel_task_event` 分支→主干实时状态回流（L1 热推 + L2 按需深查）**：
   - 每个 IM 聊天窗口（DM / Group）通过 `channel_conversation_binding.trunk_conversation_id` 永久绑定 1 条常驻 `CHAT` 主干会话（仅 `/new` 时清空并归档任务）；
-  - 严格守住「**1 独立作品 = 1 任务卡 `#seq` = 1 独立分支 `chat_conversation`**」铁律（`channel_task`）：发起新 PPT / Web 应用自动创建全新分支会话并分配 `#1`、`#2`…；续接分支切 `RUNNING` 时同步刷新 `latest_summary` 消灭陈旧大纲摘要；
-  - **关键阶段进度与 `/stop` 任务打断**：渲染 `/tasks` 与主干 `<recent_channel_tasks>` 前，自动为 `RUNNING` 的 PPT 任务读取 `ppt_deck` 拼装关键阶段节点（大纲生成中 / 正文生成中 / 配图生成中 / 导出渲染中）；支持 `/stop [#编号]`、`#编号 关掉/停止` 与自然语言 `STOP_TASK` 立即调用 `TurnService.stopActiveTurnByConversation` 中断底层执行并收敛任务卡为 `STOPPED`。
+  - 严格守住「**1 独立作品 = 1 任务卡 `#seq` = 1 独立分支 `chat_conversation`**」铁律（`channel_task`）：发起新 PPT / Web 应用自动创建全新分支会话并分配 `#1`、`#2`…；
+  - **L1 控制面事件热推（零污染主干 `AgentState`）**：新增轻量只追加事件表 `channel_task_event`（`ChannelTaskEventManager`），在分支发起（`STARTED`）、续改（`CONTINUED`）、大纲就绪（`OUTLINE_READY`）、预览就绪（`PREVIEW_READY`）、PPT 就绪（`PPT_READY`，附页数与配图 `ready/total` 统计）、发布（`PUBLISHED`）、停止（`STOPPED`）、失败（`FAILED`）全节点记录简明事件；渲染 `/tasks` 与主干上下文前，`enrichTasksWithLiveProgress` 为 `RUNNING` 的 PPT 任务拼装「实时阶段/配图进度 `｜` 最新用户指令」（不覆盖指令正文）；每次 IM 路由（Slow Path Router）与主干 `CHAT` 轮次均自动实时注入 `<recent_channel_tasks>` 与 `<recent_channel_activity>`；
+  - **L2 按需只读深查工具（`inspect_channel_task(taskSeq)`）**：`ChannelTaskInspectTool` 仅挂载于 IM 主干 `chat` Agent，且通过 AgentScope `RuntimeContext` 强绑定当前 `ChannelTaskWindowParam`（物理杜绝跨用户/跨群越权）；当用户追问具体某页配图缺失、兜底页列表、网站版本号或最近修改细节时，主干可 1 次调用即拿到实时结构化快照，彻底消除主干盲目调用 `memory_search` / `session_search` 却查不到最新分支动态的问题；
+  - **关键阶段进度与 `/stop` 任务打断**：支持 `/stop [#编号]`、`#编号 关掉/停止` 与自然语言 `STOP_TASK` 立即调用 `TurnService.stopActiveTurnByConversation` 中断底层执行、收敛任务卡为 `STOPPED` 并落盘 `STOPPED` 事件。
 - **统一 `ChannelRouter` 与「Model Proposes, Code Decides」安全门禁**：
   - **120s `CLARIFY` 续接**：多任务指代歧义时反问候选清单并暂存至 `ExpiringCache`（120s，附带 `clarifyAction: CONTINUE_TASK | PUBLISH_WEB_APP | STOP_TASK`），用户回复 `#1` / `1` / 标题关键词自动取出原请求执行；
   - **0ms Fast Path**：保留 8 个扁平一级斜杠指令（`/bind`、`/help`、`/new`、`/tasks`、`/ppt`、`/web`、`/publish [#编号]`、`/stop [#编号]`）、显式前缀 `#编号`（含 `#2 发布` 直通发布与 `#1 关掉` 直通停止）、唯一 15 分钟内 `OUTLINE_DRAFT` 精确确认词；未绑定/停用群友 `allowLlmRouter=false`，0ms 硬拦截直通主干 `CHAT`；
@@ -199,7 +201,7 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
 - **无状态 HMAC `.pptx` 签名下载**：`GET /api/artifacts/{id}/public-download/{filename}?exp=&sig=`（兼容路径段防 QQ 富媒体截断 query）使用域分离派生密钥常量时间验签，严格仅放行 `status == READY && kind == ppt_file` 产物。
 - **关键配置段（`webagent.channel.*`）**：`public-base-url`、`bind-code-ttl-seconds`、`download-sign-ttl-seconds`、`download-sign-secret`、`group-bot-user-id`、`allow-unbound-group-chat`、`group-hourly-chat-limit`、`group-hourly-ppt-limit`、`group-hourly-web-limit`、`router.{enabled,model-slot,timeout-seconds}`、`feishu.*`、`qq-bot.*`。
 - **生产上线前手工清单**：
-  1. 在 PostgreSQL 手工执行 `docs/schema.sql` 增量 SQL（`chat_conversation` 3 列 + `channel_user_identity` + `channel_conversation_binding`（含 `trunk_conversation_id`）+ `channel_task`）；
+  1. 在 PostgreSQL 手工执行 `docs/schema.sql` 增量 SQL（`chat_conversation` 3 列 + `channel_user_identity` + `channel_conversation_binding`（含 `trunk_conversation_id`）+ `channel_task` + `channel_task_event`）；
   2. 预置专用系统群聊服务账号，将其 `users.id` 写入 `WEBAGENT_CHANNEL_GROUP_BOT_USER_ID`；
   3. 飞书开发者后台启用「使用长连接接收事件」，订阅 `im.message.receive_v1` 并开通所需消息/资源权限；
   4. QQ 开放平台获取 `AppID` / `AppSecret` 并配置公网出口 IP 白名单；
@@ -209,7 +211,7 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
 
 ## 6. 数据模型与 REST API 全览
 
-### 6.1 数据库表清单（共 17 张业务/认证/渠道表 + AgentScope JDBC 官方表，详见 [schema.sql](schema.sql)）
+### 6.1 数据库表清单（共 18 张业务/认证/渠道表 + AgentScope JDBC 官方表，详见 [schema.sql](schema.sql)）
 
 | 分组 | 表名 | 职责 |
 | :--- | :--- | :--- |
@@ -226,6 +228,7 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
 | **IM 渠道** | `channel_user_identity` | IM 外部身份 ↔ `users.id` 1:N 映射表（支持飞书 `unified` / QQ `dm` 与 `group_member` / 预留 Telegram，含逻辑删除部分唯一索引） |
 | | `channel_conversation_binding` | IM 聊天窗口（DM/Group）↔ 常驻主干 `trunk_conversation_id` 指针表（DB 保留可空旧列 `active_conversation_id` 零停机兼容） |
 | | `channel_task` | IM 窗口轻量任务账本表（1 作品 = 1 任务卡 `#seq` = 1 独立分支 `conversation_id`，含状态、摘要、公开链接、主干增量水位 `last_trunk_msg_id` 与归档标志） |
+| | `channel_task_event` | IM 分支任务控制面只追加活动事件表（记录 `STARTED` / `CONTINUED` / `OUTLINE_READY` / `PREVIEW_READY` / `PPT_READY` / `PUBLISHED` / `STOPPED` / `FAILED`，支撑 Router 与主干 `<recent_channel_activity>` L1 热推与 L2 详情查询） |
 | **站点与产物** | `site` | 多应用站点实体（一会话一站点，`current_version` / `preview_version`） |
 | | `artifact` | 统一 MinIO 对象索引（`web_app` / `ppt` / `document` / `image` 等） |
 | | `deploy_version` | 站点预览、发布与回滚历史（关联 `dist` 与 `src` artifact） |

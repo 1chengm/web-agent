@@ -5,6 +5,7 @@ import com.mcc.webagent.common.enums.AgentModeEnum;
 import com.mcc.webagent.common.enums.ChannelChatScopeEnum;
 import com.mcc.webagent.common.enums.ChannelTypeEnum;
 import com.mcc.webagent.model.dto.VisualSelectionDTO;
+import com.mcc.webagent.model.param.ChannelTaskWindowParam;
 
 import java.util.Collections;
 import java.util.List;
@@ -52,13 +53,38 @@ public record TurnExecutionContext(
         ChannelTypeEnum sourceChannel,
         ChannelChatScopeEnum sourceScope,
         boolean disableLongTermMemory,
-        String promptPrefix) {
+        String promptPrefix,
+        ChannelTaskWindowParam channelWindow) {
 
     public TurnExecutionContext {
         attachmentIds = attachmentIds != null ? List.copyOf(attachmentIds) : Collections.emptyList();
         selections = selections != null ? List.copyOf(selections) : Collections.emptyList();
         sourceChannel = sourceChannel != null ? sourceChannel : ChannelTypeEnum.WEB;
         sourceScope = sourceScope != null ? sourceScope : ChannelChatScopeEnum.DM;
+    }
+
+    public TurnExecutionContext(
+            Long userId,
+            Long conversationId,
+            Long turnId,
+            String sessionId,
+            AgentModeEnum mode,
+            Long siteId,
+            String userContent,
+            List<Long> attachmentIds,
+            List<VisualSelectionDTO> selections,
+            boolean enableThinking,
+            boolean enableWebSearch,
+            AgentEventMapper eventMapper,
+            AtomicBoolean stopRequested,
+            String agentUserKey,
+            ChannelTypeEnum sourceChannel,
+            ChannelChatScopeEnum sourceScope,
+            boolean disableLongTermMemory,
+            String promptPrefix) {
+        this(userId, conversationId, turnId, sessionId, mode, siteId, userContent,
+                attachmentIds, selections, enableThinking, enableWebSearch, eventMapper, stopRequested,
+                agentUserKey, sourceChannel, sourceScope, disableLongTermMemory, promptPrefix, null);
     }
 
     public TurnExecutionContext(

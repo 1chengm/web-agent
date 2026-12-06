@@ -28,6 +28,7 @@ import com.mcc.webagent.manager.TurnPersistenceManager;
 import com.mcc.webagent.model.dto.ConversationDTO;
 import com.mcc.webagent.model.dto.SiteDTO;
 import com.mcc.webagent.model.dto.VisualSelectionDTO;
+import com.mcc.webagent.model.param.ChannelTaskWindowParam;
 import com.mcc.webagent.model.param.InternalSubmitTurnParam;
 import com.mcc.webagent.model.po.ChatMessagePO;
 import com.mcc.webagent.model.po.ChatTurnPO;
@@ -135,7 +136,7 @@ public class TurnServiceImpl implements TurnService {
         boolean enableWebSearch = request.getEnableWebSearch() == null || request.getEnableWebSearch();
         return launchTurn(
                 userId, convDTO, mode, handler, request.getContent(),
-                boundAttachments, sanitizedSelections, null, enableThinking, enableWebSearch, null, null);
+                boundAttachments, sanitizedSelections, null, enableThinking, enableWebSearch, null, null, null);
     }
 
     @Override
@@ -165,7 +166,8 @@ public class TurnServiceImpl implements TurnService {
                 enableThinking,
                 enableWebSearch,
                 param.getPromptPrefix(),
-                param.getCompletionCallback());
+                param.getCompletionCallback(),
+                param.getChannelWindow());
     }
 
     @Override
@@ -222,7 +224,7 @@ public class TurnServiceImpl implements TurnService {
         boolean enableWebSearch = request.getEnableWebSearch() == null || request.getEnableWebSearch();
         return launchTurn(
                 userId, convDTO, mode, handler, request.getContent(),
-                inheritedAttachmentIds, inheritedSelections, null, enableThinking, enableWebSearch, null, null);
+                inheritedAttachmentIds, inheritedSelections, null, enableThinking, enableWebSearch, null, null, null);
     }
 
     @Override
@@ -289,7 +291,8 @@ public class TurnServiceImpl implements TurnService {
             boolean enableThinking,
             boolean enableWebSearch,
             String promptPrefix,
-            TurnCompletionCallback completionCallback) {
+            TurnCompletionCallback completionCallback,
+            ChannelTaskWindowParam channelWindow) {
 
         ModelSlotEnum preferredSlot = handler.primaryModelSlot() != null ? handler.primaryModelSlot() : ModelSlotEnum.CHAT;
         ModelSlotEnum effectiveSlot = modelFactory.hasSlot(preferredSlot) ? preferredSlot : ModelSlotEnum.CHAT;
@@ -338,7 +341,7 @@ public class TurnServiceImpl implements TurnService {
         List<VisualSelectionDTO> safeSelections = selections != null ? List.copyOf(selections) : Collections.emptyList();
         turnExecutor.submit(() -> runTurnAsync(
                 convDTO, turnPO, mode, handler, siteId, content, safeAttachments, safeSelections,
-                enableThinking, enableWebSearch, promptPrefix, completionCallback, state));
+                enableThinking, enableWebSearch, promptPrefix, completionCallback, channelWindow, state));
 
         return new SubmitTurnVO(turnPO.getId(), TurnStatusEnum.RUNNING.getCode());
     }
@@ -391,6 +394,7 @@ public class TurnServiceImpl implements TurnService {
             boolean enableWebSearch,
             String promptPrefix,
             TurnCompletionCallback completionCallback,
+            ChannelTaskWindowParam channelWindow,
             ActiveTurnState state) {
 
         long startMs = System.currentTimeMillis();
@@ -415,7 +419,8 @@ public class TurnServiceImpl implements TurnService {
                     convDTO.resolveSourceChannel(),
                     convDTO.resolveSourceScope(),
                     convDTO.isGroupScope(),
-                    promptPrefix);
+                    promptPrefix,
+                    channelWindow);
             handler.execute(execCtx, state::setHandle);
             if (state.stopRequested.get()) {
                 finalStatus = TurnStatusEnum.STOPPED;

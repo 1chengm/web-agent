@@ -130,10 +130,10 @@ public class QwenImageStrategy implements PptImageStrategy {
                 : "qwen-image-3.0-pro";
         String size = selectAdaptiveSize(widthPt, heightPt);
         String enrichedPrompt = buildContextualPrompt(ctx, theme);
-        int timeoutSec = Math.max(15, cfg.getTimeoutSeconds());
+        int timeoutSec = cfg.getTimeoutSeconds() > 0 ? Math.max(15, cfg.getTimeoutSeconds()) : 300;
 
         try {
-            String requestBody = buildRequestJson(model, enrichedPrompt, size);
+            String requestBody = buildRequestJson(model, enrichedPrompt, size, cfg.isPromptExtend());
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(endpoint))
                     .timeout(Duration.ofSeconds(timeoutSec))
@@ -167,7 +167,7 @@ public class QwenImageStrategy implements PptImageStrategy {
             String caption = (ctx != null && ctx.imageCaption() != null && !ctx.imageCaption().isBlank())
                     ? ctx.imageCaption().trim()
                     : rawPrompt;
-            return downloadImageBytes(imageUrlOpt.get(), caption, timeoutSec);
+            return downloadImageBytes(imageUrlOpt.get(), caption, Math.min(60, timeoutSec));
         } catch (InterruptedException ie) {
             Thread.currentThread().interrupt();
             log.warn("qwen-image 生图请求被中断");
@@ -190,6 +190,10 @@ public class QwenImageStrategy implements PptImageStrategy {
     }
 
     String buildRequestJson(String model, String promptText, String size) throws Exception {
+        return buildRequestJson(model, promptText, size, false);
+    }
+
+    String buildRequestJson(String model, String promptText, String size, boolean promptExtend) throws Exception {
         Map<String, Object> textItem = Map.of("text", promptText);
         Map<String, Object> userMessage = new LinkedHashMap<>(2);
         userMessage.put("role", "user");
@@ -198,7 +202,7 @@ public class QwenImageStrategy implements PptImageStrategy {
         Map<String, Object> input = Map.of("messages", List.of(userMessage));
 
         Map<String, Object> parameters = new LinkedHashMap<>(6);
-        parameters.put("prompt_extend", Boolean.TRUE);
+        parameters.put("prompt_extend", promptExtend);
         parameters.put("size", size);
         parameters.put("n", 1);
         parameters.put("negative_prompt", DEFAULT_NEGATIVE_PROMPT);

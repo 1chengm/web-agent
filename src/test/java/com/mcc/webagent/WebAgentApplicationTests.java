@@ -9,6 +9,7 @@ import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.manager.ObjectStorageManager;
 import com.mcc.webagent.mapper.ArtifactMapper;
 import com.mcc.webagent.mapper.ChannelConversationBindingMapper;
+import com.mcc.webagent.mapper.ChannelTaskEventMapper;
 import com.mcc.webagent.mapper.ChannelTaskMapper;
 import com.mcc.webagent.mapper.ChannelUserIdentityMapper;
 import com.mcc.webagent.mapper.ChatConversationMapper;
@@ -93,6 +94,9 @@ class WebAgentApplicationTests {
 
     @MockitoBean
     private ChannelTaskMapper channelTaskMapper;
+
+    @MockitoBean
+    private ChannelTaskEventMapper channelTaskEventMapper;
 
     @Autowired
     private WebAgentProperties properties;

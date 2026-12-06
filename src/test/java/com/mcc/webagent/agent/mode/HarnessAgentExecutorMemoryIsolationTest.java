@@ -3,6 +3,7 @@ package com.mcc.webagent.agent.mode;
 import com.mcc.webagent.agent.context.TurnExecutionContext;
 import com.mcc.webagent.agent.memory.SharedUserMemoryStore;
 import com.mcc.webagent.agent.model.ModelFactory;
+import com.mcc.webagent.agent.tool.ChannelTaskInspectTool;
 import com.mcc.webagent.common.constant.AgentPromptConstant;
 import com.mcc.webagent.common.enums.AgentModeEnum;
 import com.mcc.webagent.common.enums.ChannelChatScopeEnum;
@@ -24,6 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -59,6 +61,14 @@ class HarnessAgentExecutorMemoryIsolationTest {
         assertEquals(
                 new HarnessAgentExecutor.AgentCacheKey(AgentModeEnum.CHAT, true),
                 HarnessAgentExecutor.AgentCacheKey.of(AgentModeEnum.CHAT, false));
+
+        // 三元组缓存键严格隔离 Web Chat / IM DM Chat / IM Group Chat，杜绝跨渠道复用提示词与 Toolkit
+        HarnessAgentExecutor.AgentCacheKey webChatKey = HarnessAgentExecutor.AgentCacheKey.of(AgentModeEnum.CHAT, false, false);
+        HarnessAgentExecutor.AgentCacheKey imDmChatKey = HarnessAgentExecutor.AgentCacheKey.of(AgentModeEnum.CHAT, false, true);
+        HarnessAgentExecutor.AgentCacheKey imGroupChatKey = HarnessAgentExecutor.AgentCacheKey.of(AgentModeEnum.CHAT, true, true);
+        assertNotEquals(webChatKey, imDmChatKey);
+        assertNotEquals(imDmChatKey, imGroupChatKey);
+        assertNotEquals(webChatKey, imGroupChatKey);
 
         TurnExecutionContext dmCtx = new TurnExecutionContext(
                 7L, 12L, 1002L, "chat-12", AgentModeEnum.CHAT, null,
@@ -112,7 +122,8 @@ class HarnessAgentExecutorMemoryIsolationTest {
     @Test
     void shouldSwitchToGroupSystemPromptWithoutMemoryToolsInChatModeHandler() {
         HarnessAgentExecutor executor = Mockito.mock(HarnessAgentExecutor.class);
-        ChatModeHandler handler = new ChatModeHandler(executor);
+        ChannelTaskInspectTool inspectTool = Mockito.mock(ChannelTaskInspectTool.class);
+        ChatModeHandler handler = new ChatModeHandler(executor, inspectTool);
 
         TurnExecutionContext groupCtx = new TurnExecutionContext(
                 900L, 99L, 1001L, "chat-99", AgentModeEnum.CHAT, null,

@@ -11,6 +11,7 @@ import com.mcc.webagent.common.enums.AgentModeEnum;
 import com.mcc.webagent.common.enums.ChannelChatScopeEnum;
 import com.mcc.webagent.common.enums.ChannelIdentityScopeEnum;
 import com.mcc.webagent.common.enums.ChannelRouteActionEnum;
+import com.mcc.webagent.common.enums.ChannelTaskEventTypeEnum;
 import com.mcc.webagent.common.enums.ChannelTaskStatusEnum;
 import com.mcc.webagent.common.enums.ChannelTypeEnum;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
@@ -23,6 +24,7 @@ import com.mcc.webagent.common.util.JwtUtils;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.manager.AgentStateManager;
 import com.mcc.webagent.manager.ChannelBindingManager;
+import com.mcc.webagent.manager.ChannelTaskEventManager;
 import com.mcc.webagent.manager.ChannelTaskManager;
 import com.mcc.webagent.manager.PptDeckManager;
 import com.mcc.webagent.manager.TurnPersistenceManager;
@@ -32,7 +34,9 @@ import com.mcc.webagent.model.dto.ChannelBindConsumeResultDTO;
 import com.mcc.webagent.model.dto.ChannelInboundMessageDTO;
 import com.mcc.webagent.model.dto.ChannelOutboundReplyDTO;
 import com.mcc.webagent.model.dto.ConversationDTO;
+import com.mcc.webagent.model.dto.PptBlockDTO;
 import com.mcc.webagent.model.dto.PptOutlineDTO;
+import com.mcc.webagent.model.dto.PptSlideDTO;
 import com.mcc.webagent.model.dto.SiteDTO;
 import com.mcc.webagent.model.param.ChannelBindByCodeParam;
 import com.mcc.webagent.model.param.ChannelFileReplyParam;
@@ -42,6 +46,7 @@ import com.mcc.webagent.model.param.InternalSubmitTurnParam;
 import com.mcc.webagent.model.param.MessageDeltaQueryParam;
 import com.mcc.webagent.model.param.SiteVersionParam;
 import com.mcc.webagent.model.po.ChannelConversationBindingPO;
+import com.mcc.webagent.model.po.ChannelTaskEventPO;
 import com.mcc.webagent.model.po.ChannelTaskPO;
 import com.mcc.webagent.model.po.ChannelUserIdentityPO;
 import com.mcc.webagent.model.po.ChatMessagePO;
@@ -105,6 +110,7 @@ class ChannelIngressServiceImplTest {
     private ChannelBindService channelBindService;
     private ChannelBindingManager channelBindingManager;
     private ChannelTaskManager channelTaskManager;
+    private ChannelTaskEventManager channelTaskEventManager;
     private UserAccountManager userAccountManager;
     private ConversationService conversationService;
     private TurnService turnService;
@@ -156,7 +162,9 @@ class ChannelIngressServiceImplTest {
         channelBindService = mock(ChannelBindService.class);
         channelBindingManager = mock(ChannelBindingManager.class);
         channelTaskManager = mock(ChannelTaskManager.class);
+        channelTaskEventManager = mock(ChannelTaskEventManager.class);
         when(channelTaskManager.listRecentActiveTasks(any(), anyInt())).thenReturn(List.of());
+        when(channelTaskEventManager.listRecentWindowEvents(any(), anyList(), anyInt())).thenReturn(List.of());
         when(channelTaskManager.insertTask(any())).thenAnswer(inv -> {
             ChannelTaskCreateParam p = inv.getArgument(0);
             int seq = taskSeqCounter.incrementAndGet();
@@ -209,7 +217,8 @@ class ChannelIngressServiceImplTest {
                 conversationService,
                 siteService,
                 publishService,
-                channelTaskManager);
+                channelTaskManager,
+                channelTaskEventManager);
 
         UserPO groupBotUser = new UserPO();
         groupBotUser.setId(GROUP_BOT_USER_ID);
@@ -231,6 +240,7 @@ class ChannelIngressServiceImplTest {
                 channelBindService,
                 channelBindingManager,
                 channelTaskManager,
+                channelTaskEventManager,
                 userAccountManager,
                 conversationService,
                 turnService,
@@ -296,7 +306,7 @@ class ChannelIngressServiceImplTest {
         ConversationDTO pptConv = groupConv(601L, AgentModeEnum.PPT, "group:qq_bot:grp9");
         when(conversationService.findOwnedConversation(GROUP_BOT_USER_ID, 601L)).thenReturn(pptConv);
         doReturn(ChannelRouteDecision.continueTask(1, "把咖啡 PPT 换个主题"))
-                .when(channelRouter).route(eq("把咖啡 PPT 换个主题"), any(), eq(true), anyList(), anyList());
+                .when(channelRouter).route(eq("把咖啡 PPT 换个主题"), any(), eq(true), anyList(), anyList(), anyList());
         when(turnService.submitInternalTurn(any()))
                 .thenThrow(BusinessException.of(ErrorCodeEnum.TURN_ACTIVE_CONFLICT));
 
@@ -429,7 +439,7 @@ class ChannelIngressServiceImplTest {
 
         // 1. Router 判全新主题 START_PPT「四六级考试指导」→ 必须新建分支 602L 与新任务卡，绝不覆盖 #1
         doReturn(ChannelRouteDecision.of(ChannelRouteActionEnum.START_PPT, "再帮我做一份四六级考试指导 PPT"))
-                .when(channelRouter).route(eq("再帮我做一份四六级考试指导 PPT"), any(), eq(true), anyList(), anyList());
+                .when(channelRouter).route(eq("再帮我做一份四六级考试指导 PPT"), any(), eq(true), anyList(), anyList(), anyList());
         ConversationDTO cetPptBranch = groupConv(602L, AgentModeEnum.PPT, "group:feishu:oc_grp1");
         when(conversationService.createChannelConversation(any())).thenReturn(cetPptBranch);
         when(turnPersistenceManager.findLatestMessageId(500L)).thenReturn(15L);
@@ -455,7 +465,7 @@ class ChannelIngressServiceImplTest {
         ChannelTaskPO cetTask = taskPo(2, AgentModeEnum.PPT, 602L, "四六级考试指导", ChannelTaskStatusEnum.RUNNING, 15L);
         when(channelTaskManager.listRecentActiveTasks(any(), anyInt())).thenReturn(List.of(cetTask, coffeeTask));
         doReturn(ChannelRouteDecision.continueTask(1, "把咖啡 PPT 加上最新定价"))
-                .when(channelRouter).route(eq("把咖啡 PPT 加上最新定价"), any(), eq(true), anyList(), anyList());
+                .when(channelRouter).route(eq("把咖啡 PPT 加上最新定价"), any(), eq(true), anyList(), anyList(), anyList());
 
         ConversationDTO coffeeBranch = groupConv(601L, AgentModeEnum.PPT, "group:feishu:oc_grp1");
         when(conversationService.findOwnedConversation(GROUP_BOT_USER_ID, 601L)).thenReturn(coffeeBranch);
@@ -481,8 +491,13 @@ class ChannelIngressServiceImplTest {
         verify(channelTaskManager).updateTaskProgress(argThat(u ->
                 Long.valueOf(coffeeTask.getId()).equals(u.getTaskId())
                         && ChannelTaskStatusEnum.RUNNING.getCode().equals(u.getStatus())
-                        && u.getLatestSummary() != null && u.getLatestSummary().contains("继续生成/修改 PPT")
+                        && u.getLatestSummary() != null && u.getLatestSummary().contains("收到指令：把咖啡 PPT 加上最新定价")
                         && Long.valueOf(16L).equals(u.getLastTrunkMsgId())));
+        verify(channelTaskEventManager).insertEventForTask(
+                eq(coffeeTask),
+                eq(ChannelTaskEventTypeEnum.CONTINUED),
+                any(),
+                argThat(s -> s != null && s.contains("收到指令：把咖啡 PPT 加上最新定价")));
 
         ArgumentCaptor<InternalSubmitTurnParam> contCaptor = ArgumentCaptor.forClass(InternalSubmitTurnParam.class);
         verify(turnService).submitInternalTurn(contCaptor.capture());
@@ -586,7 +601,7 @@ class ChannelIngressServiceImplTest {
         previewWeb.setLatestSummary("预览版 v1 已就绪（尚未发布）");
         when(channelTaskManager.listRecentActiveTasks(any(), anyInt())).thenReturn(List.of(previewWeb, readyPpt));
         doReturn(ChannelRouteDecision.directChat("刚才做的 PPT 和网页进展如何？"))
-                .when(channelRouter).route(eq("刚才做的 PPT 和网页进展如何？"), any(), eq(true), anyList(), anyList());
+                .when(channelRouter).route(eq("刚才做的 PPT 和网页进展如何？"), any(), eq(true), anyList(), anyList(), anyList());
 
         ingressService.handleInbound(ChannelInboundMessageDTO.builder()
                 .channelType(ChannelTypeEnum.FEISHU)
@@ -697,7 +712,7 @@ class ChannelIngressServiceImplTest {
         // 3. CLARIFY 120s JVM 缓存歧义反问与下一条 "#1" 自动续接原请求（零 Redis 读写）
         clearInvocations(feishuStrategy, channelRouter, turnService);
         doReturn(ChannelRouteDecision.clarify(List.of(1, 3), "请问你想修改哪一份 PPT？", ChannelRouteActionEnum.CONTINUE_TASK))
-                .when(channelRouter).route(eq("把刚才那份 PPT 换成深蓝科技主题"), any(), eq(true), anyList(), anyList());
+                .when(channelRouter).route(eq("把刚才那份 PPT 换成深蓝科技主题"), any(), eq(true), anyList(), anyList(), anyList());
 
         ingressService.handleInbound(ChannelInboundMessageDTO.builder()
                 .channelType(ChannelTypeEnum.FEISHU)
@@ -730,7 +745,7 @@ class ChannelIngressServiceImplTest {
                 .textContent("#1")
                 .build());
 
-        verify(channelRouter, never()).route(anyString(), any(), anyBoolean(), anyList(), anyList());
+        verify(channelRouter, never()).route(anyString(), any(), anyBoolean(), anyList(), anyList(), anyList());
         ArgumentCaptor<InternalSubmitTurnParam> followTurnCaptor = ArgumentCaptor.forClass(InternalSubmitTurnParam.class);
         verify(turnService).submitInternalTurn(followTurnCaptor.capture());
         assertEquals(601L, followTurnCaptor.getValue().getConversationId());
@@ -764,7 +779,7 @@ class ChannelIngressServiceImplTest {
                 .textContent("3")
                 .build());
 
-        verify(channelRouter, never()).route(anyString(), any(), anyBoolean(), anyList(), anyList());
+        verify(channelRouter, never()).route(anyString(), any(), anyBoolean(), anyList(), anyList(), anyList());
         verify(turnService).submitInternalTurn(argThat(p ->
                 Long.valueOf(603L).equals(p.getConversationId())
                         && "把刚才那份 PPT 换成深蓝科技主题".equals(p.getContent())));
@@ -789,7 +804,7 @@ class ChannelIngressServiceImplTest {
         ChannelTaskPO t4 = taskPo(4, AgentModeEnum.WEB_APP, 604L, "另一个站点", ChannelTaskStatusEnum.PREVIEW, 13L);
         when(channelTaskManager.listRecentActiveTasks(any(), anyInt())).thenReturn(List.of(t4, t2));
         doReturn(ChannelRouteDecision.clarify(List.of(2, 4), "请问你想发布哪一个网页？", ChannelRouteActionEnum.PUBLISH_WEB_APP))
-                .when(channelRouter).route(eq("把站弄上去"), any(), eq(true), anyList(), anyList());
+                .when(channelRouter).route(eq("把站弄上去"), any(), eq(true), anyList(), anyList(), anyList());
 
         ingressService.handleInbound(ChannelInboundMessageDTO.builder()
                 .channelType(ChannelTypeEnum.FEISHU)
@@ -1160,15 +1175,17 @@ class ChannelIngressServiceImplTest {
 
         ArgumentCaptor<ChannelFileReplyParam> fileCaptor = ArgumentCaptor.forClass(ChannelFileReplyParam.class);
         verify(qqStrategy).sendFileReply(fileCaptor.capture());
+        assertEquals("年度复盘.pptx", fileCaptor.getValue().getFilename());
+        String encodedAnnualName = java.net.URLEncoder.encode("年度复盘.pptx", StandardCharsets.UTF_8).replace("+", "%20");
         String signedUrl = fileCaptor.getValue().getPublicSignedUrl();
-        assertTrue(signedUrl.contains("/api/artifacts/77/public-download/") && signedUrl.endsWith("/deck-77.pptx"));
+        assertTrue(signedUrl.contains("/api/artifacts/77/public-download/") && signedUrl.endsWith("/" + encodedAnnualName));
         assertFalse(signedUrl.contains("?"));
         assertNull(fileCaptor.getValue().getFileBytes());
 
         ArgumentCaptor<ChannelOutboundReplyDTO> allTextReplies = ArgumentCaptor.forClass(ChannelOutboundReplyDTO.class);
         verify(qqStrategy, times(3)).sendTextReply(allTextReplies.capture());
         String readyText = allTextReplies.getAllValues().get(2).getText();
-        assertTrue(readyText.contains("/api/artifacts/77/public-download/") && readyText.contains("/deck-77.pptx"));
+        assertTrue(readyText.contains("/api/artifacts/77/public-download/") && readyText.contains("/" + encodedAnnualName));
         assertFalse(readyText.contains("/c/601"), "群聊 PPT 绝不可下发会 403 的 /c/{convId} 链接");
         verifyNoInteractions(artifactService);
     }
@@ -1374,7 +1391,8 @@ class ChannelIngressServiceImplTest {
         ArgumentCaptor<ChannelOutboundReplyDTO> replies = ArgumentCaptor.forClass(ChannelOutboundReplyDTO.class);
         verify(feishuStrategy, times(2)).sendTextReply(replies.capture());
         String readyReply = replies.getAllValues().get(1).getText();
-        assertTrue(readyReply.contains("/api/artifacts/88/public-download/") && readyReply.contains("/deck-88.pptx"));
+        String encodedQuarterlyName = java.net.URLEncoder.encode("季度复盘.pptx", StandardCharsets.UTF_8).replace("+", "%20");
+        assertTrue(readyReply.contains("/api/artifacts/88/public-download/") && readyReply.contains("/" + encodedQuarterlyName));
         assertFalse(readyReply.contains("?exp="));
         assertTrue(readyReply.contains("https://www.epsilon.beauty/c/809"));
     }
@@ -1827,5 +1845,79 @@ class ChannelIngressServiceImplTest {
 
         assertTrue(handleInterrupted.get(), "stopActiveTurnByConversation 应触发底层句柄中断");
         assertFalse(localTurnService.stopActiveTurnByConversation(18L, 9999L));
+    }
+
+    @Test
+    void superAgentBranchFeedbackComposesStageWithInstructionRecordsEventsAndFeedsTrunkChat() {
+        ChannelUserIdentityPO dmIdentity = new ChannelUserIdentityPO();
+        dmIdentity.setUserId(18L);
+        when(channelBindingManager.findActiveIdentity(any())).thenReturn(dmIdentity);
+
+        ChannelConversationBindingPO binding = new ChannelConversationBindingPO();
+        binding.setId(31L);
+        binding.setTrunkConversationId(500L);
+        when(channelBindingManager.findChatBinding(any())).thenReturn(binding);
+        when(conversationService.findOwnedConversation(18L, 500L)).thenReturn(dmConv(500L, 18L, AgentModeEnum.CHAT));
+
+        // 1. 运行中的 PPT 任务既保留用户刚下达的修改指令，又附带实时配图进度（1/2）
+        ChannelTaskPO runningPpt = taskPo(1, AgentModeEnum.PPT, 801L, "春季发布会", ChannelTaskStatusEnum.RUNNING, 0L);
+        runningPpt.setLatestSummary("收到指令：把第 7 页配图重新生成");
+        when(channelTaskManager.listRecentActiveTasks(any(), anyInt())).thenReturn(List.of(runningPpt));
+
+        PptDeckPO imgDeck = sampleDeck(801L, 71L, PptDeckStatusEnum.RUNNING, PptStageEnum.IMAGES);
+        PptBlockDTO readyImg = new PptBlockDTO();
+        readyImg.setType("image");
+        readyImg.setImageUrl("https://cdn.example.com/1.png");
+        PptBlockDTO missingImg = new PptBlockDTO();
+        missingImg.setType("image");
+        missingImg.setImageUrl("");
+        PptSlideDTO slide = new PptSlideDTO();
+        slide.setPageIndex(7);
+        slide.setTitle("核心亮点");
+        slide.setBlocks(List.of(readyImg, missingImg));
+        imgDeck.setSlidesJson(List.of(slide));
+        when(pptDeckManager.findByConversationId(801L)).thenReturn(imgDeck);
+
+        ChannelTaskEventPO evContinue = new ChannelTaskEventPO();
+        evContinue.setTaskId(runningPpt.getId());
+        evContinue.setTaskSeq(1);
+        evContinue.setMode(AgentModeEnum.PPT.getCode());
+        evContinue.setEventType(ChannelTaskEventTypeEnum.CONTINUED.getCode());
+        evContinue.setActorLabel("AliceDM");
+        evContinue.setSummary("收到指令：把第 7 页配图重新生成");
+        evContinue.setCreatedAt(OffsetDateTime.now());
+        when(channelTaskEventManager.listRecentWindowEvents(any(), eq(List.of(runningPpt.getId())), anyInt()))
+                .thenReturn(List.of(evContinue));
+
+        doReturn(ChannelRouteDecision.directChat("刚才让你改的第 7 页弄得怎么样了？"))
+                .when(channelRouter).route(
+                        eq("刚才让你改的第 7 页弄得怎么样了？"),
+                        eq(ChannelChatScopeEnum.DM),
+                        eq(true),
+                        anyList(),
+                        anyList(),
+                        eq(List.of(evContinue)));
+
+        ingressService.handleInbound(ChannelInboundMessageDTO.builder()
+                .channelType(ChannelTypeEnum.FEISHU)
+                .appId("cli_fs_1")
+                .chatScope(ChannelChatScopeEnum.DM)
+                .eventId("evt_feedback_trunk_1")
+                .messageId("om_fb_t1")
+                .externalChatId("oc_dm1")
+                .externalUserId("ou_alice")
+                .textContent("刚才让你改的第 7 页弄得怎么样了？")
+                .build());
+
+        ArgumentCaptor<InternalSubmitTurnParam> trunkCaptor = ArgumentCaptor.forClass(InternalSubmitTurnParam.class);
+        verify(turnService).submitInternalTurn(trunkCaptor.capture());
+        String prefix = trunkCaptor.getValue().getPromptPrefix();
+        assertNotNull(prefix);
+        assertTrue(prefix.contains("<recent_channel_tasks>"));
+        assertTrue(prefix.contains("配图生成中（1/2） ｜ 收到指令：把第 7 页配图重新生成"), "actual=" + prefix);
+        assertTrue(prefix.contains("<recent_channel_activity>"));
+        assertTrue(prefix.contains("#1(PPT) 收到指令[AliceDM]：收到指令：把第 7 页配图重新生成"));
+        assertNotNull(trunkCaptor.getValue().getChannelWindow(), "IM 主干 Chat 必须透传当前窗口以便 L2 inspect_channel_task 做隔离校验");
+        assertEquals("feishu", trunkCaptor.getValue().getChannelWindow().getChannelType());
     }
 }

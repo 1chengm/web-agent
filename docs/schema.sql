@@ -505,6 +505,30 @@ create index if not exists idx_channel_task_window_active
     where archived = false;
 
 -- =====================================================================
+-- 3.9 channel_task_event —— IM 窗口跨分支控制面只追加活动事件流（SuperAgent 分支→主干回流）
+-- =====================================================================
+create table if not exists channel_task_event (
+    id               bigserial    primary key,
+    channel_type     varchar(32)  not null,            -- feishu / qq_bot / telegram
+    app_id           varchar(128) not null default '',
+    chat_scope       varchar(16)  not null,            -- dm / group
+    external_chat_id varchar(128) not null,            -- 私聊填 external_user_id，群聊填 external_group_id
+    task_id          bigint       not null references channel_task (id) on delete cascade,
+    task_seq         int          not null,            -- 冗余窗口短编号（#1, #2...），便于零 JOIN 渲染时间线
+    mode             varchar(32)  not null default '', -- ppt / web_app
+    event_type       varchar(32)  not null,            -- STARTED / CONTINUED / OUTLINE_READY / PREVIEW_READY / PPT_READY / PUBLISHED / STOPPED / FAILED
+    actor_label      varchar(64)  not null default '', -- 触发人展示标签（群聊发言人或私聊用户）
+    summary          text         not null,            -- 精炼单行事实摘要（用户修改指令或产物交付/降级结果）
+    created_at       timestamptz  not null default now()
+);
+
+create index if not exists idx_channel_task_event_window_time
+    on channel_task_event (channel_type, app_id, chat_scope, external_chat_id, created_at desc, id desc);
+
+create index if not exists idx_channel_task_event_task_time
+    on channel_task_event (task_id, created_at desc, id desc);
+
+-- =====================================================================
 -- 4. M4 扩展表（MVP 暂不启用，保留设计供后续按需放开）
 -- =====================================================================
 --

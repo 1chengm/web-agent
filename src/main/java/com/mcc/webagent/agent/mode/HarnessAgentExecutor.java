@@ -68,18 +68,31 @@ public class HarnessAgentExecutor {
     private final Map<AgentCacheKey, HarnessAgent> cachedAgents = new ConcurrentHashMap<>(8);
 
     /**
-     * Agent 实例缓存复合键：按模式与是否启用长期记忆进行双实例物理隔离。
+     * Agent 实例缓存复合键：按模式、是否启用长期记忆以及是否为 IM 渠道进行物理隔离
+     * （确保 Web 纯聊天、IM 私聊主干与 IM 群聊主干各自持有独立的系统提示词与受控工具集）。
      *
      * @param mode          交互模式枚举
      * @param memoryEnabled 是否启用个人长期记忆（Web/DM 为 {@code true}，IM 群聊为 {@code false}）
+     * @param imChannel     是否来自 IM 渠道（用于隔离 IM 专属提示词与 {@code inspect_channel_task} 工具）
      */
-    public record AgentCacheKey(AgentModeEnum mode, boolean memoryEnabled) {
+    public record AgentCacheKey(AgentModeEnum mode, boolean memoryEnabled, boolean imChannel) {
+
+        public AgentCacheKey(AgentModeEnum mode, boolean memoryEnabled) {
+            this(mode, memoryEnabled, false);
+        }
 
         /**
-         * 根据交互模式与 {@code disableLongTermMemory} 开关构造缓存键。
+         * 根据交互模式与 {@code disableLongTermMemory} 开关构造默认 Web 缓存键。
          */
         public static AgentCacheKey of(AgentModeEnum mode, boolean disableLongTermMemory) {
-            return new AgentCacheKey(mode, !disableLongTermMemory);
+            return new AgentCacheKey(mode, !disableLongTermMemory, false);
+        }
+
+        /**
+         * 根据交互模式、记忆开关与渠道标识构造缓存键。
+         */
+        public static AgentCacheKey of(AgentModeEnum mode, boolean disableLongTermMemory, boolean imChannel) {
+            return new AgentCacheKey(mode, !disableLongTermMemory, imChannel);
         }
     }
 
@@ -91,7 +104,8 @@ public class HarnessAgentExecutor {
             HarnessRunSpec spec,
             Consumer<TurnExecutionHandle> onHandleReady) {
 
-        AgentCacheKey cacheKey = AgentCacheKey.of(spec.mode(), ctx.disableLongTermMemory());
+        boolean imChannel = ctx.sourceChannel() != null && ctx.sourceChannel().isImChannel();
+        AgentCacheKey cacheKey = AgentCacheKey.of(spec.mode(), ctx.disableLongTermMemory(), imChannel);
         HarnessAgent agent = getOrCreateAgent(spec, cacheKey);
         RuntimeContext runtimeContext = RuntimeContext.builder()
                 .userId(ctx.resolveAgentUserKey())
@@ -159,13 +173,10 @@ public class HarnessAgentExecutor {
                 || sessionId.isBlank()) {
             return;
         }
-        HarnessAgent memoryAgent = cachedAgents.get(new AgentCacheKey(mode, true));
-        if (memoryAgent != null) {
-            memoryAgent.clearStateCache(agentUserKey, sessionId);
-        }
-        HarnessAgent noMemoryAgent = cachedAgents.get(new AgentCacheKey(mode, false));
-        if (noMemoryAgent != null) {
-            noMemoryAgent.clearStateCache(agentUserKey, sessionId);
+        for (Map.Entry<AgentCacheKey, HarnessAgent> entry : cachedAgents.entrySet()) {
+            if (entry.getKey().mode() == mode && entry.getValue() != null) {
+                entry.getValue().clearStateCache(agentUserKey, sessionId);
+            }
         }
     }
 

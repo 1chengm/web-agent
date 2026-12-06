@@ -4,6 +4,7 @@ import com.mcc.webagent.agent.event.TurnCompletionResult;
 import com.mcc.webagent.channel.util.PptOutlineFormatter;
 import com.mcc.webagent.common.enums.AgentModeEnum;
 import com.mcc.webagent.common.enums.ChannelChatScopeEnum;
+import com.mcc.webagent.common.enums.ChannelTaskEventTypeEnum;
 import com.mcc.webagent.common.enums.ChannelTaskStatusEnum;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.enums.PptStageEnum;
@@ -13,6 +14,7 @@ import com.mcc.webagent.common.util.ArtifactDownloadSignUtils;
 import com.mcc.webagent.common.util.BeanCopyUtils;
 import com.mcc.webagent.common.util.JwtUtils;
 import com.mcc.webagent.config.WebAgentProperties;
+import com.mcc.webagent.manager.ChannelTaskEventManager;
 import com.mcc.webagent.manager.ChannelTaskManager;
 import com.mcc.webagent.manager.PptDeckManager;
 import com.mcc.webagent.model.dto.ArtifactDownloadDTO;
@@ -20,7 +22,9 @@ import com.mcc.webagent.model.dto.ChannelBindConsumeResultDTO;
 import com.mcc.webagent.model.dto.ChannelInboundMessageDTO;
 import com.mcc.webagent.model.dto.ChannelOutboundReplyDTO;
 import com.mcc.webagent.model.dto.ConversationDTO;
+import com.mcc.webagent.model.dto.PptBlockDTO;
 import com.mcc.webagent.model.dto.PptOutlineDTO;
+import com.mcc.webagent.model.dto.PptSlideDTO;
 import com.mcc.webagent.model.dto.SiteDTO;
 import com.mcc.webagent.model.param.ChannelFileReplyParam;
 import com.mcc.webagent.model.param.ChannelTaskUpdateParam;
@@ -69,6 +73,7 @@ class ChannelTaskDeliveryHelper {
     private final SiteService siteService;
     private final PublishService publishService;
     private final ChannelTaskManager channelTaskManager;
+    private final ChannelTaskEventManager channelTaskEventManager;
 
     /**
      * 轮次终态异步交付回调：按 DM / Group 精准输出文本、权威大纲、{@code .pptx} 与链接，并更新 {@code channel_task}。
@@ -88,7 +93,9 @@ class ChannelTaskDeliveryHelper {
             return;
         }
         if (result.finalStatus() == TurnStatusEnum.STOPPED) {
-            recordTaskMilestone(task, result.conversationId(), ChannelTaskStatusEnum.STOPPED, null, "任务已停止", null);
+            recordTaskMilestone(
+                    task, result.conversationId(), ChannelTaskStatusEnum.STOPPED, null, "任务已停止", null,
+                    ChannelTaskEventTypeEnum.STOPPED);
             safeReplyText(adapter, inbound, "当前任务已停止。");
             return;
         }
@@ -126,7 +133,12 @@ class ChannelTaskDeliveryHelper {
                 continue;
             }
             ChannelTaskPO copy = BeanCopyUtils.copy(task, ChannelTaskPO::new);
-            copy.setLatestSummary(liveSummary);
+            String existingSummary = task.getLatestSummary() != null ? task.getLatestSummary().trim() : "";
+            if (StringUtils.hasText(existingSummary) && !existingSummary.startsWith(liveSummary)) {
+                copy.setLatestSummary(liveSummary + " ｜ " + existingSummary);
+            } else {
+                copy.setLatestSummary(liveSummary);
+            }
             enriched.add(copy);
         }
         return enriched;
@@ -142,11 +154,44 @@ class ChannelTaskDeliveryHelper {
                 .map(stage -> switch (stage) {
                     case OUTLINE -> "大纲生成中";
                     case SLIDES -> "正文生成中";
-                    case IMAGES -> "配图生成中";
+                    case IMAGES -> formatImageProgressLabel("配图生成中", deck);
                     case RENDER -> "导出渲染中";
                     default -> null;
                 })
                 .orElse(null);
+    }
+
+    private static String formatImageProgressLabel(String prefix, PptDeckPO deck) {
+        int[] stats = countDeckImageStats(deck);
+        if (stats[1] > 0) {
+            return prefix + "（" + stats[0] + "/" + stats[1] + "）";
+        }
+        return prefix;
+    }
+
+    /**
+     * 统计 PPT 中所有配图块的已生成数量与总数（{@code [readyCount, totalImageBlocks]}）。
+     */
+    static int[] countDeckImageStats(PptDeckPO deck) {
+        if (deck == null || deck.getSlidesJson() == null || deck.getSlidesJson().isEmpty()) {
+            return new int[]{0, 0};
+        }
+        int ready = 0;
+        int total = 0;
+        for (PptSlideDTO slide : deck.getSlidesJson()) {
+            if (slide == null || slide.getBlocks() == null) {
+                continue;
+            }
+            for (PptBlockDTO block : slide.getBlocks()) {
+                if (block != null && "image".equalsIgnoreCase(block.getType())) {
+                    total++;
+                    if (StringUtils.hasText(block.getImageUrl())) {
+                        ready++;
+                    }
+                }
+            }
+        }
+        return new int[]{ready, total};
     }
 
     /**
@@ -281,7 +326,9 @@ class ChannelTaskDeliveryHelper {
             }
 
             String summary = "网页应用 v" + liveVersion + " 已正式发布";
-            recordTaskMilestone(task, webConv.getId(), ChannelTaskStatusEnum.PUBLISHED, null, summary, fullPublishUrl);
+            recordTaskMilestone(
+                    task, webConv.getId(), ChannelTaskStatusEnum.PUBLISHED, null, summary, fullPublishUrl,
+                    ChannelTaskEventTypeEnum.PUBLISHED);
         } catch (BusinessException be) {
             safeReplyText(adapter, inbound,
                     be.getMessage() != null ? be.getMessage() : "发布失败，请确认应用已完成构建。");
@@ -501,8 +548,13 @@ class ChannelTaskDeliveryHelper {
                 safeReplyText(adapter, inbound, reply);
             }
 
-            String summary = "预览版 v" + ver + " 已就绪（尚未发布）";
-            recordTaskMilestone(task, result.conversationId(), ChannelTaskStatusEnum.PREVIEW, null, summary, null);
+            String briefHighlight = extractCompactSnippet(baseText, 64);
+            String summary = StringUtils.hasText(briefHighlight)
+                    ? ("预览版 v" + ver + " 已就绪（尚未发布）：" + briefHighlight)
+                    : ("预览版 v" + ver + " 已就绪（尚未发布）");
+            recordTaskMilestone(
+                    task, result.conversationId(), ChannelTaskStatusEnum.PREVIEW, null, summary, null,
+                    ChannelTaskEventTypeEnum.PREVIEW_READY);
             log.info("IM WebApp 预览版交付完成：channel={}, convId={}, taskSeq={}, version={}",
                     inbound.getChannelType().getCode(), result.conversationId(),
                     task != null ? task.getTaskSeq() : null, ver);
@@ -540,7 +592,8 @@ class ChannelTaskDeliveryHelper {
                     ? ("《" + deckTitle + "》大纲已生成（共 " + slideCount + " 页），待确认")
                     : ("《" + deckTitle + "》大纲已生成，待确认");
             recordTaskMilestone(
-                    task, result.conversationId(), ChannelTaskStatusEnum.OUTLINE_DRAFT, deckTitle, summary, null);
+                    task, result.conversationId(), ChannelTaskStatusEnum.OUTLINE_DRAFT, deckTitle, summary, null,
+                    ChannelTaskEventTypeEnum.OUTLINE_READY);
             return;
         }
 
@@ -564,17 +617,18 @@ class ChannelTaskDeliveryHelper {
         String secret = ArtifactDownloadSignUtils.resolveEffectiveSecret(
                 properties.getChannel().getDownloadSignSecret(),
                 jwtUtils.getEffectiveSecretRaw());
-        String pathFilename = "deck-" + artifactId + ".pptx";
+        PptDeckPO deck = conversationId != null ? pptDeckManager.findByConversationId(conversationId) : null;
+        String deckTitle = resolveDeckTitle(deck, task);
+        String displayFilename = PptDeckManager.buildPptxFilename(deckTitle);
         String signedUrl = ArtifactDownloadSignUtils.buildPublicDownloadUrl(
                 publicBaseUrl,
                 artifactId,
-                pathFilename,
+                displayFilename,
                 properties.getChannel().getDownloadSignTtlSeconds(),
                 secret);
 
         boolean adapterPrefersPublicUrl = adapter.prefersPublicFileUrl(signedUrl);
 
-        String displayFilename = pathFilename;
         byte[] fileBytes = null;
         String contentType = PptDeckManager.PPTX_CONTENT_TYPE;
 
@@ -609,8 +663,8 @@ class ChannelTaskDeliveryHelper {
                         .publicSignedUrl(signedUrl)
                         .contentType(contentType)
                         .build());
-                log.info("通过 IM 渠道直传 .pptx 成功：channel={}, artifactId={}, preferUrl={}",
-                        inbound.getChannelType().getCode(), artifactId, adapterPrefersPublicUrl);
+                log.info("通过 IM 渠道直传 .pptx 成功：channel={}, artifactId={}, filename={}, preferUrl={}",
+                        inbound.getChannelType().getCode(), artifactId, displayFilename, adapterPrefersPublicUrl);
             } catch (Exception e) {
                 log.warn("通过 IM 渠道直传 .pptx 失败（将降级附带签名下载直链），channel={}, artifactId={}, error={}",
                         inbound.getChannelType().getCode(), artifactId, e.getMessage());
@@ -627,9 +681,10 @@ class ChannelTaskDeliveryHelper {
         }
         safeReplyText(adapter, inbound, summaryBuf.toString());
 
-        String taskTitle = resolveTaskDisplayTitle(task, null, "演示文稿");
-        String taskSummary = "《" + taskTitle + "》已导出 .pptx";
-        recordTaskMilestone(task, conversationId, ChannelTaskStatusEnum.READY, null, taskSummary, signedUrl);
+        String taskSummary = buildReadyPptSummary(deckTitle, deck);
+        recordTaskMilestone(
+                task, conversationId, ChannelTaskStatusEnum.READY, deckTitle, taskSummary, signedUrl,
+                ChannelTaskEventTypeEnum.PPT_READY);
         log.info("IM PPT 成品交付完成：channel={}, convId={}, taskSeq={}, artifactId={}",
                 inbound.getChannelType().getCode(), conversationId,
                 task != null ? task.getTaskSeq() : null, artifactId);
@@ -641,7 +696,8 @@ class ChannelTaskDeliveryHelper {
             ChannelTaskStatusEnum newStatus,
             String updatedTitle,
             String latestSummary,
-            String publicUrl) {
+            String publicUrl,
+            ChannelTaskEventTypeEnum eventType) {
         try {
             ChannelTaskPO targetTask = task != null
                     ? task
@@ -654,6 +710,9 @@ class ChannelTaskDeliveryHelper {
                         .latestSummary(latestSummary)
                         .publicUrl(publicUrl)
                         .build());
+                if (eventType != null && channelTaskEventManager != null && StringUtils.hasText(latestSummary)) {
+                    channelTaskEventManager.insertEventForTask(targetTask, eventType, null, latestSummary);
+                }
             }
         } catch (Exception e) {
             log.warn("更新分支任务进度失败（已捕获不中断 IM 交付）：branchConvId={}, error={}",
@@ -662,7 +721,50 @@ class ChannelTaskDeliveryHelper {
     }
 
     private void markTaskFailedSilently(ChannelTaskPO task, Long convId, String reason) {
-        recordTaskMilestone(task, convId, ChannelTaskStatusEnum.FAILED, null, reason, null);
+        recordTaskMilestone(
+                task, convId, ChannelTaskStatusEnum.FAILED, null, reason, null,
+                ChannelTaskEventTypeEnum.FAILED);
+    }
+
+    private static String buildReadyPptSummary(String deckTitle, PptDeckPO deck) {
+        int slideCount = (deck != null && deck.getSlidesJson() != null) ? deck.getSlidesJson().size() : 0;
+        Integer rev = deck != null ? deck.getRevision() : null;
+        int[] imgStats = countDeckImageStats(deck);
+        StringBuilder sb = new StringBuilder(96);
+        sb.append("《").append(deckTitle).append("》");
+        if (rev != null && rev > 0) {
+            sb.append("v").append(rev).append(' ');
+        }
+        sb.append("已导出 .pptx");
+        if (slideCount > 0 || imgStats[1] > 0) {
+            sb.append("（");
+            if (slideCount > 0) {
+                sb.append("共 ").append(slideCount).append(" 页");
+            }
+            if (imgStats[1] > 0) {
+                if (slideCount > 0) {
+                    sb.append("，");
+                }
+                if (imgStats[0] < imgStats[1]) {
+                    sb.append("配图 ").append(imgStats[0]).append('/').append(imgStats[1]).append(" 成功，部分降级占位");
+                } else {
+                    sb.append("配图 ").append(imgStats[0]).append('/').append(imgStats[1]).append(" 完整");
+                }
+            }
+            sb.append("）");
+        }
+        return sb.toString();
+    }
+
+    private static String extractCompactSnippet(String rawText, int maxLen) {
+        if (!StringUtils.hasText(rawText)) {
+            return "";
+        }
+        String singleLine = rawText.replace('\r', ' ').replace('\n', ' ').replaceAll("\\s+", " ").trim();
+        if (singleLine.length() <= maxLen) {
+            return singleLine;
+        }
+        return singleLine.substring(0, Math.max(1, maxLen - 1)) + "…";
     }
 
     private static String resolveDeckTitle(PptDeckPO deck, ChannelTaskPO task) {

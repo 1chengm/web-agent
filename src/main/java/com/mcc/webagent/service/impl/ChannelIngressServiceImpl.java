@@ -10,6 +10,7 @@ import com.mcc.webagent.common.enums.AgentModeEnum;
 import com.mcc.webagent.common.enums.ChannelChatScopeEnum;
 import com.mcc.webagent.common.enums.ChannelIdentityScopeEnum;
 import com.mcc.webagent.common.enums.ChannelRouteActionEnum;
+import com.mcc.webagent.common.enums.ChannelTaskEventTypeEnum;
 import com.mcc.webagent.common.enums.ChannelTaskStatusEnum;
 import com.mcc.webagent.common.enums.ChannelTypeEnum;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
@@ -17,6 +18,7 @@ import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.common.util.ExpiringCache;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.manager.ChannelBindingManager;
+import com.mcc.webagent.manager.ChannelTaskEventManager;
 import com.mcc.webagent.manager.ChannelTaskManager;
 import com.mcc.webagent.manager.TurnPersistenceManager;
 import com.mcc.webagent.manager.UserAccountManager;
@@ -33,6 +35,7 @@ import com.mcc.webagent.model.param.CreateChannelConversationParam;
 import com.mcc.webagent.model.param.InternalSubmitTurnParam;
 import com.mcc.webagent.model.param.MessageDeltaQueryParam;
 import com.mcc.webagent.model.po.ChannelConversationBindingPO;
+import com.mcc.webagent.model.po.ChannelTaskEventPO;
 import com.mcc.webagent.model.po.ChannelTaskPO;
 import com.mcc.webagent.model.po.ChannelUserIdentityPO;
 import com.mcc.webagent.model.po.ChatMessagePO;
@@ -91,6 +94,9 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
     private static final int DELTA_MAX_MESSAGES = 4;
     private static final int DELTA_MAX_CHARS = 1200;
     private static final int MAX_RECENT_TASKS = 5;
+    private static final int MAX_RECENT_ACTIVITY_EVENTS = 8;
+    private static final int TRUNK_ACTIVITY_MAX_CHARS = 1000;
+    private static final int TASK_INSTRUCTION_SUMMARY_MAX_CHARS = 120;
     private static final int ROUTER_TRUNK_CONTEXT_CAP = 8;
 
     private final WebAgentProperties properties;
@@ -100,6 +106,7 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
     private final ChannelBindService channelBindService;
     private final ChannelBindingManager channelBindingManager;
     private final ChannelTaskManager channelTaskManager;
+    private final ChannelTaskEventManager channelTaskEventManager;
     private final UserAccountManager userAccountManager;
     private final ConversationService conversationService;
     private final TurnService turnService;
@@ -311,6 +318,7 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
         TrunkState trunkState = loadOrHealTrunkState(ctx);
         List<ChannelTaskPO> recentTasks = channelTaskManager.listRecentActiveTasks(ctx.window(), MAX_RECENT_TASKS);
         List<ChannelTaskPO> enrichedTasks = deliveryHelper.enrichTasksWithLiveProgress(recentTasks);
+        List<ChannelTaskEventPO> recentEvents = loadRecentWindowEvents(ctx.window(), recentTasks);
 
         boolean unboundGroup = ctx.isGroup() && !ctx.boundUser();
         if (!unboundGroup && resolveClarifyReplyIfPending(ctx, trunkState, recentTasks)) {
@@ -328,7 +336,7 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
                 : List.of();
 
         ChannelRouteDecision decision = channelRouter.route(
-                rawText, ctx.scope(), allowLlmRouter, enrichedTasks, recentTrunkMsgs);
+                rawText, ctx.scope(), allowLlmRouter, enrichedTasks, recentTrunkMsgs, recentEvents);
 
         switch (decision.action()) {
             case BIND -> handleBindCommand(ctx.adapter(), ctx.inbound(), ctx.appId(), ctx.scope(), decision.argument());
@@ -396,7 +404,7 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
                 }
                 if (targetTask == null) {
                     if (checkGroupLimit(ctx, GroupLimitKind.CHAT)) {
-                        executeTrunkChat(ctx, trunkState, enrichedTasks, rawText);
+                        executeTrunkChat(ctx, trunkState, enrichedTasks, recentEvents, rawText);
                     }
                     return;
                 }
@@ -440,7 +448,7 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
                     return;
                 }
                 if (checkGroupLimit(ctx, GroupLimitKind.CHAT)) {
-                    executeTrunkChat(ctx, trunkState, enrichedTasks, rawText);
+                    executeTrunkChat(ctx, trunkState, enrichedTasks, recentEvents, rawText);
                 }
             }
         }
@@ -450,6 +458,7 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
             WindowContext ctx,
             TrunkState trunkState,
             List<ChannelTaskPO> recentTasks,
+            List<ChannelTaskEventPO> recentEvents,
             String userText) {
         ConversationDTO trunkConv = ensureTrunkConversation(ctx, trunkState, userText);
         if (trunkConv == null || trunkConv.getId() == null) {
@@ -457,7 +466,9 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
             return;
         }
         String tasksPrefix = ChannelContextFormatter.formatRecentTasksForTrunk(recentTasks);
-        String promptPrefix = combinePromptPrefix(tasksPrefix, ctx.speakerPromptPrefix());
+        String activityPrefix = ChannelContextFormatter.formatRecentActivityForTrunk(recentEvents, TRUNK_ACTIVITY_MAX_CHARS);
+        String combinedLedgerPrefix = combinePromptPrefix(tasksPrefix, activityPrefix);
+        String promptPrefix = combinePromptPrefix(combinedLedgerPrefix, ctx.speakerPromptPrefix());
         submitAndAck(ctx, null, trunkConv, userText, promptPrefix, false, false);
     }
 
@@ -487,6 +498,7 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
                         .agentUserKey(ctx.agentUserKey())
                         .build());
 
+        String initialSummary = "发起任务：" + compactInstruction(userPrompt);
         ChannelTaskPO task = channelTaskManager.insertTask(ChannelTaskCreateParam.builder()
                 .channelType(ctx.window().getChannelType())
                 .appId(ctx.window().getAppId())
@@ -499,8 +511,13 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
                 .conversationId(branchConv.getId())
                 .title(buildInitialTitle(userPrompt))
                 .status(ChannelTaskStatusEnum.RUNNING.getCode())
+                .latestSummary(initialSummary)
                 .lastTrunkMsgId(lastTrunkMsgId)
                 .build());
+        if (channelTaskEventManager != null) {
+            channelTaskEventManager.insertEventForTask(
+                    task, ChannelTaskEventTypeEnum.STARTED, ctx.senderLabelForTurn(), initialSummary);
+        }
 
         String combinedPrefix = combinePromptPrefix(trunkContextPrefix, ctx.speakerPromptPrefix());
         submitAndAck(ctx, task, branchConv, userPrompt, combinedPrefix, true, false);
@@ -529,15 +546,17 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
             latestTrunkMsgId = turnPersistenceManager.findLatestMessageId(trunkConvId);
         }
 
-        String continueSummary = AgentModeEnum.WEB_APP.matches(task.getMode())
-                ? "正在继续构建/修改网页应用…"
-                : "正在继续生成/修改 PPT…";
+        String continueSummary = "收到指令：" + compactInstruction(userPrompt);
         channelTaskManager.updateTaskProgress(ChannelTaskUpdateParam.builder()
                 .taskId(task.getId())
                 .status(ChannelTaskStatusEnum.RUNNING.getCode())
                 .latestSummary(continueSummary)
                 .lastTrunkMsgId(latestTrunkMsgId)
                 .build());
+        if (channelTaskEventManager != null) {
+            channelTaskEventManager.insertEventForTask(
+                    task, ChannelTaskEventTypeEnum.CONTINUED, ctx.senderLabelForTurn(), continueSummary);
+        }
 
         String combinedPrefix = combinePromptPrefix(deltaPrefix, ctx.speakerPromptPrefix());
         submitAndAck(ctx, task, branchConv, userPrompt, combinedPrefix, true, true);
@@ -561,6 +580,7 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
                 .senderChannel(ctx.inbound().getChannelType().getCode())
                 .enableThinking(Boolean.TRUE)
                 .enableWebSearch(Boolean.TRUE)
+                .channelWindow(heavyTask ? null : ctx.window())
                 .completionCallback(result -> deliveryHelper.deliverTurnCompletion(
                         ctx.adapter(), ctx.inbound(), ctx.isGroup(), task, result))
                 .build();
@@ -731,6 +751,10 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
                     .status(ChannelTaskStatusEnum.STOPPED.getCode())
                     .latestSummary("已手动停止任务")
                     .build());
+            if (channelTaskEventManager != null) {
+                channelTaskEventManager.insertEventForTask(
+                        targetTask, ChannelTaskEventTypeEnum.STOPPED, ctx.senderLabelForTurn(), "已手动停止任务");
+            }
         }
         String title = ChannelTaskDeliveryHelper.resolveTaskDisplayTitle(targetTask, null, "未命名任务");
         log.info("IM 手动停止任务处理完成：channel={}, taskSeq={}, convId={}, stoppedActive={}, wasRunning={}",
@@ -972,6 +996,36 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
         return cleaned.length() > ChatConstant.AUTO_TITLE_SNIPPET_LENGTH
                 ? cleaned.substring(0, ChatConstant.AUTO_TITLE_SNIPPET_LENGTH)
                 : cleaned;
+    }
+
+    private List<ChannelTaskEventPO> loadRecentWindowEvents(
+            ChannelTaskWindowParam window, List<ChannelTaskPO> recentTasks) {
+        if (channelTaskEventManager == null || recentTasks == null || recentTasks.isEmpty()) {
+            return List.of();
+        }
+        List<Long> taskIds = recentTasks.stream()
+                .filter(t -> t != null && t.getId() != null && !Boolean.TRUE.equals(t.getArchived()))
+                .map(ChannelTaskPO::getId)
+                .toList();
+        if (taskIds.isEmpty()) {
+            return List.of();
+        }
+        return channelTaskEventManager.listRecentWindowEvents(window, taskIds, MAX_RECENT_ACTIVITY_EVENTS);
+    }
+
+    private static String compactInstruction(String rawInstruction) {
+        if (!StringUtils.hasText(rawInstruction)) {
+            return "";
+        }
+        String singleLine = GroupSpeakerLabelUtils.stripLeadingSpeakerPrefix(rawInstruction)
+                .replace('\r', ' ')
+                .replace('\n', ' ')
+                .replaceAll("\\s+", " ")
+                .trim();
+        if (singleLine.length() <= TASK_INSTRUCTION_SUMMARY_MAX_CHARS) {
+            return singleLine;
+        }
+        return singleLine.substring(0, TASK_INSTRUCTION_SUMMARY_MAX_CHARS - 1) + "…";
     }
 
     private static String safePart(String raw) {

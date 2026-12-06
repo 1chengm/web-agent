@@ -62,4 +62,9 @@ public class InternalSubmitTurnParam {
      * 轮次终态完成异步回调（可选）。
      */
     private TurnCompletionCallback completionCallback;
+
+    /**
+     * 可选 IM 聊天窗口定位参数（供 IM 主干 {@code CHAT} 挂载只读任务观测工具，严禁跨窗口越权访问）。
+     */
+    private ChannelTaskWindowParam channelWindow;
 }

@@ -1,11 +1,15 @@
 package com.mcc.webagent.channel.util;
 
 import com.mcc.webagent.common.enums.AgentModeEnum;
+import com.mcc.webagent.common.enums.ChannelTaskEventTypeEnum;
 import com.mcc.webagent.common.enums.ChannelTaskStatusEnum;
+import com.mcc.webagent.model.po.ChannelTaskEventPO;
 import com.mcc.webagent.model.po.ChannelTaskPO;
 import com.mcc.webagent.model.po.ChatMessagePO;
 import org.junit.jupiter.api.Test;
 
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -103,6 +107,51 @@ class ChannelContextFormatterTest {
         assertFalse(trunkTasks.contains("已归档旧任务"));
         assertEquals("", ChannelContextFormatter.formatRecentTasksForTrunk(Collections.emptyList()));
         assertEquals("", ChannelContextFormatter.formatRecentTasksForTrunk(List.of(archivedTask)));
+    }
+
+    @Test
+    void formatRecentActivityForTrunkAndRouterPreservesOrderAndTruncatesFromOldest() {
+        assertEquals("", ChannelContextFormatter.formatRecentActivityForTrunk(Collections.emptyList(), 1200));
+        assertEquals("", ChannelContextFormatter.formatRecentActivityForRouter(null, 800));
+
+        ChannelTaskEventPO e1 = event(1, AgentModeEnum.PPT, ChannelTaskEventTypeEnum.STARTED,
+                "Alice", "发起任务：" + "甲".repeat(80), OffsetDateTime.of(2026, 12, 6, 3, 10, 0, 0, ZoneOffset.ofHours(8)));
+        ChannelTaskEventPO e2 = event(1, AgentModeEnum.PPT, ChannelTaskEventTypeEnum.CONTINUED,
+                "Alice", "收到指令：帮我把第 7 页配图重新生成", OffsetDateTime.of(2026, 12, 6, 3, 15, 0, 0, ZoneOffset.ofHours(8)));
+        ChannelTaskEventPO e3 = event(1, AgentModeEnum.PPT, ChannelTaskEventTypeEnum.PPT_READY,
+                "", "已完成 20 页 PPTX 导出（配图 10/10）", OffsetDateTime.of(2026, 12, 6, 3, 18, 0, 0, ZoneOffset.ofHours(8)));
+
+        String trunkView = ChannelContextFormatter.formatRecentActivityForTrunk(List.of(e1, e2, e3), 1200);
+        assertTrue(trunkView.startsWith("<recent_channel_activity>\n"));
+        assertTrue(trunkView.endsWith("\n</recent_channel_activity>\n\n"));
+        assertTrue(trunkView.contains("[03:10] #1(PPT) 发起任务[Alice]：发起任务："));
+        assertTrue(trunkView.contains("[03:15] #1(PPT) 收到指令[Alice]：收到指令：帮我把第 7 页配图重新生成"));
+        assertTrue(trunkView.contains("[03:18] #1(PPT) PPT就绪：已完成 20 页 PPTX 导出（配图 10/10）"));
+        assertTrue(trunkView.indexOf("[03:10]") < trunkView.indexOf("[03:15]"));
+        assertTrue(trunkView.indexOf("[03:15]") < trunkView.indexOf("[03:18]"));
+
+        // 预算紧凑时优先保留最新活动并严守预算上限
+        String tightRouter = ChannelContextFormatter.formatRecentActivityForRouter(List.of(e1, e2, e3), 90);
+        assertTrue(tightRouter.length() <= 90, "actual=" + tightRouter.length());
+        assertTrue(tightRouter.contains("PPT就绪"));
+        assertFalse(tightRouter.contains("甲".repeat(30)));
+    }
+
+    private static ChannelTaskEventPO event(
+            int seq,
+            AgentModeEnum mode,
+            ChannelTaskEventTypeEnum type,
+            String actor,
+            String summary,
+            OffsetDateTime createdAt) {
+        ChannelTaskEventPO po = new ChannelTaskEventPO();
+        po.setTaskSeq(seq);
+        po.setMode(mode.getCode());
+        po.setEventType(type.getCode());
+        po.setActorLabel(actor);
+        po.setSummary(summary);
+        po.setCreatedAt(createdAt);
+        return po;
     }
 
     private static ChatMessagePO userMessageWithSender(Long id, String speaker, String text) {
