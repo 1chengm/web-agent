@@ -3,7 +3,6 @@ package com.mcc.webagent.controller;
 import com.mcc.webagent.common.constant.FileConstant;
 import com.mcc.webagent.common.constant.HttpHeaderConstant;
 import com.mcc.webagent.common.result.Result;
-import com.mcc.webagent.common.util.UserContextUtils;
 import com.mcc.webagent.model.vo.FileUploadVO;
 import com.mcc.webagent.service.FileStorageService;
 import lombok.RequiredArgsConstructor;
@@ -48,7 +47,6 @@ public class FileController {
             @RequestParam(value = "dir", defaultValue = FileConstant.DEFAULT_UPLOAD_DIR) String dir,
             @RequestParam(value = "scene", required = false) String scene,
             @RequestParam("file") MultipartFile file) {
-        UserContextUtils.requireUserId();
         String target = (scene != null && !scene.isBlank()) ? scene : dir;
         return Result.ok(fileStorageService.upload(target, file));
     }
@@ -61,7 +59,6 @@ public class FileController {
             @RequestParam(value = "dir", defaultValue = FileConstant.DEFAULT_UPLOAD_DIR) String dir,
             @RequestParam(value = "scene", required = false) String scene,
             @RequestParam("files") List<MultipartFile> files) {
-        UserContextUtils.requireUserId();
         String target = (scene != null && !scene.isBlank()) ? scene : dir;
         return Result.ok(fileStorageService.uploadBatch(target, files));
     }

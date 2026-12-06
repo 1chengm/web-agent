@@ -12,6 +12,13 @@ import java.io.InputStream;
 public interface ObjectStorageManager {
 
     /**
+     * 当前对象存储是否已配置且可用（未配置 MinIO 凭据时兜底实现返回 {@code false}）。
+     */
+    default boolean isAvailable() {
+        return true;
+    }
+
+    /**
      * 确保存储桶存在，若不存在则自动创建。
      *
      * @param bucket 存储桶名称

@@ -12,24 +12,18 @@ import io.agentscope.harness.agent.filesystem.remote.store.InMemoryStore;
 import io.agentscope.harness.agent.filesystem.spec.RemoteFilesystemSpec;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.mockito.Mockito;
-import org.springframework.beans.factory.ObjectProvider;
 
 import java.nio.file.Path;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.when;
 
 class UserMemoryServiceImplTest {
 
-    @SuppressWarnings("unchecked")
     @Test
     void readsWritesClearsCoreMemoryAndManagesDailyFilesWithStrictUserIsolation(@TempDir Path agentDir) {
         SharedUserMemoryStore sharedStore = new SharedUserMemoryStore(new InMemoryStore());
-        ObjectProvider<SharedUserMemoryStore> storeProvider = Mockito.mock(ObjectProvider.class);
-        when(storeProvider.getIfAvailable()).thenReturn(sharedStore);
-        UserMemoryServiceImpl service = new UserMemoryServiceImpl(storeProvider);
+        UserMemoryServiceImpl service = new UserMemoryServiceImpl(sharedStore);
 
         // Simulate chat agent writing MEMORY.md and daily files for user 1 and user 2
         AbstractFilesystem chatFs = new RemoteFilesystemSpec(sharedStore)

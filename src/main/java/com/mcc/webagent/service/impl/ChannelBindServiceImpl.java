@@ -1,10 +1,12 @@
 package com.mcc.webagent.service.impl;
 
+import com.mcc.webagent.cache.CacheService;
 import com.mcc.webagent.common.constant.RedisKeyConstant;
 import com.mcc.webagent.common.enums.ChannelChatScopeEnum;
 import com.mcc.webagent.common.enums.ChannelIdentityScopeEnum;
 import com.mcc.webagent.common.enums.ChannelTypeEnum;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
+import com.mcc.webagent.common.enums.LuaScriptTypeEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.common.util.BeanCopyUtils;
 import com.mcc.webagent.config.WebAgentProperties;
@@ -24,10 +26,7 @@ import com.mcc.webagent.model.vo.ChannelBindingVO;
 import com.mcc.webagent.service.ChannelBindService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -63,30 +62,22 @@ public class ChannelBindServiceImpl implements ChannelBindService {
     private static final String BIND_COMMAND_PREFIX = "/bind ";
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
-    static final DefaultRedisScript<String> GET_AND_DELETE_BIND_CODE_SCRIPT = new DefaultRedisScript<>(
-            "local val = redis.call('GET', KEYS[1]) "
-                    + "if val then redis.call('DEL', KEYS[1]) end "
-                    + "return val",
-            String.class);
-
     private final ChannelBindingManager channelBindingManager;
     private final ChannelTaskManager channelTaskManager;
     private final UserAccountManager userAccountManager;
     private final WebAgentProperties properties;
-    private final ObjectProvider<StringRedisTemplate> redisTemplateProvider;
+    private final CacheService cacheService;
 
     @Override
     public ChannelBindCodeVO generateBindCode(Long currentUserId) {
         userAccountManager.findActiveUserById(currentUserId);
-        StringRedisTemplate redis = getRequiredRedis();
         int ttlSeconds = Math.max(MIN_BIND_CODE_TTL_SECONDS, properties.getChannel().getBindCodeTtlSeconds());
         String userIdStr = String.valueOf(currentUserId);
 
         for (int attempt = 0; attempt < MAX_CODE_GENERATE_RETRIES; attempt++) {
             String code = generateRandomCode();
             String key = RedisKeyConstant.buildChannelBindCodeKey(code);
-            Boolean saved = redis.opsForValue().setIfAbsent(key, userIdStr, Duration.ofSeconds(ttlSeconds));
-            if (Boolean.TRUE.equals(saved)) {
+            if (cacheService.setIfAbsent(key, userIdStr, Duration.ofSeconds(ttlSeconds))) {
                 return new ChannelBindCodeVO(code, ttlSeconds, BIND_COMMAND_PREFIX + code);
             }
         }
@@ -122,9 +113,8 @@ public class ChannelBindServiceImpl implements ChannelBindService {
             throw BusinessException.of(ErrorCodeEnum.CHANNEL_BIND_CODE_INVALID);
         }
 
-        StringRedisTemplate redis = getRequiredRedis();
-        String rawUserId = redis.execute(
-                GET_AND_DELETE_BIND_CODE_SCRIPT,
+        String rawUserId = cacheService.execute(
+                LuaScriptTypeEnum.GET_AND_DELETE,
                 List.of(RedisKeyConstant.buildChannelBindCodeKey(normalizedCode)));
         Long targetUserId = parsePositiveUserId(rawUserId);
         if (targetUserId == null) {
@@ -211,14 +201,6 @@ public class ChannelBindServiceImpl implements ChannelBindService {
                 ChannelChatBindingParam.forDm(channelType, appId, externalUserId));
         channelTaskManager.archiveWindowTasks(ChannelTaskWindowParam.of(
                 channelType, appId, ChannelChatScopeEnum.DM.getCode(), externalUserId));
-    }
-
-    private StringRedisTemplate getRequiredRedis() {
-        StringRedisTemplate redis = redisTemplateProvider != null ? redisTemplateProvider.getIfAvailable() : null;
-        if (redis == null) {
-            throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "Redis 服务暂不可用");
-        }
-        return redis;
     }
 
     private static String generateRandomCode() {

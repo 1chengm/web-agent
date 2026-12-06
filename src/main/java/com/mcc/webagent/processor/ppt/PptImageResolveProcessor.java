@@ -15,7 +15,6 @@ import com.mcc.webagent.strategy.ppt.image.PptImageStrategy;
 import com.mcc.webagent.strategy.ppt.image.PptImageStrategyExecutor;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
 import java.io.InputStream;
@@ -56,7 +55,7 @@ public class PptImageResolveProcessor implements PptPipelineProcessor {
 
     private final PptDeckManager pptDeckManager;
     private final PptImageStrategyExecutor imageStrategyExecutor;
-    private final ObjectProvider<ObjectStorageManager> storageManagerProvider;
+    private final ObjectStorageManager storageManager;
     private final WebAgentProperties properties;
 
     private record ImageTask(
@@ -108,7 +107,6 @@ public class PptImageResolveProcessor implements PptPipelineProcessor {
 
         Map<String, PptImageStrategy.ImageAsset> resolved = new ConcurrentHashMap<>();
         List<ImageTask> tasks = new ArrayList<>();
-        ObjectStorageManager storageManager = storageManagerProvider.getIfAvailable();
         String bucket = properties.getMinio().getBucket();
 
         for (PptSlideDTO slide : slides) {
@@ -333,7 +331,7 @@ public class PptImageResolveProcessor implements PptPipelineProcessor {
         PptImageStrategy.ImageAsset asset = assetOpt.get();
         resolved.put(task.cacheKey(), asset);
 
-        if (storageManager != null && asset.bytes() != null && asset.bytes().length > 0) {
+        if (storageManager.isAvailable() && asset.bytes() != null && asset.bytes().length > 0) {
             String ext = (asset.contentType() != null && asset.contentType().contains("jpeg"))
                     ? "jpg" : "png";
             String safeBlockId = task.block().getId().replaceAll("[^a-zA-Z0-9_-]", "_");
@@ -390,7 +388,7 @@ public class PptImageResolveProcessor implements PptPipelineProcessor {
 
     private Optional<PptImageStrategy.ImageAsset> loadCachedMinioImage(
             ObjectStorageManager storageManager, String bucket, String imageUrl, String caption) {
-        if (storageManager == null || imageUrl == null || !imageUrl.startsWith("/api/files/view/")) {
+        if (!storageManager.isAvailable() || imageUrl == null || !imageUrl.startsWith("/api/files/view/")) {
             return Optional.empty();
         }
         String objectKey = imageUrl.substring("/api/files/view/".length());

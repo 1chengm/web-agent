@@ -29,7 +29,6 @@ import io.agentscope.harness.agent.filesystem.spec.RemoteFilesystemSpec;
 import io.agentscope.harness.agent.memory.MemoryConfig;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -62,8 +61,8 @@ public class HarnessAgentExecutor {
 
     private final WebAgentProperties properties;
     private final ModelFactory modelFactory;
-    private final ObjectProvider<DistributedStore> distributedStoreProvider;
-    private final ObjectProvider<SharedUserMemoryStore> sharedUserMemoryStoreProvider;
+    private final DistributedStore distributedStore;
+    private final SharedUserMemoryStore sharedUserMemoryStore;
 
     private final Map<AgentCacheKey, HarnessAgent> cachedAgents = new ConcurrentHashMap<>(8);
 
@@ -178,23 +177,6 @@ public class HarnessAgentExecutor {
     }
 
     HarnessAgent buildAgent(HarnessRunSpec spec, boolean memoryEnabled) {
-        DistributedStore distributedStore = distributedStoreProvider != null
-                ? distributedStoreProvider.getIfAvailable()
-                : null;
-        if (distributedStore == null) {
-            throw new IllegalStateException("DistributedStore 不可用");
-        }
-
-        SharedUserMemoryStore sharedUserMemoryStore = null;
-        if (memoryEnabled) {
-            sharedUserMemoryStore = sharedUserMemoryStoreProvider != null
-                    ? sharedUserMemoryStoreProvider.getIfAvailable()
-                    : null;
-            if (sharedUserMemoryStore == null) {
-                throw new IllegalStateException("SharedUserMemoryStore 不可用");
-            }
-        }
-
         String agentId = spec.agentId();
         String workspaceDirName = memoryEnabled ? agentId : agentId + NO_MEMORY_WORKSPACE_SUFFIX;
         Path workspaceDir = Path.of(System.getProperty("java.io.tmpdir"), WORKSPACE_ROOT_DIR, workspaceDirName);

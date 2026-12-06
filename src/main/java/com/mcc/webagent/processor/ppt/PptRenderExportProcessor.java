@@ -12,7 +12,6 @@ import com.mcc.webagent.model.dto.PptSlideDTO;
 import com.mcc.webagent.model.po.PptDeckPO;
 import com.mcc.webagent.strategy.ppt.export.PptxExportStrategy;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -31,7 +30,7 @@ public class PptRenderExportProcessor implements PptPipelineProcessor {
 
     private final PptDeckManager pptDeckManager;
     private final PptxExportStrategy pptxExportStrategy;
-    private final ObjectProvider<ObjectStorageManager> storageManagerProvider;
+    private final ObjectStorageManager storageManager;
     private final WebAgentProperties properties;
 
     @Override
@@ -72,11 +71,6 @@ public class PptRenderExportProcessor implements PptPipelineProcessor {
         if (!renderResult.report().isPassed()) {
             throw new IllegalStateException(
                     "PPTX 回读质检未通过：" + String.join("; ", renderResult.report().getWarnings()));
-        }
-
-        ObjectStorageManager storageManager = storageManagerProvider.getIfAvailable();
-        if (storageManager == null) {
-            throw BusinessException.of(ErrorCodeEnum.STORAGE_UNAVAILABLE);
         }
 
         int nextRev = PptDeckManager.nextRevision(deck);

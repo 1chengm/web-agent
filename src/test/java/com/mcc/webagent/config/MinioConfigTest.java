@@ -1,6 +1,8 @@
 package com.mcc.webagent.config;
 
+import com.mcc.webagent.manager.MinioObjectStorageManager;
 import com.mcc.webagent.manager.ObjectStorageManager;
+import com.mcc.webagent.manager.UnavailableObjectStorageManager;
 import io.minio.MinioClient;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -18,17 +20,22 @@ class MinioConfigTest {
     }
 
     @Test
-    void skipsBeansWhenCredentialsMissingOrPartial() {
+    void registersUnavailableFallbackWhenCredentialsMissingOrPartial() {
         contextRunner.run(ctx -> {
             assertThat(ctx).doesNotHaveBean(MinioClient.class);
-            assertThat(ctx).doesNotHaveBean(ObjectStorageManager.class);
+            assertThat(ctx).hasSingleBean(ObjectStorageManager.class);
+            assertThat(ctx.getBean(ObjectStorageManager.class))
+                    .isInstanceOf(UnavailableObjectStorageManager.class)
+                    .satisfies(m -> assertThat(m.isAvailable()).isFalse());
         });
 
         contextRunner
                 .withPropertyValues("webagent.minio.access-key=admin", "webagent.minio.secret-key=   ")
                 .run(ctx -> {
                     assertThat(ctx).doesNotHaveBean(MinioClient.class);
-                    assertThat(ctx).doesNotHaveBean(ObjectStorageManager.class);
+                    assertThat(ctx).hasSingleBean(ObjectStorageManager.class);
+                    assertThat(ctx.getBean(ObjectStorageManager.class))
+                            .isInstanceOf(UnavailableObjectStorageManager.class);
                 });
     }
 
@@ -42,6 +49,9 @@ class MinioConfigTest {
                 .run(ctx -> {
                     assertThat(ctx).hasSingleBean(MinioClient.class);
                     assertThat(ctx).hasSingleBean(ObjectStorageManager.class);
+                    assertThat(ctx.getBean(ObjectStorageManager.class))
+                            .isInstanceOf(MinioObjectStorageManager.class)
+                            .satisfies(m -> assertThat(m.isAvailable()).isTrue());
                 });
     }
 }

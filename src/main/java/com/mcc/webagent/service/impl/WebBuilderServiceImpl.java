@@ -47,7 +47,6 @@ import io.agentscope.harness.agent.sandbox.SandboxManager;
 import io.agentscope.harness.agent.sandbox.SessionSandboxStateStore;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
 import java.nio.file.Files;
@@ -82,7 +81,7 @@ public class WebBuilderServiceImpl implements WebBuilderService {
     private final UserSandboxLock userSandboxLock;
     private final VueTemplateInitializer templateInitializer;
     private final PublishService publishService;
-    private final ObjectProvider<DistributedStore> distributedStoreProvider;
+    private final DistributedStore distributedStore;
 
     /**
      * 打包下载的产物与源码归档字节对。
@@ -92,12 +91,6 @@ public class WebBuilderServiceImpl implements WebBuilderService {
 
     @Override
     public String buildAndStage(TurnBuildContext ctx, String instruction, String title) {
-        DistributedStore distributedStore = distributedStoreProvider != null
-                ? distributedStoreProvider.getIfAvailable()
-                : null;
-        if (distributedStore == null) {
-            throw new IllegalStateException("DistributedStore 不可用，无法执行沙箱构建");
-        }
         ctx.getEventMapper().emitStatus(EventSourceEnum.WEB_BUILDER, "正在获取构建沙箱配额…");
 
         try (UserSandboxLock.LockHandle ignoredLock = userSandboxLock.acquire(ctx.getUserId(), ctx::isStopRequested)) {

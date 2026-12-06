@@ -15,7 +15,6 @@ import com.mcc.webagent.service.SiteService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
 
 import java.io.ByteArrayInputStream;
@@ -103,8 +102,7 @@ class SiteCodeServiceImplTest {
         SiteService siteService = Mockito.mock(SiteService.class);
         PublishService publishService = Mockito.mock(PublishService.class);
         ObjectStorageManager storageManager = Mockito.mock(ObjectStorageManager.class);
-        ObjectProvider<ObjectStorageManager> provider = Mockito.mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(storageManager);
+        when(storageManager.isAvailable()).thenReturn(true);
 
         WebAgentProperties props = new WebAgentProperties();
         props.getMinio().setBucket("im-upload");
@@ -117,7 +115,7 @@ class SiteCodeServiceImplTest {
         when(publishService.ensureLocalVersionDir(any(VersionDirParam.class))).thenReturn(srcRoot);
         when(storageManager.exists("im-upload", "site-zips/2/8/v1-src.zip")).thenReturn(false);
 
-        SiteCodeServiceImpl svc = new SiteCodeServiceImpl(siteService, publishService, provider, props);
+        SiteCodeServiceImpl svc = new SiteCodeServiceImpl(siteService, publishService, storageManager, props);
         SourceZipDTO archive = svc.downloadSourceZip(new SiteVersionParam(2L, 8L, 1));
 
         assertThat(archive.getFilename()).endsWith("-v1.zip");
@@ -143,13 +141,11 @@ class SiteCodeServiceImplTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     void downloadSourceZipReusesCachedObjectFromMinio() {
         SiteService siteService = Mockito.mock(SiteService.class);
         PublishService publishService = Mockito.mock(PublishService.class);
         ObjectStorageManager storageManager = Mockito.mock(ObjectStorageManager.class);
-        ObjectProvider<ObjectStorageManager> provider = Mockito.mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(storageManager);
+        when(storageManager.isAvailable()).thenReturn(true);
 
         WebAgentProperties props = new WebAgentProperties();
         props.getMinio().setBucket("im-upload");
@@ -164,7 +160,7 @@ class SiteCodeServiceImplTest {
         when(storageManager.getObject("im-upload", "site-zips/2/8/v1-src.zip"))
                 .thenReturn(new ByteArrayInputStream(cachedBytes));
 
-        SiteCodeServiceImpl svc = new SiteCodeServiceImpl(siteService, publishService, provider, props);
+        SiteCodeServiceImpl svc = new SiteCodeServiceImpl(siteService, publishService, storageManager, props);
         SourceZipDTO archive = svc.downloadSourceZip(new SiteVersionParam(2L, 8L, 1));
 
         assertThat(archive.getFilename()).isEqualTo("拾光手冲-v1.zip");

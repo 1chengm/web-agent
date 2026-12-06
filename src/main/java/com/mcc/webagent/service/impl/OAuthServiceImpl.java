@@ -2,10 +2,12 @@ package com.mcc.webagent.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.mcc.webagent.cache.CacheService;
 import com.mcc.webagent.common.constant.ChatConstant;
 import com.mcc.webagent.common.constant.RedisKeyConstant;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.enums.FileSceneEnum;
+import com.mcc.webagent.common.enums.LuaScriptTypeEnum;
 import com.mcc.webagent.common.enums.OAuthActionEnum;
 import com.mcc.webagent.common.enums.OAuthProviderEnum;
 import com.mcc.webagent.common.enums.UserStatusEnum;
@@ -37,10 +39,7 @@ import com.mcc.webagent.strategy.oauth.OAuthProviderExecutor;
 import com.mcc.webagent.strategy.oauth.OAuthProviderStrategy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -74,12 +73,6 @@ public class OAuthServiceImpl implements OAuthService {
     private static final int STATE_BYTES = 32;
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
-    static final DefaultRedisScript<String> GET_AND_DELETE_STATE_SCRIPT = new DefaultRedisScript<>(
-            "local val = redis.call('GET', KEYS[1]) "
-                    + "if val then redis.call('DEL', KEYS[1]) end "
-                    + "return val",
-            String.class);
-
     private final OAuthProviderExecutor providerExecutor;
     private final UserAccountManager userAccountManager;
     private final UserOAuthIdentityMapper identityMapper;
@@ -87,7 +80,7 @@ public class OAuthServiceImpl implements OAuthService {
     private final FileStorageService fileStorageService;
     private final JwtUtils jwtUtils;
     private final WebAgentProperties properties;
-    private final ObjectProvider<StringRedisTemplate> redisTemplateProvider;
+    private final CacheService cacheService;
 
     @Override
     public OAuthAuthorizeVO createLoginAuthorizeUrl(String provider, String rawRedirect) {
@@ -383,11 +376,10 @@ public class OAuthServiceImpl implements OAuthService {
     }
 
     private void saveStateDTO(String state, OAuthStateDTO payload) {
-        StringRedisTemplate redis = getRequiredRedis();
         int ttlSeconds = Math.max(60, properties.getOauth().getStateTtlSeconds());
         String key = RedisKeyConstant.buildOAuthStateKey(state);
         try {
-            redis.opsForValue().set(key, JsonUtils.toJson(payload), Duration.ofSeconds(ttlSeconds));
+            cacheService.set(key, JsonUtils.toJson(payload), Duration.ofSeconds(ttlSeconds));
         } catch (Exception e) {
             log.error("序列化或保存 OAuth state 失败：{}", e.getMessage());
             throw BusinessException.of(ErrorCodeEnum.SYSTEM_ERROR, "生成授权状态失败");
@@ -395,8 +387,9 @@ public class OAuthServiceImpl implements OAuthService {
     }
 
     private OAuthStateDTO consumeStateDTO(String state) {
-        StringRedisTemplate redis = getRequiredRedis();
-        String json = redis.execute(GET_AND_DELETE_STATE_SCRIPT, List.of(RedisKeyConstant.buildOAuthStateKey(state)));
+        String json = cacheService.execute(
+                LuaScriptTypeEnum.GET_AND_DELETE,
+                List.of(RedisKeyConstant.buildOAuthStateKey(state)));
         if (!StringUtils.hasText(json)) {
             return null;
         }
@@ -406,14 +399,6 @@ public class OAuthServiceImpl implements OAuthService {
             log.warn("反序列化 OAuth state 失败：{}", e.getMessage());
             return null;
         }
-    }
-
-    private StringRedisTemplate getRequiredRedis() {
-        StringRedisTemplate redis = redisTemplateProvider != null ? redisTemplateProvider.getIfAvailable() : null;
-        if (redis == null) {
-            throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "Redis 服务暂不可用");
-        }
-        return redis;
     }
 
     static String sanitizeRedirect(String rawRedirect) {

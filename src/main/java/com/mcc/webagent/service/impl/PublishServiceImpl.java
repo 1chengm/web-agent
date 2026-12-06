@@ -32,7 +32,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
@@ -93,7 +92,7 @@ public class PublishServiceImpl implements PublishService {
 
     private final WebAgentProperties properties;
     private final SiteLinkStrategy siteLinkStrategy;
-    private final ObjectProvider<ObjectStorageManager> objectStorageManagerProvider;
+    private final ObjectStorageManager storageManager;
     private final SiteMapper siteMapper;
     private final ArtifactMapper artifactMapper;
     private final DeployVersionMapper deployVersionMapper;
@@ -275,9 +274,8 @@ public class PublishServiceImpl implements PublishService {
             return targetDir;
         }
 
-        ObjectStorageManager storageManager = resolveStorageManager();
         Long artifactId = isSource ? dv.getSrcArtifactId() : dv.getArtifactId();
-        if (artifactId == null || storageManager == null) {
+        if (artifactId == null || !storageManager.isAvailable()) {
             throw BusinessException.notFound("版本 v" + dv.getVersion() + " 本地文件不存在且无法回源");
         }
 
@@ -361,18 +359,13 @@ public class PublishServiceImpl implements PublishService {
     }
 
     private boolean uploadIfConfigured(String bucket, String objectKey, byte[] data) {
-        ObjectStorageManager storageManager = resolveStorageManager();
-        if (storageManager == null) {
+        if (!storageManager.isAvailable()) {
             log.warn("未配置 ObjectStorageManager，跳过 MinIO 归档上传：{}", objectKey);
             return false;
         }
         storageManager.ensureBucket(bucket);
         storageManager.putBytes(bucket, objectKey, data, SiteConstant.GZIP_CONTENT_TYPE);
         return true;
-    }
-
-    private ObjectStorageManager resolveStorageManager() {
-        return objectStorageManagerProvider != null ? objectStorageManagerProvider.getIfAvailable() : null;
     }
 
     private void unpackVersionDirectories(

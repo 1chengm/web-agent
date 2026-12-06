@@ -20,7 +20,6 @@ import com.mcc.webagent.model.po.ArtifactPO;
 import com.mcc.webagent.model.po.PptDeckPO;
 import com.mcc.webagent.model.vo.PptDeckVO;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
 import java.io.InputStream;
@@ -52,7 +51,7 @@ public class PptDeckManager {
 
     private final PptDeckMapper pptDeckMapper;
     private final ArtifactMapper artifactMapper;
-    private final ObjectProvider<ObjectStorageManager> storageManagerProvider;
+    private final ObjectStorageManager storageManager;
     private final WebAgentProperties properties;
 
     public PptDeckPO findByConversationId(Long conversationId) {
@@ -120,12 +119,6 @@ public class PptDeckManager {
             Long userId, Long conversationId, List<Long> attachmentIds) {
         if (attachmentIds == null || attachmentIds.isEmpty()) {
             return Collections.emptyList();
-        }
-        ObjectStorageManager storageManager = storageManagerProvider != null
-                ? storageManagerProvider.getIfAvailable()
-                : null;
-        if (storageManager == null) {
-            throw BusinessException.of(ErrorCodeEnum.STORAGE_UNAVAILABLE);
         }
 
         List<PptSourceSectionDTO> allSections = new ArrayList<>();

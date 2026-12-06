@@ -17,7 +17,6 @@ import com.mcc.webagent.service.SiteCodeService;
 import com.mcc.webagent.service.SiteService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -53,7 +52,7 @@ public class SiteCodeServiceImpl implements SiteCodeService {
 
     private final SiteService siteService;
     private final PublishService publishService;
-    private final ObjectProvider<ObjectStorageManager> storageManagerProvider;
+    private final ObjectStorageManager storageManager;
     private final WebAgentProperties properties;
 
     @Override
@@ -237,9 +236,8 @@ public class SiteCodeServiceImpl implements SiteCodeService {
     }
 
     private Optional<byte[]> tryReadCachedZip(String objectKey) {
-        ObjectStorageManager storageManager = resolveStorageManager();
         String bucket = resolveBucket();
-        if (storageManager == null || bucket == null) {
+        if (!storageManager.isAvailable() || bucket == null) {
             return Optional.empty();
         }
         try {
@@ -257,9 +255,8 @@ public class SiteCodeServiceImpl implements SiteCodeService {
     }
 
     private void tryUploadZipCache(String objectKey, byte[] zipBytes) {
-        ObjectStorageManager storageManager = resolveStorageManager();
         String bucket = resolveBucket();
-        if (storageManager == null || bucket == null) {
+        if (!storageManager.isAvailable() || bucket == null) {
             return;
         }
         try {
@@ -271,10 +268,6 @@ public class SiteCodeServiceImpl implements SiteCodeService {
             log.warn("上传源码 ZIP 到对象存储失败（仍返回本次压缩包），objectKey={}, err={}",
                     objectKey, e.getMessage());
         }
-    }
-
-    private ObjectStorageManager resolveStorageManager() {
-        return storageManagerProvider != null ? storageManagerProvider.getIfAvailable() : null;
     }
 
     private String resolveBucket() {

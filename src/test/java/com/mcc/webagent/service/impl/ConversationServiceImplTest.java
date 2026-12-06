@@ -41,7 +41,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
-import org.springframework.beans.factory.ObjectProvider;
 
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
@@ -88,7 +87,6 @@ class ConversationServiceImplTest {
         TableInfoHelper.initTableInfo(assistant, PptDeckPO.class);
     }
 
-    @SuppressWarnings("unchecked")
     @BeforeEach
     void setUp() {
         conversationMapper = Mockito.mock(ChatConversationMapper.class);
@@ -97,8 +95,6 @@ class ConversationServiceImplTest {
         artifactMapper = Mockito.mock(ArtifactMapper.class);
         pptDeckMapper = Mockito.mock(PptDeckMapper.class);
         storageManager = Mockito.mock(ObjectStorageManager.class);
-        ObjectProvider<ObjectStorageManager> storageProvider = Mockito.mock(ObjectProvider.class);
-        when(storageProvider.getIfAvailable()).thenReturn(storageManager);
         siteService = Mockito.mock(SiteService.class);
         agentStateManager = Mockito.mock(AgentStateManager.class);
         service = new ConversationServiceImpl(
@@ -111,7 +107,7 @@ class ConversationServiceImplTest {
                 siteService,
                 new WebAgentProperties(),
                 agentStateManager,
-                storageProvider);
+                storageManager);
     }
 
     @Test

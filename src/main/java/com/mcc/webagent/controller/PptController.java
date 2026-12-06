@@ -36,7 +36,6 @@ public class PptController {
      */
     @GetMapping("/themes")
     public Result<List<PptThemeDTO>> listThemes() {
-        UserContextUtils.requireUserId();
         return Result.ok(pptService.listThemes());
     }
 

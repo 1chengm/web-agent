@@ -2,11 +2,13 @@ package com.mcc.webagent;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.agent.memory.SharedUserMemoryStore;
+import com.mcc.webagent.cache.CacheService;
 import com.mcc.webagent.channel.router.ChannelRouter;
 import com.mcc.webagent.common.util.JwtUtils;
 import com.mcc.webagent.config.AuthTokenInterceptor;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.manager.ObjectStorageManager;
+import com.mcc.webagent.manager.UnavailableObjectStorageManager;
 import com.mcc.webagent.mapper.ArtifactMapper;
 import com.mcc.webagent.mapper.ChannelConversationBindingMapper;
 import com.mcc.webagent.mapper.ChannelTaskEventMapper;
@@ -34,6 +36,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import tools.jackson.databind.json.JsonMapper;
@@ -98,8 +101,20 @@ class WebAgentApplicationTests {
     @MockitoBean
     private ChannelTaskEventMapper channelTaskEventMapper;
 
+    @MockitoBean
+    private StringRedisTemplate stringRedisTemplate;
+
+    @MockitoBean
+    private DistributedStore distributedStore;
+
+    @MockitoBean
+    private SharedUserMemoryStore sharedUserMemoryStore;
+
     @Autowired
     private WebAgentProperties properties;
+
+    @Autowired
+    private CacheService cacheService;
 
     @Autowired
     private JwtUtils jwtUtils;
@@ -129,13 +144,7 @@ class WebAgentApplicationTests {
     @Autowired
     private JsonMapper jackson3JsonMapper;
 
-    @Autowired(required = false)
-    private DistributedStore distributedStore;
-
-    @Autowired(required = false)
-    private SharedUserMemoryStore sharedUserMemoryStore;
-
-    @Autowired(required = false)
+    @Autowired
     private ObjectStorageManager objectStorageManager;
 
     @Test
@@ -156,13 +165,13 @@ class WebAgentApplicationTests {
         assertThat(emailVerificationService).isNotNull();
         assertThat(channelBindService).isNotNull();
         assertThat(channelRouter).isNotNull();
+        assertThat(cacheService).isNotNull();
         assertThat(properties.getChannel().getFeishu().isEnabled()).isFalse();
         assertThat(properties.getChannel().getQqBot().isEnabled()).isFalse();
         assertThat(properties.getChannel().getRouter().isEnabled()).isFalse();
         assertThat(jackson2ObjectMapper).isNotNull();
         assertThat(jackson3JsonMapper).isNotNull();
-        assertThat(distributedStore).isNull();
-        assertThat(sharedUserMemoryStore).isNull();
-        assertThat(objectStorageManager).isNull();
+        assertThat(objectStorageManager).isInstanceOf(UnavailableObjectStorageManager.class);
+        assertThat(objectStorageManager.isAvailable()).isFalse();
     }
 }

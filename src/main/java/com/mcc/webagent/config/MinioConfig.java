@@ -2,8 +2,10 @@ package com.mcc.webagent.config;
 
 import com.mcc.webagent.manager.MinioObjectStorageManager;
 import com.mcc.webagent.manager.ObjectStorageManager;
+import com.mcc.webagent.manager.UnavailableObjectStorageManager;
 import io.minio.MinioClient;
 import org.springframework.boot.autoconfigure.condition.ConditionOutcome;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.SpringBootCondition;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.annotation.Bean;
@@ -13,16 +15,17 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.type.AnnotatedTypeMetadata;
 
 /**
- * MinIO 对象存储客户端与 {@link ObjectStorageManager} 条件装配配置类。
+ * MinIO 对象存储客户端与 {@link ObjectStorageManager} 条件装配配置类：
+ * 凭据完整时注册 {@link MinioObjectStorageManager}，未配置凭据时自动注册 {@link UnavailableObjectStorageManager} 兜底。
  *
  * @author web-agent
  * @since 2026-11-24
  */
 @Configuration
-@Conditional(MinioConfig.MinioCredentialsCondition.class)
 public class MinioConfig {
 
     @Bean
+    @Conditional(MinioCredentialsCondition.class)
     public MinioClient minioClient(WebAgentProperties properties) {
         WebAgentProperties.Minio minio = properties.getMinio();
         return MinioClient.builder()
@@ -32,8 +35,15 @@ public class MinioConfig {
     }
 
     @Bean
+    @Conditional(MinioCredentialsCondition.class)
     public ObjectStorageManager objectStorageManager(MinioClient minioClient) {
         return new MinioObjectStorageManager(minioClient);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(ObjectStorageManager.class)
+    public ObjectStorageManager unavailableObjectStorageManager() {
+        return new UnavailableObjectStorageManager();
     }
 
     static class MinioCredentialsCondition extends SpringBootCondition {

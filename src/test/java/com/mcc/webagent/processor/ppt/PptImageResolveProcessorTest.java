@@ -12,7 +12,6 @@ import com.mcc.webagent.model.po.PptDeckPO;
 import com.mcc.webagent.strategy.ppt.image.PptImageStrategy;
 import com.mcc.webagent.strategy.ppt.image.PptImageStrategyExecutor;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
 
 import java.util.List;
 import java.util.Map;
@@ -39,12 +38,10 @@ import static org.mockito.Mockito.when;
 class PptImageResolveProcessorTest {
 
     @Test
-    @SuppressWarnings("unchecked")
     void serialCompensationRecoversImagesThatFailedInParallelPass() {
         PptDeckManager deckManager = mock(PptDeckManager.class);
         ObjectStorageManager storageManager = mock(ObjectStorageManager.class);
-        ObjectProvider<ObjectStorageManager> storageProvider = mock(ObjectProvider.class);
-        when(storageProvider.getIfAvailable()).thenReturn(storageManager);
+        when(storageManager.isAvailable()).thenReturn(true);
 
         WebAgentProperties props = new WebAgentProperties();
         props.getPpt().getImage().setEnabled(true);
@@ -74,7 +71,7 @@ class PptImageResolveProcessorTest {
         };
 
         PptImageStrategyExecutor executor = new PptImageStrategyExecutor(List.of(flakyStrategy), props);
-        PptImageResolveProcessor processor = new PptImageResolveProcessor(deckManager, executor, storageProvider, props);
+        PptImageResolveProcessor processor = new PptImageResolveProcessor(deckManager, executor, storageManager, props);
 
         PptDeckPO deck = new PptDeckPO();
         deck.setId(42L);
@@ -107,12 +104,10 @@ class PptImageResolveProcessorTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     void stageTimeoutBudgetGracefullySkipsSlowRemainingImagesWithoutBlockingExport() {
         PptDeckManager deckManager = mock(PptDeckManager.class);
         ObjectStorageManager storageManager = mock(ObjectStorageManager.class);
-        ObjectProvider<ObjectStorageManager> storageProvider = mock(ObjectProvider.class);
-        when(storageProvider.getIfAvailable()).thenReturn(storageManager);
+        when(storageManager.isAvailable()).thenReturn(true);
 
         WebAgentProperties props = new WebAgentProperties();
         props.getPpt().getImage().setEnabled(true);
@@ -143,7 +138,7 @@ class PptImageResolveProcessorTest {
         };
 
         PptImageStrategyExecutor executor = new PptImageStrategyExecutor(List.of(slowStrategy), props);
-        PptImageResolveProcessor processor = new PptImageResolveProcessor(deckManager, executor, storageProvider, props);
+        PptImageResolveProcessor processor = new PptImageResolveProcessor(deckManager, executor, storageManager, props);
 
         PptDeckPO deck = new PptDeckPO();
         deck.setId(43L);

@@ -19,7 +19,6 @@ import com.mcc.webagent.service.ArtifactService;
 import com.mcc.webagent.service.FileStorageService;
 import com.mcc.webagent.service.PptService;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -43,7 +42,7 @@ public class ArtifactServiceImpl implements ArtifactService {
     private final ChatConversationMapper conversationMapper;
     private final FileStorageService fileStorageService;
     private final PptService pptService;
-    private final ObjectProvider<ObjectStorageManager> storageManagerProvider;
+    private final ObjectStorageManager storageManager;
     private final WebAgentProperties properties;
 
     @Override
@@ -131,10 +130,6 @@ public class ArtifactServiceImpl implements ArtifactService {
                 || artifact.getObjectKey() == null
                 || artifact.getObjectKey().isBlank()) {
             throw BusinessException.badRequest("产物尚未就绪，暂不可下载：" + artifactId);
-        }
-        ObjectStorageManager storageManager = storageManagerProvider.getIfAvailable();
-        if (storageManager == null) {
-            throw BusinessException.of(ErrorCodeEnum.STORAGE_UNAVAILABLE);
         }
         String bucket = (artifact.getBucket() != null && !artifact.getBucket().isBlank())
                 ? artifact.getBucket()

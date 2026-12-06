@@ -17,7 +17,6 @@ import io.agentscope.harness.agent.filesystem.model.WriteResult;
 import io.agentscope.harness.agent.filesystem.spec.RemoteFilesystemSpec;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
 import java.nio.file.Files;
@@ -51,17 +50,13 @@ public class UserMemoryServiceImpl implements UserMemoryService {
     private static final String MEMORY_DIR = "memory";
     private static final Pattern DAILY_FILENAME_PATTERN = Pattern.compile("^\\d{4}-\\d{2}-\\d{2}\\.md$");
 
-    private final ObjectProvider<SharedUserMemoryStore> sharedMemoryStoreProvider;
+    private final SharedUserMemoryStore sharedMemoryStore;
     private volatile AbstractFilesystem cachedFilesystem;
 
     @Override
     public UserMemoryVO getUserMemory(Long userId) {
         requireUserId(userId);
-        SharedUserMemoryStore store = resolveStore();
-        if (store == null) {
-            return new UserMemoryVO("", MAX_MEMORY_CHARS, null, List.of());
-        }
-        AbstractFilesystem fs = getOrCreateFilesystem(store);
+        AbstractFilesystem fs = getOrCreateFilesystem();
         RuntimeContext ctx = buildUserContext(userId);
 
         String content = "";
@@ -88,18 +83,17 @@ public class UserMemoryServiceImpl implements UserMemoryService {
             throw BusinessException.badRequest("长期记忆内容不能超过 " + MAX_MEMORY_CHARS + " 字");
         }
 
-        SharedUserMemoryStore store = requireStore();
         List<String> rootNs = List.of(
                 "agents", SharedUserMemoryStore.SHARED_AGENT_SEGMENT,
                 "users", String.valueOf(userId), "root");
         if (normalized.trim().isEmpty()) {
-            store.delete(rootNs, "/" + MEMORY_MD);
-            store.delete(rootNs, MEMORY_MD);
+            sharedMemoryStore.delete(rootNs, "/" + MEMORY_MD);
+            sharedMemoryStore.delete(rootNs, MEMORY_MD);
             log.info("用户已清空核心长期记忆 MEMORY.md，userId={}", userId);
         } else {
             String nowIso = Instant.now().toString();
             String createdAt = nowIso;
-            var existingItem = store.get(rootNs, "/" + MEMORY_MD);
+            var existingItem = sharedMemoryStore.get(rootNs, "/" + MEMORY_MD);
             if (existingItem != null && existingItem.value() != null
                     && existingItem.value().get("created_at") != null) {
                 createdAt = String.valueOf(existingItem.value().get("created_at"));
@@ -109,7 +103,7 @@ public class UserMemoryServiceImpl implements UserMemoryService {
             fileValue.put("encoding", "utf-8");
             fileValue.put("created_at", createdAt);
             fileValue.put("modified_at", nowIso);
-            store.put(rootNs, "/" + MEMORY_MD, fileValue);
+            sharedMemoryStore.put(rootNs, "/" + MEMORY_MD, fileValue);
             log.info("用户已更新核心长期记忆 MEMORY.md，userId={}, chars={}", userId, normalized.length());
         }
         return getUserMemory(userId);
@@ -125,18 +119,17 @@ public class UserMemoryServiceImpl implements UserMemoryService {
             throw BusinessException.badRequest("仅支持删除 YYYY-MM-DD.md 格式的按日记忆文件");
         }
 
-        SharedUserMemoryStore store = requireStore();
         List<String> memNs = List.of(
                 "agents", SharedUserMemoryStore.SHARED_AGENT_SEGMENT,
                 "users", String.valueOf(userId), MEMORY_DIR);
-        store.delete(memNs, "/" + filename);
-        store.delete(memNs, filename);
+        sharedMemoryStore.delete(memNs, "/" + filename);
+        sharedMemoryStore.delete(memNs, filename);
 
         List<String> rootNs = List.of(
                 "agents", SharedUserMemoryStore.SHARED_AGENT_SEGMENT,
                 "users", String.valueOf(userId), "root");
-        store.delete(rootNs, "/" + MEMORY_DIR + "/" + filename);
-        store.delete(rootNs, MEMORY_DIR + "/" + filename);
+        sharedMemoryStore.delete(rootNs, "/" + MEMORY_DIR + "/" + filename);
+        sharedMemoryStore.delete(rootNs, MEMORY_DIR + "/" + filename);
         log.info("用户已删除按日归档记忆，userId={}, filename={}", userId, filename);
         return getUserMemory(userId);
     }
@@ -176,19 +169,7 @@ public class UserMemoryServiceImpl implements UserMemoryService {
         return result;
     }
 
-    private SharedUserMemoryStore resolveStore() {
-        return sharedMemoryStoreProvider != null ? sharedMemoryStoreProvider.getIfAvailable() : null;
-    }
-
-    private SharedUserMemoryStore requireStore() {
-        SharedUserMemoryStore store = resolveStore();
-        if (store == null) {
-            throw BusinessException.badRequest("长期记忆存储服务暂不可用");
-        }
-        return store;
-    }
-
-    private AbstractFilesystem getOrCreateFilesystem(SharedUserMemoryStore store) {
+    private AbstractFilesystem getOrCreateFilesystem() {
         AbstractFilesystem existing = cachedFilesystem;
         if (existing != null) {
             return existing;
@@ -203,7 +184,7 @@ public class UserMemoryServiceImpl implements UserMemoryService {
             } catch (Exception ignored) {
                 // 仅作为虚拟挂载锚点目录，忽略创建异常
             }
-            cachedFilesystem = new RemoteFilesystemSpec(store)
+            cachedFilesystem = new RemoteFilesystemSpec(sharedMemoryStore)
                     .isolationScope(IsolationScope.USER)
                     .toFilesystem(dir, SharedUserMemoryStore.SHARED_AGENT_SEGMENT, IsolationScope.USER.toNamespaceFactory());
             return cachedFilesystem;

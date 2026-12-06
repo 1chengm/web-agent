@@ -11,7 +11,6 @@ import com.mcc.webagent.model.vo.FileUploadVO;
 import com.mcc.webagent.service.FileStorageService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -38,7 +37,7 @@ import java.util.UUID;
 public class MinioFileStorageServiceImpl implements FileStorageService {
 
 
-    private final ObjectProvider<ObjectStorageManager> storageManagerProvider;
+    private final ObjectStorageManager storageManager;
     private final WebAgentProperties properties;
 
     /**
@@ -62,7 +61,6 @@ public class MinioFileStorageServiceImpl implements FileStorageService {
         UploadTarget target = resolveUploadTarget(dirOrScene);
         ValidatedFile validated = validateSingleFile(target.scene(), file);
 
-        ObjectStorageManager storageManager = requireStorage();
         String bucket = properties.getMinio().getBucket();
         storageManager.ensureBucket(bucket);
         return persistValidatedFile(storageManager, bucket, target.dir(), validated);
@@ -86,7 +84,6 @@ public class MinioFileStorageServiceImpl implements FileStorageService {
             validatedFiles.add(validateSingleFile(target.scene(), file));
         }
 
-        ObjectStorageManager storageManager = requireStorage();
         String bucket = properties.getMinio().getBucket();
         storageManager.ensureBucket(bucket);
 
@@ -116,7 +113,6 @@ public class MinioFileStorageServiceImpl implements FileStorageService {
         String resolvedContentType = target.scene().getAllowedMimeMap().get(resolvedExt);
         String safeFilename = sanitizeOriginalFilename(param.getOriginalFilename(), resolvedExt);
 
-        ObjectStorageManager storageManager = requireStorage();
         String bucket = properties.getMinio().getBucket();
         storageManager.ensureBucket(bucket);
 
@@ -150,8 +146,7 @@ public class MinioFileStorageServiceImpl implements FileStorageService {
         if (objectKey == null) {
             return;
         }
-        ObjectStorageManager storageManager = storageManagerProvider.getIfAvailable();
-        if (storageManager == null) {
+        if (!storageManager.isAvailable()) {
             return;
         }
         try {
@@ -163,7 +158,7 @@ public class MinioFileStorageServiceImpl implements FileStorageService {
 
     @Override
     public boolean isAvailable() {
-        return storageManagerProvider.getIfAvailable() != null;
+        return storageManager.isAvailable();
     }
 
     @Override
@@ -174,7 +169,6 @@ public class MinioFileStorageServiceImpl implements FileStorageService {
                 || objectKey.indexOf('\0') >= 0) {
             throw BusinessException.of(ErrorCodeEnum.FILE_NOT_FOUND);
         }
-        ObjectStorageManager storageManager = requireStorage();
         String bucket = properties.getMinio().getBucket();
         if (!storageManager.exists(bucket, objectKey)) {
             throw BusinessException.of(ErrorCodeEnum.FILE_NOT_FOUND);
@@ -380,14 +374,6 @@ public class MinioFileStorageServiceImpl implements FileStorageService {
         }
         String key = url.substring(normalizedBase.length());
         return key.isBlank() ? null : key;
-    }
-
-    private ObjectStorageManager requireStorage() {
-        ObjectStorageManager manager = storageManagerProvider.getIfAvailable();
-        if (manager == null) {
-            throw BusinessException.of(ErrorCodeEnum.STORAGE_UNAVAILABLE);
-        }
-        return manager;
     }
 
     private static String stripTrailingSlash(String value) {

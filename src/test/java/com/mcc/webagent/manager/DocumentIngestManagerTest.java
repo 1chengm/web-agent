@@ -15,7 +15,6 @@ import org.apache.poi.xwpf.usermodel.XWPFDocument;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
-import org.springframework.beans.factory.ObjectProvider;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -32,15 +31,12 @@ class DocumentIngestManagerTest {
     private ObjectStorageManager storageManager;
     private PptDeckManager pptDeckManager;
 
-    @SuppressWarnings("unchecked")
     @BeforeEach
     void setUp() {
         artifactMapper = Mockito.mock(ArtifactMapper.class);
         storageManager = Mockito.mock(ObjectStorageManager.class);
-        ObjectProvider<ObjectStorageManager> provider = Mockito.mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(storageManager);
         pptDeckManager = new PptDeckManager(
-                Mockito.mock(PptDeckMapper.class), artifactMapper, provider, new WebAgentProperties());
+                Mockito.mock(PptDeckMapper.class), artifactMapper, storageManager, new WebAgentProperties());
     }
 
     @Test

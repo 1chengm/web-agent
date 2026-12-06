@@ -10,7 +10,6 @@ import com.mcc.webagent.model.vo.FileUploadVO;
 import com.mcc.webagent.service.FileStorageService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -46,16 +45,14 @@ class FileStorageServiceTest {
     @BeforeEach
     void setUp() {
         storageManager = mock(ObjectStorageManager.class);
-        StaticListableBeanFactory beanFactory = new StaticListableBeanFactory();
-        beanFactory.addBean("objectStorageManager", storageManager);
+        when(storageManager.isAvailable()).thenReturn(true);
 
         WebAgentProperties properties = new WebAgentProperties();
         properties.getMinio().setBucket("im-upload");
         properties.getMinio().setEndpoint("http://118.24.57.135:9000");
         properties.getMinio().setPublicBaseUrl("http://8.156.40.181");
 
-        service = new MinioFileStorageServiceImpl(
-                beanFactory.getBeanProvider(ObjectStorageManager.class), properties);
+        service = new MinioFileStorageServiceImpl(storageManager, properties);
     }
 
     @Test
@@ -209,10 +206,7 @@ class FileStorageServiceTest {
         WebAgentProperties properties = new WebAgentProperties();
         properties.getMinio().setBucket("im-upload");
         properties.getMinio().setEndpoint("http://118.24.57.135:9000/");
-        StaticListableBeanFactory beanFactory = new StaticListableBeanFactory();
-        beanFactory.addBean("objectStorageManager", storageManager);
-        MinioFileStorageServiceImpl fallback = new MinioFileStorageServiceImpl(
-                beanFactory.getBeanProvider(ObjectStorageManager.class), properties);
+        MinioFileStorageServiceImpl fallback = new MinioFileStorageServiceImpl(storageManager, properties);
 
         FileUploadVO vo = fallback.upload("avatars",
                 new MockMultipartFile("file", "a.jpg", "image/jpeg", "x".getBytes()));
@@ -243,12 +237,11 @@ class FileStorageServiceTest {
         verify(storageManager).deleteObject(eq("im-upload"), eq("avatars/20261125/abc.png"));
 
         ObjectStorageManager spare = mock(ObjectStorageManager.class);
-        StaticListableBeanFactory beanFactory = new StaticListableBeanFactory();
-        beanFactory.addBean("objectStorageManager", spare);
+        when(spare.isAvailable()).thenReturn(true);
         WebAgentProperties properties = new WebAgentProperties();
         properties.getMinio().setBucket("im-upload");
         properties.getMinio().setPublicBaseUrl("http://8.156.40.181");
-        new MinioFileStorageServiceImpl(beanFactory.getBeanProvider(ObjectStorageManager.class), properties)
+        new MinioFileStorageServiceImpl(spare, properties)
                 .deleteByUrl("https://other-host.com/x.png");
         verify(spare, never()).deleteObject(anyString(), anyString());
     }

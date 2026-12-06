@@ -3,7 +3,9 @@ package com.mcc.webagent.service.impl;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mcc.webagent.cache.CacheService;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
+import com.mcc.webagent.common.enums.LuaScriptTypeEnum;
 import com.mcc.webagent.common.enums.OAuthActionEnum;
 import com.mcc.webagent.common.enums.OAuthProviderEnum;
 import com.mcc.webagent.common.enums.OAuthProviderFamilyEnum;
@@ -35,10 +37,6 @@ import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.ValueOperations;
-import org.springframework.data.redis.core.script.RedisScript;
 
 import java.time.Duration;
 import java.util.Collections;
@@ -73,8 +71,7 @@ class OAuthServiceImplTest {
     private UserOAuthIdentityMapper identityMapper;
     private ExternalAvatarHttpClient avatarHttpClient;
     private FileStorageService fileStorageService;
-    private StringRedisTemplate redisTemplate;
-    private ValueOperations<String, String> valueOps;
+    private CacheService cacheService;
     private ObjectMapper objectMapper;
     private JwtUtils jwtUtils;
     private OAuthServiceImpl service;
@@ -110,11 +107,7 @@ class OAuthServiceImplTest {
         uploadedAvatar.setUrl("https://minio/avatars/mirrored.png");
         when(fileStorageService.uploadBytes(any(UploadBytesParam.class))).thenReturn(uploadedAvatar);
 
-        redisTemplate = mock(StringRedisTemplate.class);
-        valueOps = mock(ValueOperations.class);
-        when(redisTemplate.opsForValue()).thenReturn(valueOps);
-        ObjectProvider<StringRedisTemplate> redisProvider = mock(ObjectProvider.class);
-        when(redisProvider.getIfAvailable()).thenReturn(redisTemplate);
+        cacheService = mock(CacheService.class);
 
         WebAgentProperties props = new WebAgentProperties();
         props.getJwt().setSecret("oauth-unit-test-secret-key-at-least-32-bytes-long");
@@ -128,7 +121,7 @@ class OAuthServiceImplTest {
 
         service = new OAuthServiceImpl(
                 executor, accountManager, identityMapper,
-                avatarHttpClient, fileStorageService, jwtUtils, props, redisProvider);
+                avatarHttpClient, fileStorageService, jwtUtils, props, cacheService);
     }
 
     @Test
@@ -137,7 +130,7 @@ class OAuthServiceImplTest {
         assertThat(vo1.getAuthorizeUrl()).contains(vo1.getState());
 
         ArgumentCaptor<String> jsonCaptor = ArgumentCaptor.forClass(String.class);
-        verify(valueOps).set(eq("oauth:state:" + vo1.getState()), jsonCaptor.capture(), eq(Duration.ofSeconds(600)));
+        verify(cacheService).set(eq("oauth:state:" + vo1.getState()), jsonCaptor.capture(), eq(Duration.ofSeconds(600)));
         assertThat(jsonCaptor.getValue()).contains("\"redirect\":\"/chat/42\"");
 
         assertThat(OAuthServiceImpl.sanitizeRedirect("//evil.com")).isEqualTo("/");
@@ -329,7 +322,7 @@ class OAuthServiceImplTest {
     @SuppressWarnings("unchecked")
     private void mockStateDTO(OAuthStateDTO payload) throws Exception {
         String json = objectMapper.writeValueAsString(payload);
-        when(redisTemplate.execute(any(RedisScript.class), anyList())).thenReturn(json);
+        when(cacheService.execute(eq(LuaScriptTypeEnum.GET_AND_DELETE), anyList())).thenReturn(json);
     }
 
     private static OAuthUserProfileDTO sampleProfile(

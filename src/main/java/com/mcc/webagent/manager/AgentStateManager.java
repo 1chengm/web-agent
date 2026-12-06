@@ -12,7 +12,6 @@ import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.harness.agent.DistributedStore;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -37,7 +36,7 @@ public class AgentStateManager {
 
     static final String AGENT_STATE_KEY = "agent_state";
 
-    private final ObjectProvider<DistributedStore> distributedStoreProvider;
+    private final DistributedStore distributedStore;
 
     /**
      * 读取指定用户会话当前 {@link AgentState#getContext()} 消息条数水位。
@@ -195,10 +194,7 @@ public class AgentStateManager {
     }
 
     private AgentStateStore resolveStateStore() {
-        DistributedStore store = distributedStoreProvider != null
-                ? distributedStoreProvider.getIfAvailable()
-                : null;
-        return store != null ? store.agentStateStore() : null;
+        return distributedStore != null ? distributedStore.agentStateStore() : null;
     }
 
     private static void saveState(

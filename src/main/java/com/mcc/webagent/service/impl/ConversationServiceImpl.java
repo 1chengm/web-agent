@@ -48,7 +48,6 @@ import com.mcc.webagent.service.ConversationService;
 import com.mcc.webagent.service.SiteService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
 import java.io.InputStream;
@@ -85,7 +84,7 @@ public class ConversationServiceImpl implements ConversationService {
     private final SiteService siteService;
     private final WebAgentProperties properties;
     private final AgentStateManager agentStateManager;
-    private final ObjectProvider<ObjectStorageManager> storageManagerProvider;
+    private final ObjectStorageManager storageManager;
 
     @Override
     public ConversationVO createConversation(Long userId, CreateConversationRequest request) {
@@ -543,12 +542,6 @@ public class ConversationServiceImpl implements ConversationService {
                 && srcArtifact.getObjectKey() != null
                 && !srcArtifact.getObjectKey().isBlank();
         if (hasReadyBinary) {
-            ObjectStorageManager storageManager = storageManagerProvider != null
-                    ? storageManagerProvider.getIfAvailable()
-                    : null;
-            if (storageManager == null) {
-                throw BusinessException.of(ErrorCodeEnum.STORAGE_UNAVAILABLE);
-            }
             String bucket = (srcArtifact.getBucket() != null && !srcArtifact.getBucket().isBlank())
                     ? srcArtifact.getBucket()
                     : (properties != null ? properties.getMinio().getBucket() : "web-agent");

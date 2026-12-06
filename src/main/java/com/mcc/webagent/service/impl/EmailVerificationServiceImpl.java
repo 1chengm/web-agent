@@ -1,7 +1,9 @@
 package com.mcc.webagent.service.impl;
 
+import com.mcc.webagent.cache.CacheService;
 import com.mcc.webagent.common.constant.RedisKeyConstant;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
+import com.mcc.webagent.common.enums.LuaScriptTypeEnum;
 import com.mcc.webagent.common.enums.MailPurposeEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.common.util.MailTemplateUtils;
@@ -15,9 +17,6 @@ import com.mcc.webagent.service.EmailVerificationService;
 import com.mcc.webagent.strategy.mail.MailSenderExecutor;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -53,22 +52,7 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
     static final String HASH_FIELD_CODE_HASH = "codeHash";
     static final String HASH_FIELD_ATTEMPTS = "attempts";
 
-    static final DefaultRedisScript<Long> VERIFY_AND_CONSUME_SCRIPT = new DefaultRedisScript<>(
-            "local stored = redis.call('HGET', KEYS[1], 'codeHash') "
-                    + "if not stored then return -1 end "
-                    + "if stored == ARGV[1] then "
-                    + "  redis.call('DEL', KEYS[1]) "
-                    + "  return 1 "
-                    + "end "
-                    + "local attempts = redis.call('HINCRBY', KEYS[1], 'attempts', 1) "
-                    + "if attempts >= tonumber(ARGV[2]) then "
-                    + "  redis.call('DEL', KEYS[1]) "
-                    + "  return -2 "
-                    + "end "
-                    + "return 0",
-            Long.class);
-
-    private final ObjectProvider<StringRedisTemplate> redisTemplateProvider;
+    private final CacheService cacheService;
     private final MailSenderExecutor mailSenderExecutor;
     private final WebAgentProperties properties;
 
@@ -79,7 +63,6 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
         }
         MailPurposeEnum purpose = param.getPurpose();
         String normalizedEmail = param.getEmail();
-        StringRedisTemplate redis = getRequiredRedis();
         WebAgentProperties.Mail mailProps = properties.getMail();
 
         int ttlSeconds = Math.max(60, mailProps.getCodeTtlSeconds());
@@ -94,16 +77,14 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
         String cooldownKey = RedisKeyConstant.buildEmailCooldownKey(purpose.name(), normalizedEmail);
         String codeKey = RedisKeyConstant.buildEmailCodeKey(purpose.name(), normalizedEmail);
 
-        if (readLongCounter(redis, dailyEmailKey) >= dailyEmailLimit) {
+        if (readLongCounter(dailyEmailKey) >= dailyEmailLimit) {
             throw BusinessException.of(ErrorCodeEnum.EMAIL_CODE_LIMIT_EXCEEDED, "该邮箱今日验证码发送次数已达上限");
         }
-        if (readLongCounter(redis, dailyIpKey) >= dailyIpLimit) {
+        if (readLongCounter(dailyIpKey) >= dailyIpLimit) {
             throw BusinessException.of(ErrorCodeEnum.EMAIL_CODE_LIMIT_EXCEEDED, "当前 IP 今日验证码发送次数已达上限");
         }
 
-        Boolean acquiredCooldown = redis.opsForValue()
-                .setIfAbsent(cooldownKey, "1", Duration.ofSeconds(cooldownSeconds));
-        if (!Boolean.TRUE.equals(acquiredCooldown)) {
+        if (!cacheService.setIfAbsent(cooldownKey, "1", Duration.ofSeconds(cooldownSeconds))) {
             throw BusinessException.of(ErrorCodeEnum.EMAIL_CODE_COOLDOWN);
         }
 
@@ -111,19 +92,19 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
         String codeHash = hashCode(purpose, normalizedEmail, code);
 
         try {
-            redis.opsForHash().putAll(codeKey, Map.of(
-                    HASH_FIELD_CODE_HASH, codeHash,
-                    HASH_FIELD_ATTEMPTS, "0"));
-            redis.expire(codeKey, Duration.ofSeconds(ttlSeconds));
+            cacheService.hPutAll(
+                    codeKey,
+                    Map.of(HASH_FIELD_CODE_HASH, codeHash, HASH_FIELD_ATTEMPTS, "0"),
+                    Duration.ofSeconds(ttlSeconds));
             mailSenderExecutor.send(buildVerificationMail(purpose, normalizedEmail, code, ttlSeconds));
         } catch (RuntimeException e) {
-            safeDelete(redis, codeKey);
-            safeDelete(redis, cooldownKey);
+            safeDelete(codeKey);
+            safeDelete(cooldownKey);
             throw e;
         }
 
-        incrementDailyCounter(redis, dailyEmailKey);
-        incrementDailyCounter(redis, dailyIpKey);
+        cacheService.increment(dailyEmailKey, DAILY_COUNTER_TTL);
+        cacheService.increment(dailyIpKey, DAILY_COUNTER_TTL);
         return new EmailCodeSendVO(cooldownSeconds, ttlSeconds);
     }
 
@@ -138,13 +119,12 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
             throw BusinessException.of(ErrorCodeEnum.EMAIL_CODE_INVALID);
         }
 
-        StringRedisTemplate redis = getRequiredRedis();
         int maxAttempts = Math.max(1, properties.getMail().getMaxVerifyAttempts());
         String codeKey = RedisKeyConstant.buildEmailCodeKey(param.getPurpose().name(), param.getEmail());
         String expectedHash = hashCode(param.getPurpose(), param.getEmail(), trimmedCode);
 
-        Long result = redis.execute(
-                VERIFY_AND_CONSUME_SCRIPT,
+        Long result = cacheService.execute(
+                LuaScriptTypeEnum.VERIFY_AND_CONSUME_CODE,
                 List.of(codeKey),
                 expectedHash,
                 String.valueOf(maxAttempts));
@@ -191,16 +171,8 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
                 .build());
     }
 
-    private StringRedisTemplate getRequiredRedis() {
-        StringRedisTemplate template = redisTemplateProvider != null ? redisTemplateProvider.getIfAvailable() : null;
-        if (template == null) {
-            throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "Redis 服务暂不可用");
-        }
-        return template;
-    }
-
-    private static long readLongCounter(StringRedisTemplate redis, String key) {
-        String val = redis.opsForValue().get(key);
+    private long readLongCounter(String key) {
+        String val = cacheService.get(key);
         if (!StringUtils.hasText(val)) {
             return 0L;
         }
@@ -211,16 +183,9 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
         }
     }
 
-    private static void incrementDailyCounter(StringRedisTemplate redis, String key) {
-        Long count = redis.opsForValue().increment(key);
-        if (count != null && count == 1L) {
-            redis.expire(key, DAILY_COUNTER_TTL);
-        }
-    }
-
-    private static void safeDelete(StringRedisTemplate redis, String key) {
+    private void safeDelete(String key) {
         try {
-            redis.delete(key);
+            cacheService.delete(key);
         } catch (Exception e) {
             log.warn("清理 Redis 验证码键失败，key={}, error={}", key, e.getMessage());
         }

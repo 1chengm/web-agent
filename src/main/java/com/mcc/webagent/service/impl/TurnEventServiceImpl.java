@@ -1,13 +1,12 @@
 package com.mcc.webagent.service.impl;
 
+import com.mcc.webagent.cache.CacheService;
 import com.mcc.webagent.common.enums.SseEventTypeEnum;
 import com.mcc.webagent.common.util.JsonUtils;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.service.TurnEventService;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -34,9 +33,9 @@ public class TurnEventServiceImpl implements TurnEventService {
 
     public TurnEventServiceImpl(
             WebAgentProperties properties,
-            ObjectProvider<StringRedisTemplate> redisTemplateProvider,
+            CacheService cacheService,
             @Qualifier("sseHeartbeatScheduler") ScheduledExecutorService heartbeatScheduler) {
-        this.streamStore = new TurnEventStreamStore(properties, redisTemplateProvider);
+        this.streamStore = new TurnEventStreamStore(properties, cacheService);
         this.sseBroadcaster = new TurnSseBroadcaster(properties, heartbeatScheduler);
         this.deltaCoalescer = new TurnDeltaCoalescer(properties, heartbeatScheduler, this::emitFrameNow);
     }

@@ -22,7 +22,6 @@ import io.agentscope.harness.agent.filesystem.remote.store.BaseStore;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
-import org.springframework.beans.factory.ObjectProvider;
 
 import java.util.Collections;
 import java.util.List;
@@ -83,8 +82,7 @@ class HarnessAgentExecutorMemoryIsolationTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
-    void shouldBuildGroupAgentWithoutSharedUserMemoryStoreAndRequireItWhenMemoryEnabled() {
+    void shouldBuildGroupAgentWithoutSharedUserMemoryStoreAndUseItWhenMemoryEnabled() {
         WebAgentProperties props = new WebAgentProperties();
         ModelFactory modelFactory = Mockito.mock(ModelFactory.class);
         Model chatModel = Mockito.mock(Model.class);
@@ -97,13 +95,8 @@ class HarnessAgentExecutorMemoryIsolationTest {
         when(distributedStore.agentStateStore()).thenReturn(stateStore);
         when(distributedStore.baseStore()).thenReturn(baseStore);
 
-        ObjectProvider<DistributedStore> distributedProvider = Mockito.mock(ObjectProvider.class);
-        when(distributedProvider.getIfAvailable()).thenReturn(distributedStore);
-        ObjectProvider<SharedUserMemoryStore> memoryStoreProvider = Mockito.mock(ObjectProvider.class);
-        when(memoryStoreProvider.getIfAvailable()).thenReturn(null);
-
         HarnessAgentExecutor executor = new HarnessAgentExecutor(
-                props, modelFactory, distributedProvider, memoryStoreProvider);
+                props, modelFactory, distributedStore, null);
 
         HarnessRunSpec groupSpec = HarnessRunSpec.simple(
                 AgentModeEnum.CHAT,
@@ -112,13 +105,13 @@ class HarnessAgentExecutorMemoryIsolationTest {
                 12,
                 "[发言人: 群友#a3f9] 你好");
 
-        // memoryEnabled == false 时严禁要求 sharedUserMemoryStore，应成功构建物理四禁群聊 Agent
+        // memoryEnabled == false 时严禁访问 sharedUserMemoryStore，应成功构建物理四禁群聊 Agent
         HarnessAgent groupAgent = executor.buildAgent(groupSpec, false);
         assertNotNull(groupAgent);
         groupAgent.close();
 
-        // memoryEnabled == true 且缺少 sharedUserMemoryStore 时应快速失败
-        assertThrows(IllegalStateException.class, () -> executor.buildAgent(groupSpec, true));
+        // memoryEnabled == true 时依赖 sharedUserMemoryStore
+        assertThrows(IllegalArgumentException.class, () -> executor.buildAgent(groupSpec, true));
     }
 
     @Test

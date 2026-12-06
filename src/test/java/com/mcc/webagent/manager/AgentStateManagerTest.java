@@ -13,7 +13,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
-import org.springframework.beans.factory.ObjectProvider;
 
 import java.util.List;
 import java.util.Map;
@@ -37,14 +36,11 @@ class AgentStateManagerTest {
     private AgentStateManager manager;
 
     @BeforeEach
-    @SuppressWarnings("unchecked")
     void setUp() {
         stateStore = Mockito.mock(AgentStateStore.class);
         DistributedStore distributedStore = Mockito.mock(DistributedStore.class);
         when(distributedStore.agentStateStore()).thenReturn(stateStore);
-        ObjectProvider<DistributedStore> provider = Mockito.mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(distributedStore);
-        manager = new AgentStateManager(provider);
+        manager = new AgentStateManager(distributedStore);
     }
 
     @Test

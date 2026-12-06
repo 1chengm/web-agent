@@ -20,7 +20,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.mock.web.MockMultipartFile;
 
 import java.io.ByteArrayInputStream;
@@ -43,7 +42,6 @@ class ArtifactServiceImplTest {
     private ObjectStorageManager storageManager;
     private ArtifactServiceImpl service;
 
-    @SuppressWarnings("unchecked")
     @BeforeEach
     void setUp() {
         artifactMapper = Mockito.mock(ArtifactMapper.class);
@@ -51,10 +49,8 @@ class ArtifactServiceImplTest {
         fileStorageService = Mockito.mock(FileStorageService.class);
         pptService = Mockito.mock(PptService.class);
         storageManager = Mockito.mock(ObjectStorageManager.class);
-        ObjectProvider<ObjectStorageManager> provider = Mockito.mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(storageManager);
         service = new ArtifactServiceImpl(
-                artifactMapper, conversationMapper, fileStorageService, pptService, provider, new WebAgentProperties());
+                artifactMapper, conversationMapper, fileStorageService, pptService, storageManager, new WebAgentProperties());
     }
 
     @Test

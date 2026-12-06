@@ -64,7 +64,6 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
-import org.springframework.beans.factory.ObjectProvider;
 import reactor.core.publisher.Flux;
 
 import java.util.ArrayList;
@@ -105,7 +104,6 @@ class PptServiceImplTest {
     private ModelFactory modelFactory;
     private Model mockModel;
     private ObjectStorageManager storageManager;
-    private ObjectProvider<ObjectStorageManager> storageProvider;
     private PptDeckManager pptDeckManager;
     private WebAgentProperties props;
     private ObjectMapper objectMapper;
@@ -133,11 +131,10 @@ class PptServiceImplTest {
         modelFactory = Mockito.mock(ModelFactory.class);
         mockModel = Mockito.mock(Model.class);
         storageManager = Mockito.mock(ObjectStorageManager.class);
-        storageProvider = Mockito.mock(ObjectProvider.class);
-        when(storageProvider.getIfAvailable()).thenReturn(storageManager);
+        when(storageManager.isAvailable()).thenReturn(true);
 
         props.getPpt().getImage().setProvider(PlaceholderImageStrategy.CODE);
-        pptDeckManager = Mockito.spy(new PptDeckManager(pptDeckMapper, artifactMapper, storageProvider, props));
+        pptDeckManager = Mockito.spy(new PptDeckManager(pptDeckMapper, artifactMapper, storageManager, props));
         imageStrategyExecutor = new PptImageStrategyExecutor(List.of(new PlaceholderImageStrategy()), props);
 
         when(modelFactory.hasSlot(ModelSlotEnum.PPT)).thenReturn(true);
@@ -164,8 +161,8 @@ class PptServiceImplTest {
                 new PptAgentSlideRewriteProcessor(llmClient),
                 new PptCanvasSlideUpdateProcessor(pptDeckManager),
                 new PptThemeSwitchProcessor(pptDeckManager),
-                new PptImageResolveProcessor(pptDeckManager, customImageExecutor, storageProvider, props),
-                new PptRenderExportProcessor(pptDeckManager, exportStrategy, storageProvider, props));
+                new PptImageResolveProcessor(pptDeckManager, customImageExecutor, storageManager, props),
+                new PptRenderExportProcessor(pptDeckManager, exportStrategy, storageManager, props));
         PptPipelineProcessorHelper helper = new PptPipelineProcessorHelper(processors, pptDeckManager);
         return new PptServiceImpl(pptDeckManager, turnPersistenceManager, helper, props);
     }

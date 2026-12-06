@@ -7,7 +7,6 @@ import io.agentscope.harness.agent.IsolationScope;
 import io.agentscope.harness.agent.sandbox.SandboxContext;
 import io.agentscope.harness.agent.sandbox.impl.docker.DockerFilesystemSpec;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
 import java.util.LinkedHashMap;
@@ -44,7 +43,7 @@ public class SandboxSpecFactory {
             "JWT_SECRET");
 
     private final WebAgentProperties properties;
-    private final ObjectProvider<DistributedStore> distributedStoreProvider;
+    private final DistributedStore distributedStore;
 
     /**
      * 创建指定沙箱配置对应的 {@link SandboxContext}。
@@ -82,9 +81,6 @@ public class SandboxSpecFactory {
 
         spec.isolationScope(IsolationScope.SESSION);
 
-        DistributedStore distributedStore = distributedStoreProvider != null
-                ? distributedStoreProvider.getIfAvailable()
-                : null;
         if (distributedStore != null) {
             if (distributedStore.sandboxSnapshotSpec() != null) {
                 spec.snapshotSpec(distributedStore.sandboxSnapshotSpec());

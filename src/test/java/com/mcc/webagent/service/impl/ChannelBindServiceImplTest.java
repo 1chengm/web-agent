@@ -1,8 +1,10 @@
 package com.mcc.webagent.service.impl;
 
+import com.mcc.webagent.cache.CacheService;
 import com.mcc.webagent.common.enums.ChannelIdentityScopeEnum;
 import com.mcc.webagent.common.enums.ChannelTypeEnum;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
+import com.mcc.webagent.common.enums.LuaScriptTypeEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.manager.ChannelBindingManager;
@@ -22,9 +24,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.ValueOperations;
 
 import java.time.Duration;
 import java.time.OffsetDateTime;
@@ -64,13 +63,7 @@ class ChannelBindServiceImplTest {
     private UserAccountManager userAccountManager;
 
     @Mock
-    private ObjectProvider<StringRedisTemplate> redisTemplateProvider;
-
-    @Mock
-    private StringRedisTemplate redisTemplate;
-
-    @Mock
-    private ValueOperations<String, String> valueOperations;
+    private CacheService cacheService;
 
     private WebAgentProperties props;
     private ChannelBindServiceImpl service;
@@ -79,9 +72,7 @@ class ChannelBindServiceImplTest {
     void setUp() {
         props = new WebAgentProperties();
         service = new ChannelBindServiceImpl(
-                channelBindingManager, channelTaskManager, userAccountManager, props, redisTemplateProvider);
-        lenient().when(redisTemplateProvider.getIfAvailable()).thenReturn(redisTemplate);
-        lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+                channelBindingManager, channelTaskManager, userAccountManager, props, cacheService);
     }
 
     @Test
@@ -89,7 +80,7 @@ class ChannelBindServiceImplTest {
         UserPO user = new UserPO();
         user.setId(42L);
         when(userAccountManager.findActiveUserById(42L)).thenReturn(user);
-        when(valueOperations.setIfAbsent(anyString(), eq("42"), eq(Duration.ofSeconds(300))))
+        when(cacheService.setIfAbsent(anyString(), eq("42"), eq(Duration.ofSeconds(300))))
                 .thenReturn(false, true);
 
         ChannelBindCodeVO vo = service.generateBindCode(42L);
@@ -98,12 +89,12 @@ class ChannelBindServiceImplTest {
         assertEquals(300, vo.getExpiresInSeconds());
         assertEquals("/bind " + vo.getCode(), vo.getCommandHint());
         assertTrue(ChannelBindServiceImpl.isValidBindCodeFormat(vo.getCode()));
-        verify(valueOperations, times(2)).setIfAbsent(anyString(), eq("42"), eq(Duration.ofSeconds(300)));
+        verify(cacheService, times(2)).setIfAbsent(anyString(), eq("42"), eq(Duration.ofSeconds(300)));
     }
 
     @Test
     void shouldAtomicallyConsumeBindCodeSwitchAccountAndClearOldDmPointers() {
-        when(redisTemplate.execute(any(), anyList())).thenReturn("202");
+        when(cacheService.execute(eq(LuaScriptTypeEnum.GET_AND_DELETE), anyList())).thenReturn("202");
 
         UserPO targetUser = new UserPO();
         targetUser.setId(202L);
@@ -153,7 +144,7 @@ class ChannelBindServiceImplTest {
 
     @Test
     void shouldHandleIdempotentRebindToSameUserWithoutDeletingIdentity() {
-        when(redisTemplate.execute(any(), anyList())).thenReturn("101");
+        when(cacheService.execute(eq(LuaScriptTypeEnum.GET_AND_DELETE), anyList())).thenReturn("101");
 
         UserPO user = new UserPO();
         user.setId(101L);
@@ -184,7 +175,7 @@ class ChannelBindServiceImplTest {
 
     @Test
     void shouldRejectInvalidOrExpiredBindCodeWithoutTouchingRedisOnBadFormat() {
-        when(redisTemplate.execute(any(), anyList())).thenReturn(null);
+        when(cacheService.execute(eq(LuaScriptTypeEnum.GET_AND_DELETE), anyList())).thenReturn(null);
 
         BusinessException expiredEx = assertThrows(BusinessException.class, () -> service.bindByCode(
                 ChannelBindByCodeParam.builder()
@@ -207,7 +198,7 @@ class ChannelBindServiceImplTest {
                         .externalUserId("u1")
                         .build()));
         assertEquals(ErrorCodeEnum.CHANNEL_BIND_CODE_INVALID.getCode(), formatEx.getCode());
-        verify(redisTemplate, times(1)).execute(any(), anyList());
+        verify(cacheService, times(1)).execute(eq(LuaScriptTypeEnum.GET_AND_DELETE), anyList());
     }
 
     @Test

@@ -42,6 +42,7 @@ import com.mcc.webagent.model.po.ChannelUserIdentityPO;
 import com.mcc.webagent.model.po.ChatMessagePO;
 import com.mcc.webagent.model.po.UserPO;
 import com.mcc.webagent.service.ChannelBindService;
+import com.mcc.webagent.cache.CacheService;
 import com.mcc.webagent.service.ChannelIngressService;
 import com.mcc.webagent.service.ConversationService;
 import com.mcc.webagent.service.TurnService;
@@ -51,8 +52,6 @@ import com.mcc.webagent.strategy.channel.delivery.ChannelDeliveryContext;
 import com.mcc.webagent.strategy.channel.delivery.ChannelDeliveryExecutor;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -114,7 +113,7 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
     private final ConversationService conversationService;
     private final TurnService turnService;
     private final TurnPersistenceManager turnPersistenceManager;
-    private final ObjectProvider<StringRedisTemplate> stringRedisTemplateProvider;
+    private final CacheService cacheService;
 
     private final ExpiringCache<Boolean> eventDedupCache = new ExpiringCache<>(EVENT_DEDUP_MAX_CAP);
     private final ExpiringCache<PendingClarifyState> clarifyCache = new ExpiringCache<>(CLARIFY_MAX_CAP);
@@ -892,19 +891,10 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
         if (limit <= 0) {
             return true;
         }
-        StringRedisTemplate redis = stringRedisTemplateProvider != null
-                ? stringRedisTemplateProvider.getIfAvailable()
-                : null;
-        if (redis == null) {
-            return true;
-        }
         String key = RedisKeyConstant.buildChannelGroupLimitKey(
                 LocalDateTime.now().format(HOUR_BUCKET_FORMATTER), safePart(channelCode), safePart(groupId));
         try {
-            Long count = redis.opsForHash().increment(key, kind.field, 1L);
-            if (count != null && count == 1L) {
-                redis.expire(key, Duration.ofHours(GROUP_LIMIT_TTL_HOURS));
-            }
+            Long count = cacheService.hIncrement(key, kind.field, 1L, Duration.ofHours(GROUP_LIMIT_TTL_HOURS));
             return count == null || count <= limit;
         } catch (Exception e) {
             log.warn("IM 群聊小时限流 Redis 异常（降级放行）：key={}, field={}, error={}", key, kind.field, e.getMessage());
