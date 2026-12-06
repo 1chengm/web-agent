@@ -1,5 +1,6 @@
 package com.mcc.webagent.processor.ppt;
 
+import com.mcc.webagent.agent.context.PptRunContext;
 import com.mcc.webagent.common.enums.PptDeckStatusEnum;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.manager.ObjectStorageManager;
@@ -86,7 +87,7 @@ class PptImageResolveProcessorTest {
                 slideWithImage(3, "img3", "图3", "prompt-3"));
 
         PptPipelineContext ctx = PptPipelineContext.forDeckGenerate(
-                deck, null, null, null, new AtomicBoolean(false));
+                deck, null, null, PptRunContext.of(null, new AtomicBoolean(false)));
         ctx.setSlides(slides);
 
         PptStageOutcome outcome = processor.process(ctx);
@@ -152,7 +153,7 @@ class PptImageResolveProcessorTest {
                 slideWithImage(2, "img2", "慢图", "hang"));
 
         PptPipelineContext ctx = PptPipelineContext.forDeckGenerate(
-                deck, null, null, null, new AtomicBoolean(false));
+                deck, null, null, PptRunContext.of(null, new AtomicBoolean(false)));
         ctx.setSlides(slides);
 
         long t0 = System.currentTimeMillis();

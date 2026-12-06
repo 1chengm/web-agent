@@ -31,14 +31,9 @@ public enum PptPipelineSceneEnum {
     UPDATE_SLIDE_BY_CANVAS("UPDATE_SLIDE_BY_CANVAS", false, false),
 
     /**
-     * 对话式切换视觉主题（SWITCH_THEME → [无页面短路 | IMAGES → RENDER]）。
+     * 切换视觉主题（兼容 Agent 与画布双入口：THEME_SWITCH → [无页面短路 | IMAGES → RENDER]）。
      */
-    SWITCH_THEME_BY_AGENT("SWITCH_THEME_BY_AGENT", false, false),
-
-    /**
-     * 画布切换视觉主题（SWITCH_THEME → [无页面短路 | IMAGES → RENDER]）。
-     */
-    SWITCH_THEME_BY_CANVAS("SWITCH_THEME_BY_CANVAS", false, false);
+    THEME_SWITCH("THEME_SWITCH", false, false);
 
     private final String code;
     private final boolean failDeckOnError;

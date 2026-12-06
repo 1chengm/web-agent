@@ -9,7 +9,7 @@ import org.springframework.stereotype.Component;
 import java.util.ArrayList;
 
 /**
- * Stage 2 处理器（{@code order = 700}，{@code SWITCH_THEME_BY_AGENT} / {@code SWITCH_THEME_BY_CANVAS} 共享）：
+ * Stage 2 处理器（{@code order = 700}，{@code THEME_SWITCH} 场景）：
  * 更新 {@code ctx.theme}；若尚无已生成幻灯片页面，则仅改库（Agent 入口同时推送大纲帧）并短路；
  * 否则不提前落库，把现有 slides 交给下游配图与渲染阶段，待渲染成功后原子提交新主题。
  *
@@ -25,8 +25,7 @@ public class PptThemeSwitchProcessor implements PptPipelineProcessor {
     @Override
     public String[] type() {
         return new String[]{
-                PptPipelineSceneEnum.SWITCH_THEME_BY_AGENT.getCode(),
-                PptPipelineSceneEnum.SWITCH_THEME_BY_CANVAS.getCode()
+                PptPipelineSceneEnum.THEME_SWITCH.getCode()
         };
     }
 

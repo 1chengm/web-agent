@@ -39,8 +39,7 @@ public class PptRenderExportProcessor implements PptPipelineProcessor {
                 PptPipelineSceneEnum.DECK_GENERATE.getCode(),
                 PptPipelineSceneEnum.REWRITE_SLIDE_BY_AGENT.getCode(),
                 PptPipelineSceneEnum.UPDATE_SLIDE_BY_CANVAS.getCode(),
-                PptPipelineSceneEnum.SWITCH_THEME_BY_AGENT.getCode(),
-                PptPipelineSceneEnum.SWITCH_THEME_BY_CANVAS.getCode()
+                PptPipelineSceneEnum.THEME_SWITCH.getCode()
         };
     }
 

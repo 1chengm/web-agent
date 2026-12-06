@@ -1,9 +1,10 @@
 package com.mcc.webagent.processor.ppt;
 
+import com.mcc.webagent.agent.context.PptRunContext;
 import com.mcc.webagent.agent.event.AgentEventMapper;
-import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.model.dto.PptSlideDTO;
 import com.mcc.webagent.model.dto.PptThemeDTO;
+import com.mcc.webagent.model.param.PptOutlineGenerateParam;
 import com.mcc.webagent.model.po.PptDeckPO;
 import com.mcc.webagent.strategy.ppt.image.PptImageStrategy;
 import lombok.Getter;
@@ -51,8 +52,7 @@ public class PptPipelineContext {
     private Map<String, PptImageStrategy.ImageAsset> resolvedImages = Collections.emptyMap();
 
     // ==================== 5. 运行时回调区 ====================
-    private final AgentEventMapper eventMapper;
-    private final AtomicBoolean stopRequested;
+    private final PptRunContext runContext;
 
     private PptPipelineContext(
             PptPipelineSceneEnum scene,
@@ -68,8 +68,7 @@ public class PptPipelineContext {
             PptThemeDTO targetTheme,
             PptDeckPO deck,
             PptThemeDTO theme,
-            AgentEventMapper eventMapper,
-            AtomicBoolean stopRequested) {
+            PptRunContext runContext) {
         this.scene = scene;
         this.userId = userId;
         this.conversationId = conversationId;
@@ -83,30 +82,29 @@ public class PptPipelineContext {
         this.targetTheme = targetTheme;
         this.deck = deck;
         this.theme = theme;
-        this.eventMapper = eventMapper;
-        this.stopRequested = stopRequested;
+        this.runContext = PptRunContext.orNone(runContext);
     }
 
     /**
      * 工厂 1：大纲生成场景（{@code existingDeck} 可为 {@code null}）。
      */
     public static PptPipelineContext forOutlineGenerate(
-            Long userId,
-            Long conversationId,
-            Long turnId,
+            PptOutlineGenerateParam param,
             PptDeckPO existingDeck,
-            String topic,
-            Integer slideCount,
             PptThemeDTO theme,
-            List<Long> attachmentIds,
-            AgentEventMapper eventMapper) {
+            PptRunContext runContext) {
         return new PptPipelineContext(
                 PptPipelineSceneEnum.OUTLINE_GENERATE,
-                userId, conversationId, turnId,
-                topic, slideCount, attachmentIds,
+                param.getUserId(),
+                param.getConversationId(),
+                param.getTurnId(),
+                param.getTopic(),
+                param.getSlideCount(),
+                param.getAttachmentIds(),
                 null, null, null, null,
-                existingDeck, theme,
-                eventMapper, null);
+                existingDeck,
+                theme,
+                runContext);
     }
 
     /**
@@ -116,15 +114,14 @@ public class PptPipelineContext {
             PptDeckPO deck,
             PptThemeDTO theme,
             String instruction,
-            AgentEventMapper eventMapper,
-            AtomicBoolean stopRequested) {
+            PptRunContext runContext) {
         return new PptPipelineContext(
                 PptPipelineSceneEnum.DECK_GENERATE,
                 deck.getUserId(), deck.getConversationId(), null,
                 null, null, null,
                 instruction, null, null, null,
                 deck, theme,
-                eventMapper, stopRequested);
+                runContext);
     }
 
     /**
@@ -133,16 +130,16 @@ public class PptPipelineContext {
     public static PptPipelineContext forAgentSlideRewrite(
             PptDeckPO deck,
             PptThemeDTO theme,
-            int targetPageIndex,
+            Integer targetPageIndex,
             String instruction,
-            AgentEventMapper eventMapper) {
+            PptRunContext runContext) {
         return new PptPipelineContext(
                 PptPipelineSceneEnum.REWRITE_SLIDE_BY_AGENT,
                 deck.getUserId(), deck.getConversationId(), null,
                 null, null, null,
                 instruction, targetPageIndex, null, null,
                 deck, theme,
-                eventMapper, null);
+                runContext);
     }
 
     /**
@@ -151,7 +148,7 @@ public class PptPipelineContext {
     public static PptPipelineContext forCanvasSlideUpdate(
             PptDeckPO deck,
             PptThemeDTO theme,
-            int targetPageIndex,
+            Integer targetPageIndex,
             PptSlideDTO incomingSlide) {
         return new PptPipelineContext(
                 PptPipelineSceneEnum.UPDATE_SLIDE_BY_CANVAS,
@@ -159,32 +156,35 @@ public class PptPipelineContext {
                 null, null, null,
                 null, targetPageIndex, incomingSlide, null,
                 deck, theme,
-                null, null);
+                PptRunContext.none());
     }
 
     /**
      * 工厂 5：视觉主题切换场景（兼容 Agent 与画布双入口，{@code targetTheme} 由 {@link PptThemeSwitchProcessor} 写入 {@code theme}）。
      */
     public static PptPipelineContext forThemeSwitch(
-            PptPipelineSceneEnum scene,
             PptDeckPO deck,
             PptThemeDTO currentTheme,
             PptThemeDTO targetTheme,
-            AgentEventMapper eventMapper) {
-        if (scene != PptPipelineSceneEnum.SWITCH_THEME_BY_AGENT
-                && scene != PptPipelineSceneEnum.SWITCH_THEME_BY_CANVAS) {
-            throw BusinessException.badRequest("不支持的主题切换场景：" + scene);
-        }
+            PptRunContext runContext) {
         return new PptPipelineContext(
-                scene,
+                PptPipelineSceneEnum.THEME_SWITCH,
                 deck.getUserId(), deck.getConversationId(), null,
                 null, null, null,
                 null, null, null, targetTheme,
                 deck, currentTheme,
-                eventMapper, null);
+                runContext);
+    }
+
+    public AgentEventMapper getEventMapper() {
+        return runContext.eventMapper();
+    }
+
+    public AtomicBoolean getStopRequested() {
+        return runContext.stopRequested();
     }
 
     public boolean isStopRequested() {
-        return stopRequested != null && stopRequested.get();
+        return runContext.isStopRequested();
     }
 }

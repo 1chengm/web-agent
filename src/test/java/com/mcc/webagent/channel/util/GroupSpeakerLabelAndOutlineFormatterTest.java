@@ -2,6 +2,7 @@ package com.mcc.webagent.channel.util;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mcc.webagent.agent.context.PptRunContext;
 import com.mcc.webagent.agent.context.TurnExecutionContext;
 import com.mcc.webagent.agent.context.TurnPptContext;
 import com.mcc.webagent.agent.mode.HarnessAgentExecutor;
@@ -12,8 +13,9 @@ import com.mcc.webagent.common.enums.ChannelChatScopeEnum;
 import com.mcc.webagent.common.enums.ChannelTypeEnum;
 import com.mcc.webagent.model.dto.PptOutlineDTO;
 import com.mcc.webagent.model.po.PptDeckPO;
+import com.mcc.webagent.model.param.PptOutlineGenerateParam;
 import com.mcc.webagent.model.vo.PptDeckVO;
-import com.mcc.webagent.service.PptService;
+import com.mcc.webagent.service.PptWorkflowService;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.message.ToolResultBlock;
 import io.agentscope.core.tool.AgentTool;
@@ -115,10 +117,10 @@ class GroupSpeakerLabelAndOutlineFormatterTest {
     @Test
     void shouldIncludeCompactOutlineInToolResultAndInjectImHintInPptModeHandler() throws Exception {
         ObjectMapper mapper = new ObjectMapper();
-        PptService pptService = Mockito.mock(PptService.class);
-        PptAgentToolFactory toolFactory = new PptAgentToolFactory(pptService);
+        PptWorkflowService pptWorkflowService = Mockito.mock(PptWorkflowService.class);
+        PptAgentToolFactory toolFactory = new PptAgentToolFactory(pptWorkflowService);
         PptModeHandler modeHandler = new PptModeHandler(
-                Mockito.mock(HarnessAgentExecutor.class), toolFactory, pptService, null);
+                Mockito.mock(HarnessAgentExecutor.class), toolFactory, pptWorkflowService, null);
 
         PptOutlineDTO.SlideOutlineItem s1 = new PptOutlineDTO.SlideOutlineItem();
         s1.setPageIndex(1);
@@ -134,7 +136,14 @@ class GroupSpeakerLabelAndOutlineFormatterTest {
         vo.setStatus("OUTLINE_DRAFT");
         vo.setStage("OUTLINE");
         vo.setOutline(outline);
-        when(pptService.generateOutline(eq(1L), eq(10L), eq(20L), eq("AI 架构"), any(), any(), any(), any(), any()))
+        PptOutlineGenerateParam expectedParam = PptOutlineGenerateParam.builder()
+                .userId(1L)
+                .conversationId(10L)
+                .turnId(20L)
+                .topic("AI 架构")
+                .attachmentIds(Collections.emptyList())
+                .build();
+        when(pptWorkflowService.generateOutline(eq(expectedParam), any(PptRunContext.class)))
                 .thenReturn(vo);
 
         RuntimeContext rc = RuntimeContext.builder().userId("1").sessionId("chat-10").build();

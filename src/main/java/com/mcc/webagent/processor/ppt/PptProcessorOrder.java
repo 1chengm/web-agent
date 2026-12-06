@@ -23,12 +23,12 @@ public final class PptProcessorOrder {
     /** Stage 2：画布单页结构化微调（仅 UPDATE_SLIDE_BY_CANVAS）。 */
     public static final int CANVAS_SLIDE_UPDATE = 700;
 
-    /** Stage 2：视觉主题切换（仅 SWITCH_THEME_*）。 */
+    /** Stage 2：视觉主题切换（仅 THEME_SWITCH）。 */
     public static final int THEME_SWITCH = 700;
 
-    /** Stage 3：主题配图并发解析与 MinIO 缓存复用（后 5 场景共享）。 */
+    /** Stage 3：主题配图并发解析与 MinIO 缓存复用（后 4 场景共享）。 */
     public static final int IMAGE_RESOLVE = 500;
 
-    /** Stage 4：原生 POI 渲染、回读质检、上传与原子提交（后 5 场景共享）。 */
+    /** Stage 4：原生 POI 渲染、回读质检、上传与原子提交（后 4 场景共享）。 */
     public static final int RENDER_EXPORT = 100;
 }

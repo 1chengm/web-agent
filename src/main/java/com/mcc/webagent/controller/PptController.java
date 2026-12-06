@@ -3,6 +3,9 @@ package com.mcc.webagent.controller;
 import com.mcc.webagent.common.result.Result;
 import com.mcc.webagent.common.util.UserContextUtils;
 import com.mcc.webagent.model.dto.PptThemeDTO;
+import com.mcc.webagent.model.param.PptCanvasOutlineUpdateParam;
+import com.mcc.webagent.model.param.PptCanvasSlideUpdateParam;
+import com.mcc.webagent.model.param.PptCanvasThemeSwitchParam;
 import com.mcc.webagent.model.request.SwitchPptThemeRequest;
 import com.mcc.webagent.model.request.UpdatePptOutlineRequest;
 import com.mcc.webagent.model.request.UpdatePptSlideRequest;
@@ -56,7 +59,15 @@ public class PptController {
             @PathVariable Long deckId,
             @RequestBody UpdatePptOutlineRequest request) {
         Long userId = UserContextUtils.requireUserId();
-        return Result.ok(pptService.updateOutlineByCanvas(userId, deckId, request));
+        PptCanvasOutlineUpdateParam param = PptCanvasOutlineUpdateParam.builder()
+                .userId(userId)
+                .deckId(deckId)
+                .revision(request != null ? request.getRevision() : null)
+                .title(request != null ? request.getTitle() : null)
+                .themeId(request != null ? request.getThemeId() : null)
+                .outline(request != null ? request.getOutline() : null)
+                .build();
+        return Result.ok(pptService.updateOutlineByCanvas(param));
     }
 
     /**
@@ -67,7 +78,14 @@ public class PptController {
             @PathVariable Long deckId,
             @RequestBody UpdatePptSlideRequest request) {
         Long userId = UserContextUtils.requireUserId();
-        return Result.ok(pptService.updateSlideByCanvas(userId, deckId, request));
+        PptCanvasSlideUpdateParam param = PptCanvasSlideUpdateParam.builder()
+                .userId(userId)
+                .deckId(deckId)
+                .revision(request != null ? request.getRevision() : null)
+                .pageIndex(request != null ? request.getPageIndex() : null)
+                .slide(request != null ? request.getSlide() : null)
+                .build();
+        return Result.ok(pptService.updateSlideByCanvas(param));
     }
 
     /**
@@ -78,6 +96,12 @@ public class PptController {
             @PathVariable Long deckId,
             @RequestBody SwitchPptThemeRequest request) {
         Long userId = UserContextUtils.requireUserId();
-        return Result.ok(pptService.switchThemeByCanvas(userId, deckId, request));
+        PptCanvasThemeSwitchParam param = PptCanvasThemeSwitchParam.builder()
+                .userId(userId)
+                .deckId(deckId)
+                .revision(request != null ? request.getRevision() : null)
+                .themeId(request != null ? request.getThemeId() : null)
+                .build();
+        return Result.ok(pptService.switchThemeByCanvas(param));
     }
 }

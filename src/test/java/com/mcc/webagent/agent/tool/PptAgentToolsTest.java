@@ -1,14 +1,16 @@
 package com.mcc.webagent.agent.tool;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mcc.webagent.agent.context.PptRunContext;
 import com.mcc.webagent.agent.context.TurnExecutionContext;
 import com.mcc.webagent.agent.context.TurnPptContext;
 import com.mcc.webagent.agent.mode.HarnessAgentExecutor;
 import com.mcc.webagent.agent.mode.PptModeHandler;
 import com.mcc.webagent.common.enums.AgentModeEnum;
 import com.mcc.webagent.common.enums.ModelSlotEnum;
+import com.mcc.webagent.model.param.PptOutlineGenerateParam;
+import com.mcc.webagent.model.param.PptSlideRewriteParam;
 import com.mcc.webagent.model.vo.PptDeckVO;
-import com.mcc.webagent.service.PptService;
+import com.mcc.webagent.service.PptWorkflowService;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.message.ToolResultBlock;
 import io.agentscope.core.tool.AgentTool;
@@ -29,18 +31,18 @@ import static org.mockito.Mockito.when;
 
 class PptAgentToolsTest {
 
-    private PptService pptService;
+    private PptWorkflowService pptWorkflowService;
     private PptAgentToolFactory toolFactory;
     private PptModeHandler modeHandler;
 
     @BeforeEach
     void setUp() {
-        pptService = Mockito.mock(PptService.class);
-        toolFactory = new PptAgentToolFactory(pptService);
+        pptWorkflowService = Mockito.mock(PptWorkflowService.class);
+        toolFactory = new PptAgentToolFactory(pptWorkflowService);
         modeHandler = new PptModeHandler(
                 Mockito.mock(HarnessAgentExecutor.class),
                 toolFactory,
-                pptService,
+                pptWorkflowService,
                 null);
     }
 
@@ -50,7 +52,7 @@ class PptAgentToolsTest {
         assertThat(modeHandler.agentId()).isEqualTo("ppt-maker");
         assertThat(modeHandler.primaryModelSlot()).isEqualTo(ModelSlotEnum.PPT);
 
-        when(pptService.buildAgentDeckSummary(1L, 42L))
+        when(pptWorkflowService.buildAgentDeckSummary(1L, 42L))
                 .thenReturn("deckId=9, title=年度汇报, status=OUTLINE_DRAFT, stage=OUTLINE, themeId=dark, revision=2");
 
         TurnExecutionContext ctx = new TurnExecutionContext(
@@ -67,7 +69,7 @@ class PptAgentToolsTest {
     }
 
     @Test
-    void toolFactoryProducesFourStandardAgentToolsWithoutInternalContextInSchemaAndDelegatesToPptService() {
+    void toolFactoryProducesFourStandardAgentToolsWithoutInternalContextInSchemaAndDelegatesToPptWorkflowService() {
         List<AgentTool> tools = toolFactory.createTools();
         assertThat(tools).extracting(AgentTool::getName).containsExactly(
                 "generate_ppt_outline",
@@ -89,7 +91,16 @@ class PptAgentToolsTest {
         sampleVo.setStatus("OUTLINE_DRAFT");
         sampleVo.setStage("OUTLINE");
         sampleVo.setRevision(1);
-        when(pptService.generateOutline(eq(1L), eq(42L), eq(100L), eq("AI 时代架构"), eq(8), eq("dark"), eq(List.of(7L)), any(), any()))
+        PptOutlineGenerateParam expectedOutlineParam = PptOutlineGenerateParam.builder()
+                .userId(1L)
+                .conversationId(42L)
+                .turnId(100L)
+                .topic("AI 时代架构")
+                .slideCount(8)
+                .themeId("dark")
+                .attachmentIds(List.of(7L))
+                .build();
+        when(pptWorkflowService.generateOutline(eq(expectedOutlineParam), any(PptRunContext.class)))
                 .thenReturn(sampleVo);
 
         RuntimeContext rc = RuntimeContext.builder().userId("1").sessionId("chat-42").build();
@@ -103,15 +114,22 @@ class PptAgentToolsTest {
         ToolResultBlock result = tools.get(0).callAsync(callParam).block();
         assertThat(result).isNotNull();
         assertThat(result.getOutput().toString()).contains("55");
-        verify(pptService).generateOutline(eq(1L), eq(42L), eq(100L), eq("AI 时代架构"), eq(8), eq("dark"), eq(List.of(7L)), any(), any());
+        verify(pptWorkflowService).generateOutline(eq(expectedOutlineParam), any(PptRunContext.class));
 
-        when(pptService.rewriteSlideByAgent(eq(1L), eq(42L), eq(2), eq("精简要点"), any())).thenReturn(sampleVo);
+        PptSlideRewriteParam expectedRewriteParam = PptSlideRewriteParam.builder()
+                .userId(1L)
+                .conversationId(42L)
+                .pageIndex(2)
+                .instruction("精简要点")
+                .build();
+        when(pptWorkflowService.rewriteSlideByAgent(eq(expectedRewriteParam), any(PptRunContext.class)))
+                .thenReturn(sampleVo);
         ToolCallParam editParam = ToolCallParam.builder()
                 .input(Map.of("pageIndex", 2, "instruction", "精简要点"))
                 .runtimeContext(rc)
                 .build();
         ToolResultBlock editResult = tools.get(2).callAsync(editParam).block();
         assertThat(editResult).isNotNull();
-        verify(pptService).rewriteSlideByAgent(eq(1L), eq(42L), eq(2), eq("精简要点"), any());
+        verify(pptWorkflowService).rewriteSlideByAgent(eq(expectedRewriteParam), any(PptRunContext.class));
     }
 }

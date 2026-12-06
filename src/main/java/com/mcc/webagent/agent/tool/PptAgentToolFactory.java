@@ -1,10 +1,15 @@
 package com.mcc.webagent.agent.tool;
 
+import com.mcc.webagent.agent.context.PptRunContext;
 import com.mcc.webagent.agent.context.TurnPptContext;
 import com.mcc.webagent.common.util.JsonUtils;
 import com.mcc.webagent.model.dto.PptOutlineDTO;
+import com.mcc.webagent.model.param.PptAgentThemeSwitchParam;
+import com.mcc.webagent.model.param.PptDeckGenerateParam;
+import com.mcc.webagent.model.param.PptOutlineGenerateParam;
+import com.mcc.webagent.model.param.PptSlideRewriteParam;
 import com.mcc.webagent.model.vo.PptDeckVO;
-import com.mcc.webagent.service.PptService;
+import com.mcc.webagent.service.PptWorkflowService;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.message.ToolResultBlock;
 import io.agentscope.core.tool.AgentTool;
@@ -37,7 +42,7 @@ public class PptAgentToolFactory {
     public static final String TOOL_EDIT_SLIDE = "edit_ppt_slide";
     public static final String TOOL_SWITCH_THEME = "switch_ppt_theme";
 
-    private final PptService pptService;
+    private final PptWorkflowService pptWorkflowService;
 
     /**
      * 创建注册到 {@code PptModeHandler} 的 4 个标准 {@link AgentTool} 实例。
@@ -152,10 +157,16 @@ public class PptAgentToolFactory {
                 }
                 Integer slideCount = asInt(input, "slideCount");
                 String themeId = asString(input, "themeId");
-                PptDeckVO vo = pptService.generateOutline(
-                        ctx.userId(), ctx.conversationId(), ctx.turnId(),
-                        topic, slideCount, themeId, ctx.attachmentIds(),
-                        ctx.eventMapper(), ctx.stopRequested());
+                PptOutlineGenerateParam outlineParam = PptOutlineGenerateParam.builder()
+                        .userId(ctx.userId())
+                        .conversationId(ctx.conversationId())
+                        .turnId(ctx.turnId())
+                        .topic(topic)
+                        .slideCount(slideCount)
+                        .themeId(themeId)
+                        .attachmentIds(ctx.attachmentIds())
+                        .build();
+                PptDeckVO vo = pptWorkflowService.generateOutline(outlineParam, PptRunContext.from(ctx));
                 return ToolResultBlock.text(toCompactResultJson(vo, TOOL_GENERATE_OUTLINE));
             }).subscribeOn(Schedulers.boundedElastic());
         }
@@ -192,9 +203,13 @@ public class PptAgentToolFactory {
                 }
                 Map<String, Object> input = param.getInput() != null ? param.getInput() : Collections.emptyMap();
                 String instruction = asString(input, "instruction");
-                PptDeckVO vo = pptService.generateDeck(
-                        ctx.userId(), ctx.conversationId(), ctx.turnId(),
-                        instruction, ctx.eventMapper(), ctx.stopRequested());
+                PptDeckGenerateParam deckParam = PptDeckGenerateParam.builder()
+                        .userId(ctx.userId())
+                        .conversationId(ctx.conversationId())
+                        .turnId(ctx.turnId())
+                        .instruction(instruction)
+                        .build();
+                PptDeckVO vo = pptWorkflowService.generateDeck(deckParam, PptRunContext.from(ctx));
                 return ToolResultBlock.text(toCompactResultJson(vo, TOOL_GENERATE_DECK));
             }).subscribeOn(Schedulers.boundedElastic());
         }
@@ -239,8 +254,13 @@ public class PptAgentToolFactory {
                 if (instruction == null || instruction.isBlank()) {
                     return ToolResultBlock.error("instruction 参数不能为空");
                 }
-                PptDeckVO vo = pptService.rewriteSlideByAgent(
-                        ctx.userId(), ctx.conversationId(), pageIndex, instruction, ctx.eventMapper());
+                PptSlideRewriteParam rewriteParam = PptSlideRewriteParam.builder()
+                        .userId(ctx.userId())
+                        .conversationId(ctx.conversationId())
+                        .pageIndex(pageIndex)
+                        .instruction(instruction)
+                        .build();
+                PptDeckVO vo = pptWorkflowService.rewriteSlideByAgent(rewriteParam, PptRunContext.from(ctx));
                 return ToolResultBlock.text(toCompactResultJson(vo, TOOL_EDIT_SLIDE));
             }).subscribeOn(Schedulers.boundedElastic());
         }
@@ -280,8 +300,12 @@ public class PptAgentToolFactory {
                 if (themeId == null || themeId.isBlank()) {
                     return ToolResultBlock.error("themeId 参数不能为空");
                 }
-                PptDeckVO vo = pptService.switchThemeByAgent(
-                        ctx.userId(), ctx.conversationId(), themeId, ctx.eventMapper());
+                PptAgentThemeSwitchParam switchParam = PptAgentThemeSwitchParam.builder()
+                        .userId(ctx.userId())
+                        .conversationId(ctx.conversationId())
+                        .themeId(themeId)
+                        .build();
+                PptDeckVO vo = pptWorkflowService.switchThemeByAgent(switchParam, PptRunContext.from(ctx));
                 return ToolResultBlock.text(toCompactResultJson(vo, TOOL_SWITCH_THEME));
             }).subscribeOn(Schedulers.boundedElastic());
         }

@@ -10,12 +10,14 @@ import com.mcc.webagent.common.enums.PptSlideStatusEnum;
 import com.mcc.webagent.common.enums.PptStageEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.common.util.DocumentTextExtractor;
+import com.mcc.webagent.common.util.PptThemeCatalog;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.mapper.ArtifactMapper;
 import com.mcc.webagent.mapper.PptDeckMapper;
 import com.mcc.webagent.model.dto.PptOutlineDTO;
 import com.mcc.webagent.model.dto.PptSlideDTO;
 import com.mcc.webagent.model.dto.PptSourceSectionDTO;
+import com.mcc.webagent.model.dto.PptThemeDTO;
 import com.mcc.webagent.model.po.ArtifactPO;
 import com.mcc.webagent.model.po.PptDeckPO;
 import com.mcc.webagent.model.vo.PptDeckVO;
@@ -32,6 +34,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Supplier;
 
 /**
  * PPT 演示文稿领域聚合管理器（{@code ppt_deck} / {@code artifact} / 参考文档摄取）：
@@ -48,11 +52,14 @@ public class PptDeckManager {
     public static final String PPTX_CONTENT_TYPE =
             "application/vnd.openxmlformats-officedocument.presentationml.presentation";
     private static final int MAX_ERROR_MSG_LENGTH = 500;
+    private static final int LOCK_STRIPES = 64;
+    private static final String DEFAULT_THEME_FALLBACK = "editorial";
 
     private final PptDeckMapper pptDeckMapper;
     private final ArtifactMapper artifactMapper;
     private final ObjectStorageManager storageManager;
     private final WebAgentProperties properties;
+    private final ReentrantLock[] deckEditLockStripes = createLockStripes();
 
     public PptDeckPO findByConversationId(Long conversationId) {
         if (conversationId == null || conversationId <= 0L) {
@@ -567,6 +574,65 @@ public class PptDeckManager {
             }
         }
         return null;
+    }
+
+    /**
+     * 在共享 64 槽分段锁内串行执行 Agent 侧编辑（阻塞等待，与画布编辑共享同一锁数组防并发覆盖）。
+     */
+    public <T> T executeWithAgentLock(Long deckId, Supplier<T> action) {
+        if (deckId == null || deckId <= 0L) {
+            throw BusinessException.badRequest("演示文稿 ID 非法");
+        }
+        ReentrantLock lock = lockForDeck(deckId);
+        lock.lock();
+        try {
+            return action.get();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /**
+     * 在共享 64 槽分段锁内执行画布直改（非阻塞 {@code tryLock}，冲突时快速返回 409）。
+     */
+    public <T> T executeWithCanvasLock(Long deckId, Supplier<T> action) {
+        if (deckId == null || deckId <= 0L) {
+            throw BusinessException.badRequest("演示文稿 ID 非法");
+        }
+        ReentrantLock lock = lockForDeck(deckId);
+        if (!lock.tryLock()) {
+            throw BusinessException.conflict(
+                    ErrorCodeEnum.RESOURCE_CONFLICT,
+                    "当前演示文稿正在执行其他编辑操作，请稍后重试");
+        }
+        try {
+            return action.get();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /**
+     * 按配置默认主题兜底解析视觉主题。
+     */
+    public PptThemeDTO resolveThemeOrDefault(String themeId) {
+        String defaultId = properties != null && properties.getPpt() != null
+                ? properties.getPpt().getDefaultThemeId()
+                : DEFAULT_THEME_FALLBACK;
+        return PptThemeCatalog.getThemeOrDefault(themeId, defaultId);
+    }
+
+    private ReentrantLock lockForDeck(Long deckId) {
+        int stripe = Math.floorMod(Long.hashCode(deckId), LOCK_STRIPES);
+        return deckEditLockStripes[stripe];
+    }
+
+    private static ReentrantLock[] createLockStripes() {
+        ReentrantLock[] stripes = new ReentrantLock[LOCK_STRIPES];
+        for (int i = 0; i < LOCK_STRIPES; i++) {
+            stripes[i] = new ReentrantLock();
+        }
+        return stripes;
     }
 
     private static String sha256Hex(byte[] bytes) {

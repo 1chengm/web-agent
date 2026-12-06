@@ -26,6 +26,7 @@ import com.mcc.webagent.model.vo.PptDeckVO;
 import com.mcc.webagent.model.vo.SiteFileContentVO;
 import com.mcc.webagent.service.ConversationService;
 import com.mcc.webagent.service.PptService;
+import com.mcc.webagent.service.PptWorkflowService;
 import com.mcc.webagent.service.SiteCodeService;
 import com.mcc.webagent.service.SiteService;
 import com.mcc.webagent.service.TurnEventService;
@@ -246,7 +247,8 @@ class VisualSelectionInjectionTest {
         PptDeckVO deck = new PptDeckVO();
         deck.setId(88L);
         deck.setSlides(List.of(slide));
-        when(pptService.buildAgentDeckSummary(1L, 30L)).thenReturn("deckId=88, status=READY");
+        PptWorkflowService pptWorkflowService = Mockito.mock(PptWorkflowService.class);
+        when(pptWorkflowService.buildAgentDeckSummary(1L, 30L)).thenReturn("deckId=88, status=READY");
         when(pptService.getDeckByConversation(1L, 30L)).thenReturn(deck);
 
         VisualSelectionDTO pptSel = new VisualSelectionDTO();
@@ -259,8 +261,8 @@ class VisualSelectionInjectionTest {
 
         PptModeHandler realPptHandler = new PptModeHandler(
                 Mockito.mock(HarnessAgentExecutor.class),
-                new PptAgentToolFactory(pptService),
-                pptService,
+                new PptAgentToolFactory(pptWorkflowService),
+                pptWorkflowService,
                 selectionContextManager);
         TurnExecutionContext pptTurnCtx = new TurnExecutionContext(
                 1L, 30L, 201L, "chat-30", AgentModeEnum.PPT, null,

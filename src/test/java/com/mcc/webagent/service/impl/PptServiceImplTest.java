@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mcc.webagent.agent.context.PptRunContext;
 import com.mcc.webagent.agent.event.AgentEventMapper;
 import com.mcc.webagent.agent.model.ModelFactory;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
@@ -25,11 +26,14 @@ import com.mcc.webagent.model.dto.PptFlexNodeDTO;
 import com.mcc.webagent.model.dto.PptOutlineDTO;
 import com.mcc.webagent.model.dto.PptSlideDTO;
 import com.mcc.webagent.model.dto.PptSourceSectionDTO;
+import com.mcc.webagent.model.param.PptAgentThemeSwitchParam;
+import com.mcc.webagent.model.param.PptCanvasOutlineUpdateParam;
+import com.mcc.webagent.model.param.PptCanvasSlideUpdateParam;
+import com.mcc.webagent.model.param.PptCanvasThemeSwitchParam;
+import com.mcc.webagent.model.param.PptDeckGenerateParam;
+import com.mcc.webagent.model.param.PptOutlineGenerateParam;
 import com.mcc.webagent.model.po.ArtifactPO;
 import com.mcc.webagent.model.po.PptDeckPO;
-import com.mcc.webagent.model.request.SwitchPptThemeRequest;
-import com.mcc.webagent.model.request.UpdatePptOutlineRequest;
-import com.mcc.webagent.model.request.UpdatePptSlideRequest;
 import com.mcc.webagent.model.vo.PptDeckVO;
 import com.mcc.webagent.processor.ppt.PptAgentSlideRewriteProcessor;
 import com.mcc.webagent.processor.ppt.PptCanvasSlideUpdateProcessor;
@@ -109,6 +113,7 @@ class PptServiceImplTest {
     private ObjectMapper objectMapper;
     private PptImageStrategyExecutor imageStrategyExecutor;
     private PptServiceImpl service;
+    private PptWorkflowServiceImpl workflowService;
 
     @BeforeAll
     static void initMybatisPlusLambdaCache() {
@@ -140,10 +145,12 @@ class PptServiceImplTest {
         when(modelFactory.hasSlot(ModelSlotEnum.PPT)).thenReturn(true);
         when(modelFactory.getModel(ModelSlotEnum.PPT)).thenReturn(mockModel);
 
-        service = assembleService(imageStrategyExecutor);
+        PptPipelineProcessorHelper helper = assembleHelper(imageStrategyExecutor);
+        service = new PptServiceImpl(pptDeckManager, turnPersistenceManager, helper, props);
+        workflowService = new PptWorkflowServiceImpl(pptDeckManager, helper);
     }
 
-    private PptServiceImpl assembleService(PptImageStrategyExecutor customImageExecutor) {
+    private PptPipelineProcessorHelper assembleHelper(PptImageStrategyExecutor customImageExecutor) {
         PptBlockRenderExecutor blockRenderExecutor = new PptBlockRenderExecutor(List.of(
                 new TextBlockRenderStrategy(),
                 new BulletsBlockRenderStrategy(),
@@ -163,8 +170,11 @@ class PptServiceImplTest {
                 new PptThemeSwitchProcessor(pptDeckManager),
                 new PptImageResolveProcessor(pptDeckManager, customImageExecutor, storageManager, props),
                 new PptRenderExportProcessor(pptDeckManager, exportStrategy, storageManager, props));
-        PptPipelineProcessorHelper helper = new PptPipelineProcessorHelper(processors, pptDeckManager);
-        return new PptServiceImpl(pptDeckManager, turnPersistenceManager, helper, props);
+        return new PptPipelineProcessorHelper(processors, pptDeckManager);
+    }
+
+    private PptWorkflowServiceImpl assembleWorkflowService(PptImageStrategyExecutor customImageExecutor) {
+        return new PptWorkflowServiceImpl(pptDeckManager, assembleHelper(customImageExecutor));
     }
 
     @Test
@@ -195,8 +205,17 @@ class PptServiceImplTest {
         List<CapturedFrame> frames = new ArrayList<>();
         AgentEventMapper eventMapper = newEventMapper(frames);
 
-        PptDeckVO first = service.generateOutline(
-                1L, 10L, 1L, "云原生架构", 2, "editorial", List.of(50L), eventMapper, new AtomicBoolean(false));
+        PptDeckVO first = workflowService.generateOutline(
+                PptOutlineGenerateParam.builder()
+                        .userId(1L)
+                        .conversationId(10L)
+                        .turnId(1L)
+                        .topic("云原生架构")
+                        .slideCount(2)
+                        .themeId("editorial")
+                        .attachmentIds(List.of(50L))
+                        .build(),
+                PptRunContext.of(eventMapper, new AtomicBoolean(false)));
 
         assertThat(first.getId()).isEqualTo(100L);
         assertThat(first.getArtifactId()).isEqualTo(900L);
@@ -216,8 +235,16 @@ class PptServiceImplTest {
         existing.setSourceSummary(sections);
         when(pptDeckMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(existing);
 
-        PptDeckVO second = service.generateOutline(
-                1L, 10L, 2L, "云原生架构升级版", 2, "corporate", null, eventMapper, new AtomicBoolean(false));
+        PptDeckVO second = workflowService.generateOutline(
+                PptOutlineGenerateParam.builder()
+                        .userId(1L)
+                        .conversationId(10L)
+                        .turnId(2L)
+                        .topic("云原生架构升级版")
+                        .slideCount(2)
+                        .themeId("corporate")
+                        .build(),
+                PptRunContext.of(eventMapper, new AtomicBoolean(false)));
 
         assertThat(second.getRevision()).isEqualTo(2);
         assertThat(second.getArtifactId()).isEqualTo(900L);
@@ -230,8 +257,17 @@ class PptServiceImplTest {
         PptDeckPO othersDeck = sampleOutlineDeck(105L, 99L, 15L, 905L, 2);
         when(pptDeckMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(othersDeck);
 
-        assertThatThrownBy(() -> service.generateOutline(
-                1L, 15L, 1L, "跨用户越权主题", 4, "editorial", List.of(50L), null, new AtomicBoolean(false)))
+        assertThatThrownBy(() -> workflowService.generateOutline(
+                PptOutlineGenerateParam.builder()
+                        .userId(1L)
+                        .conversationId(15L)
+                        .turnId(1L)
+                        .topic("跨用户越权主题")
+                        .slideCount(4)
+                        .themeId("editorial")
+                        .attachmentIds(List.of(50L))
+                        .build(),
+                PptRunContext.of(null, new AtomicBoolean(false))))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCodeEnum.FORBIDDEN);
@@ -263,7 +299,14 @@ class PptServiceImplTest {
         List<CapturedFrame> frames = new ArrayList<>();
         AgentEventMapper eventMapper = newEventMapper(frames);
 
-        PptDeckVO result = service.generateDeck(1L, 10L, 2L, "请精简表达", eventMapper, new AtomicBoolean(false));
+        PptDeckVO result = workflowService.generateDeck(
+                PptDeckGenerateParam.builder()
+                        .userId(1L)
+                        .conversationId(10L)
+                        .turnId(2L)
+                        .instruction("请精简表达")
+                        .build(),
+                PptRunContext.of(eventMapper, new AtomicBoolean(false)));
 
         verify(pptDeckManager, never()).ingestSourceAttachments(any(), any(), any());
         assertThat(result.getStatus()).isEqualTo(PptDeckStatusEnum.READY.getCode());
@@ -293,7 +336,13 @@ class PptServiceImplTest {
         when(pptDeckMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(deck);
 
         AtomicBoolean stopped = new AtomicBoolean(true);
-        PptDeckVO paused = service.generateDeck(1L, 11L, 3L, null, newEventMapper(new ArrayList<>()), stopped);
+        PptDeckVO paused = workflowService.generateDeck(
+                PptDeckGenerateParam.builder()
+                        .userId(1L)
+                        .conversationId(11L)
+                        .turnId(3L)
+                        .build(),
+                PptRunContext.of(newEventMapper(new ArrayList<>()), stopped));
         assertThat(paused.getStatus()).isEqualTo(PptDeckStatusEnum.PAUSED.getCode());
         assertThat(paused.getStage()).isEqualTo(PptStageEnum.SLIDES.getCode());
         verify(storageManager, never()).putBytes(any(), any(), any(), any());
@@ -310,7 +359,13 @@ class PptServiceImplTest {
                  "blocks":[{"id":"b2","type":"text","text":"第二页正文"}]}""";
         when(mockModel.stream(anyList(), anyList(), any())).thenReturn(Flux.just(chatResp(slide2Json, 60, 30)));
 
-        PptDeckVO resumed = service.generateDeck(1L, 11L, 4L, null, newEventMapper(new ArrayList<>()), new AtomicBoolean(false));
+        PptDeckVO resumed = workflowService.generateDeck(
+                PptDeckGenerateParam.builder()
+                        .userId(1L)
+                        .conversationId(11L)
+                        .turnId(4L)
+                        .build(),
+                PptRunContext.of(newEventMapper(new ArrayList<>()), new AtomicBoolean(false)));
         assertThat(resumed.getStatus()).isEqualTo(PptDeckStatusEnum.READY.getCode());
         assertThat(resumed.getSlides().get(0).getTitle()).isEqualTo("已完成第一页");
         assertThat(resumed.getSlides().get(1).getTitle()).isEqualTo("续做完成页");
@@ -336,10 +391,16 @@ class PptServiceImplTest {
                     return Optional.empty();
                 });
 
-        PptServiceImpl customService = assembleService(
+        PptWorkflowServiceImpl customWorkflowService = assembleWorkflowService(
                 new PptImageStrategyExecutor(List.of(stoppingImageStrategy), props));
         List<CapturedFrame> frames = new ArrayList<>();
-        PptDeckVO paused = customService.generateDeck(1L, 12L, 5L, null, newEventMapper(frames), stopRequested);
+        PptDeckVO paused = customWorkflowService.generateDeck(
+                PptDeckGenerateParam.builder()
+                        .userId(1L)
+                        .conversationId(12L)
+                        .turnId(5L)
+                        .build(),
+                PptRunContext.of(newEventMapper(frames), stopRequested));
 
         // Images 阶段暂停：落 PAUSED + stage=IMAGES + 发 paused 帧 + 不进入 Render 上传 pptx
         assertThat(paused.getStatus()).isEqualTo(PptDeckStatusEnum.PAUSED.getCode());
@@ -350,9 +411,15 @@ class PptServiceImplTest {
         verify(mockModel, never()).stream(anyList(), anyList(), any());
 
         // 续做：再次调用 generateDeck（stopRequested=false），依然零 LLM 调用并顺利完成渲染
-        PptServiceImpl resumeService = assembleService(
+        PptWorkflowServiceImpl resumeWorkflowService = assembleWorkflowService(
                 new PptImageStrategyExecutor(List.of(new PlaceholderImageStrategy()), props));
-        PptDeckVO resumed = resumeService.generateDeck(1L, 12L, 6L, null, newEventMapper(new ArrayList<>()), new AtomicBoolean(false));
+        PptDeckVO resumed = resumeWorkflowService.generateDeck(
+                PptDeckGenerateParam.builder()
+                        .userId(1L)
+                        .conversationId(12L)
+                        .turnId(6L)
+                        .build(),
+                PptRunContext.of(newEventMapper(new ArrayList<>()), new AtomicBoolean(false)));
         assertThat(resumed.getStatus()).isEqualTo(PptDeckStatusEnum.READY.getCode());
         assertThat(resumed.getStage()).isEqualTo(PptStageEnum.RENDER.getCode());
         verify(mockModel, never()).stream(anyList(), anyList(), any());
@@ -373,11 +440,14 @@ class PptServiceImplTest {
         doThrow(new RuntimeException("MinIO 临时不可用"))
                 .when(storageManager).putBytes(any(), contains(".pptx"), any(), any());
 
-        SwitchPptThemeRequest req = new SwitchPptThemeRequest();
-        req.setRevision(3);
-        req.setThemeId("dark");
+        PptCanvasThemeSwitchParam themeParam = PptCanvasThemeSwitchParam.builder()
+                .userId(1L)
+                .deckId(301L)
+                .revision(3)
+                .themeId("dark")
+                .build();
 
-        assertThatThrownBy(() -> service.switchThemeByCanvas(1L, 301L, req))
+        assertThatThrownBy(() -> service.switchThemeByCanvas(themeParam))
                 .isInstanceOf(RuntimeException.class)
                 .hasMessageContaining("MinIO 临时不可用");
 
@@ -412,23 +482,35 @@ class PptServiceImplTest {
 
         try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
             Future<PptDeckVO> holder = pool.submit(() ->
-                    service.switchThemeByAgent(1L, 41L, "dark", null));
+                    workflowService.switchThemeByAgent(
+                            PptAgentThemeSwitchParam.builder()
+                                    .userId(1L)
+                                    .conversationId(41L)
+                                    .themeId("dark")
+                                    .build(),
+                            PptRunContext.none()));
 
             assertThat(lockAcquired.await(5, TimeUnit.SECONDS)).isTrue();
 
-            UpdatePptOutlineRequest outlineReq = new UpdatePptOutlineRequest();
-            outlineReq.setRevision(1);
-            outlineReq.setOutline(readyDeck.getOutlineJson());
+            PptCanvasOutlineUpdateParam outlineParam = PptCanvasOutlineUpdateParam.builder()
+                    .userId(1L)
+                    .deckId(401L)
+                    .revision(1)
+                    .outline(readyDeck.getOutlineJson())
+                    .build();
 
-            assertThatThrownBy(() -> service.updateOutlineByCanvas(1L, 401L, outlineReq))
+            assertThatThrownBy(() -> service.updateOutlineByCanvas(outlineParam))
                     .isInstanceOf(BusinessException.class)
                     .extracting(e -> ((BusinessException) e).getErrorCode())
                     .isEqualTo(ErrorCodeEnum.RESOURCE_CONFLICT);
 
-            SwitchPptThemeRequest themeReq = new SwitchPptThemeRequest();
-            themeReq.setRevision(1);
-            themeReq.setThemeId("minimal");
-            assertThatThrownBy(() -> service.switchThemeByCanvas(1L, 401L, themeReq))
+            PptCanvasThemeSwitchParam themeParam = PptCanvasThemeSwitchParam.builder()
+                    .userId(1L)
+                    .deckId(401L)
+                    .revision(1)
+                    .themeId("minimal")
+                    .build();
+            assertThatThrownBy(() -> service.switchThemeByCanvas(themeParam))
                     .isInstanceOf(BusinessException.class)
                     .extracting(e -> ((BusinessException) e).getErrorCode())
                     .isEqualTo(ErrorCodeEnum.RESOURCE_CONFLICT);
@@ -446,10 +528,13 @@ class PptServiceImplTest {
         when(pptDeckMapper.selectById(200L)).thenReturn(outlineDeck);
         when(turnPersistenceManager.hasActiveTurn(20L)).thenReturn(false);
 
-        SwitchPptThemeRequest themeReq = new SwitchPptThemeRequest();
-        themeReq.setRevision(1);
-        themeReq.setThemeId("dark");
-        PptDeckVO updatedOutlineTheme = service.switchThemeByCanvas(1L, 200L, themeReq);
+        PptCanvasThemeSwitchParam themeParam = PptCanvasThemeSwitchParam.builder()
+                .userId(1L)
+                .deckId(200L)
+                .revision(1)
+                .themeId("dark")
+                .build();
+        PptDeckVO updatedOutlineTheme = service.switchThemeByCanvas(themeParam);
         assertThat(updatedOutlineTheme.getThemeId()).isEqualTo("dark");
         assertThat(updatedOutlineTheme.getRevision()).isEqualTo(2);
         verify(storageManager, never()).putBytes(any(), any(), any(), any());
@@ -461,36 +546,45 @@ class PptServiceImplTest {
         when(pptDeckMapper.selectById(201L)).thenReturn(readyDeck);
         when(turnPersistenceManager.hasActiveTurn(21L)).thenReturn(false);
 
-        UpdatePptSlideRequest slideReq = new UpdatePptSlideRequest();
-        slideReq.setRevision(1);
-        slideReq.setPageIndex(1);
-        slideReq.setSlide(sampleReadySlide(1, "画布手工新标题"));
-        PptDeckVO afterSlideEdit = service.updateSlideByCanvas(1L, 201L, slideReq);
+        PptCanvasSlideUpdateParam slideParam = PptCanvasSlideUpdateParam.builder()
+                .userId(1L)
+                .deckId(201L)
+                .revision(1)
+                .pageIndex(1)
+                .slide(sampleReadySlide(1, "画布手工新标题"))
+                .build();
+        PptDeckVO afterSlideEdit = service.updateSlideByCanvas(slideParam);
         assertThat(afterSlideEdit.getSlides().get(0).getTitle()).isEqualTo("画布手工新标题");
         assertThat(afterSlideEdit.getRevision()).isEqualTo(2);
         verify(storageManager, times(1)).putBytes(eq("web-agent"), eq("ppt/1/201/v2.pptx"), any(byte[].class), any());
 
         // 3. 活跃轮次或 revision 冲突抛 409
         when(turnPersistenceManager.hasActiveTurn(21L)).thenReturn(true);
-        UpdatePptOutlineRequest outlineReq = new UpdatePptOutlineRequest();
-        outlineReq.setOutline(readyDeck.getOutlineJson());
-        assertThatThrownBy(() -> service.updateOutlineByCanvas(1L, 201L, outlineReq))
+        PptCanvasOutlineUpdateParam outlineParam = PptCanvasOutlineUpdateParam.builder()
+                .userId(1L)
+                .deckId(201L)
+                .outline(readyDeck.getOutlineJson())
+                .build();
+        assertThatThrownBy(() -> service.updateOutlineByCanvas(outlineParam))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCodeEnum.TURN_ACTIVE_CONFLICT);
 
         when(turnPersistenceManager.hasActiveTurn(21L)).thenReturn(false);
-        SwitchPptThemeRequest staleRev = new SwitchPptThemeRequest();
-        staleRev.setRevision(1);
-        staleRev.setThemeId("minimal");
-        assertThatThrownBy(() -> service.switchThemeByCanvas(1L, 201L, staleRev))
+        PptCanvasThemeSwitchParam staleRev = PptCanvasThemeSwitchParam.builder()
+                .userId(1L)
+                .deckId(201L)
+                .revision(1)
+                .themeId("minimal")
+                .build();
+        assertThatThrownBy(() -> service.switchThemeByCanvas(staleRev))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCodeEnum.RESOURCE_CONFLICT);
 
         // 4. Agent 轻量摘要包含最新画布编辑标题与状态
         when(pptDeckMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(readyDeck);
-        String summary = service.buildAgentDeckSummary(1L, 21L);
+        String summary = workflowService.buildAgentDeckSummary(1L, 21L);
         assertThat(summary)
                 .contains("deckId=201")
                 .contains("status=READY")

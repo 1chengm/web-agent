@@ -8,7 +8,7 @@ import com.mcc.webagent.common.constant.AgentPromptConstant;
 import com.mcc.webagent.common.enums.AgentModeEnum;
 import com.mcc.webagent.common.enums.ChannelTypeEnum;
 import com.mcc.webagent.common.enums.ModelSlotEnum;
-import com.mcc.webagent.service.PptService;
+import com.mcc.webagent.service.PptWorkflowService;
 import com.mcc.webagent.service.VisualSelectionService;
 import io.agentscope.core.tool.AgentTool;
 import io.agentscope.core.tool.Toolkit;
@@ -22,7 +22,7 @@ import java.util.function.Consumer;
  * <ul>
  *   <li>主模型槽位：{@link ModelSlotEnum#PPT}（未配置时由执行器回退 {@code CHAT}）</li>
  *   <li>注册 4 个原生 {@link AgentTool} 受控领域工具</li>
- *   <li>每轮执行前自动拉取 {@link PptService#buildAgentDeckSummary} 拼入 {@code <current_ppt_deck_state>}，
+ *   <li>每轮执行前自动拉取 {@link PptWorkflowService#buildAgentDeckSummary} 拼入 {@code <current_ppt_deck_state>}，
  *       并在用户点选具体幻灯片块时注入 {@code <selected_ppt_blocks>}，实现画布与对话精准协同</li>
  * </ul>
  *
@@ -40,7 +40,7 @@ public class PptModeHandler implements AgentModeHandler {
 
     private final HarnessAgentExecutor harnessExecutor;
     private final PptAgentToolFactory toolFactory;
-    private final PptService pptService;
+    private final PptWorkflowService pptWorkflowService;
     private final VisualSelectionService visualSelectionService;
 
     @Override
@@ -61,7 +61,7 @@ public class PptModeHandler implements AgentModeHandler {
         if (ctx.sourceChannel() != null && ctx.sourceChannel() != ChannelTypeEnum.WEB) {
             sb.append(IM_CHANNEL_HINT);
         }
-        String deckSummary = pptService.buildAgentDeckSummary(ctx.userId(), ctx.conversationId());
+        String deckSummary = pptWorkflowService.buildAgentDeckSummary(ctx.userId(), ctx.conversationId());
         if (deckSummary != null && !deckSummary.isBlank()) {
             sb.append("<current_ppt_deck_state>\n")
                     .append(deckSummary)
