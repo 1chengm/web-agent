@@ -1,11 +1,11 @@
 package com.mcc.webagent.service.impl;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.agent.event.SseFramePayloads;
 import com.mcc.webagent.common.constant.ChatConstant;
 import com.mcc.webagent.common.constant.HttpHeaderConstant;
 import com.mcc.webagent.common.constant.RedisKeyConstant;
 import com.mcc.webagent.common.enums.SseEventTypeEnum;
+import com.mcc.webagent.common.util.JsonUtils;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.service.TurnEventService;
 import lombok.RequiredArgsConstructor;
@@ -58,8 +58,6 @@ public class TurnEventServiceImpl implements TurnEventService {
 
     private final WebAgentProperties properties;
     private final ObjectProvider<StringRedisTemplate> redisTemplateProvider;
-    @Qualifier("jackson2ObjectMapper")
-    private final ObjectMapper jackson2;
     @Qualifier("sseHeartbeatScheduler")
     private final ScheduledExecutorService heartbeatScheduler;
 
@@ -490,7 +488,7 @@ public class TurnEventServiceImpl implements TurnEventService {
 
     private String serializeData(Map<String, Object> data) {
         try {
-            return jackson2.writeValueAsString(data != null ? data : Collections.emptyMap());
+            return JsonUtils.toJson(data != null ? data : Collections.emptyMap());
         } catch (Exception e) {
             log.error("序列化 SSE 帧数据失败：{}", e.getMessage(), e);
             return "{}";

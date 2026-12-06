@@ -1,6 +1,5 @@
 package com.mcc.webagent.service.impl;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.agent.builder.BuilderFilesystemTools;
 import com.mcc.webagent.agent.builder.VueTemplateInitializer;
 import com.mcc.webagent.agent.context.TurnBuildContext;
@@ -18,6 +17,7 @@ import com.mcc.webagent.common.enums.EventSourceEnum;
 import com.mcc.webagent.common.enums.ModelSlotEnum;
 import com.mcc.webagent.common.enums.SandboxProfileEnum;
 import com.mcc.webagent.common.exception.BusinessException;
+import com.mcc.webagent.common.util.JsonUtils;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.model.dto.DistValidationDTO;
 import com.mcc.webagent.model.dto.StagePreviewDTO;
@@ -48,7 +48,6 @@ import io.agentscope.harness.agent.sandbox.SessionSandboxStateStore;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import java.nio.file.Files;
@@ -84,8 +83,6 @@ public class WebBuilderServiceImpl implements WebBuilderService {
     private final VueTemplateInitializer templateInitializer;
     private final PublishService publishService;
     private final ObjectProvider<DistributedStore> distributedStoreProvider;
-    @Qualifier("jackson2ObjectMapper")
-    private final ObjectMapper jackson2;
 
     /**
      * 打包下载的产物与源码归档字节对。
@@ -484,10 +481,6 @@ public class WebBuilderServiceImpl implements WebBuilderService {
     }
 
     private String toJson(Map<String, Object> map) {
-        try {
-            return jackson2.writeValueAsString(map);
-        } catch (Exception e) {
-            return "{\"success\":false,\"error\":\"Serialization failure\"}";
-        }
+        return JsonUtils.toJsonOrFallback(map, "{\"success\":false,\"error\":\"Serialization failure\"}");
     }
 }

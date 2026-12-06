@@ -95,6 +95,7 @@ public class PptModeHandler implements AgentModeHandler {
         String effectivePrompt = buildEffectiveUserPrompt(ctx);
         HarnessRunSpec spec = new HarnessRunSpec(
                 mode(),
+                HarnessRunSpec.DEFAULT_PROFILE,
                 primaryModelSlot(),
                 AgentPromptConstant.PPT_SYSTEM_PROMPT,
                 PPT_MAX_ITERS,

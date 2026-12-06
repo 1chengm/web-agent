@@ -142,7 +142,7 @@ class PptServiceImplTest {
         when(storageProvider.getIfAvailable()).thenReturn(storageManager);
 
         props.getPpt().getImage().setProvider(PlaceholderImageStrategy.CODE);
-        catalogManager = new PptCatalogManager(objectMapper, props);
+        catalogManager = new PptCatalogManager(props);
         catalogManager.init();
         pptDeckManager = new PptDeckManager(pptDeckMapper, artifactMapper);
         imageStrategyExecutor = new PptImageStrategyExecutor(List.of(new PlaceholderImageStrategy()), props);
@@ -164,10 +164,10 @@ class PptServiceImplTest {
                 new ChartBlockRenderStrategy(),
                 new ImageBlockRenderStrategy()));
         PptxExportStrategy exportStrategy = new PoiPptxExportStrategy(blockRenderExecutor);
-        PptLlmClient llmClient = new PptLlmClient(modelFactory, props, objectMapper);
+        PptLlmClient llmClient = new PptLlmClient(modelFactory, props);
         List<PptPipelineProcessor> processors = List.of(
                 new PptOutlineGenerateProcessor(
-                        documentIngestManager, catalogManager, pptDeckManager, llmClient, props, objectMapper),
+                        documentIngestManager, catalogManager, pptDeckManager, llmClient, props),
                 new PptSlidesGenerateProcessor(pptDeckManager, llmClient, props),
                 new PptAgentSlideRewriteProcessor(llmClient),
                 new PptCanvasSlideUpdateProcessor(pptDeckManager),

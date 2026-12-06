@@ -1,6 +1,5 @@
 package com.mcc.webagent.common.util;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.common.enums.PptSlideStatusEnum;
 import com.mcc.webagent.model.dto.PptBlockDTO;
 import com.mcc.webagent.model.dto.PptFlexNodeDTO;
@@ -37,10 +36,10 @@ public final class PptJsonUtils {
      * 解析并规范化 LLM 输出的结构化大纲 JSON。
      */
     public static PptOutlineDTO parseAndNormalizeOutline(
-            ObjectMapper jackson2, String raw, String fallbackTitle, int maxSlides) {
+            String raw, String fallbackTitle, int maxSlides) {
         String json = extractBalancedJsonObject(raw);
         try {
-            PptOutlineDTO outline = jackson2.readValue(json, PptOutlineDTO.class);
+            PptOutlineDTO outline = JsonUtils.fromJson(json, PptOutlineDTO.class);
             if (outline == null) {
                 outline = new PptOutlineDTO();
             }
@@ -76,11 +75,10 @@ public final class PptJsonUtils {
     /**
      * 解析并规范化 LLM 输出的单页幻灯片 JSON。
      */
-    public static PptSlideDTO parseAndNormalizeSlide(
-            ObjectMapper jackson2, String raw, int expectedPageIndex) {
+    public static PptSlideDTO parseAndNormalizeSlide(String raw, int expectedPageIndex) {
         String json = extractBalancedJsonObject(raw);
         try {
-            PptSlideDTO slide = jackson2.readValue(json, PptSlideDTO.class);
+            PptSlideDTO slide = JsonUtils.fromJson(json, PptSlideDTO.class);
             return normalizeSlide(slide, expectedPageIndex);
         } catch (Exception e) {
             throw new IllegalArgumentException("无法解析单页幻灯片 JSON：" + e.getMessage(), e);

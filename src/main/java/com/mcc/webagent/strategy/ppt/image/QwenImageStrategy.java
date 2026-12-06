@@ -1,8 +1,8 @@
 package com.mcc.webagent.strategy.ppt.image;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.common.enums.ModelSlotEnum;
+import com.mcc.webagent.common.util.JsonUtils;
 import com.mcc.webagent.config.ExternalHttpClientConfig;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.model.dto.PptThemeDTO;
@@ -54,7 +54,6 @@ public class QwenImageStrategy implements PptImageStrategy {
 
     private final WebAgentProperties properties;
     private final Environment environment;
-    private final ObjectMapper jackson2;
     private final HttpClient httpClient;
     private final RetryTemplate retryTemplate;
 
@@ -62,20 +61,17 @@ public class QwenImageStrategy implements PptImageStrategy {
     public QwenImageStrategy(
             WebAgentProperties properties,
             Environment environment,
-            @Qualifier("jackson2ObjectMapper") ObjectMapper jackson2,
             @Qualifier("imageGenRetryTemplate") RetryTemplate retryTemplate) {
-        this(properties, environment, jackson2, buildDefaultHttpClient(), retryTemplate);
+        this(properties, environment, buildDefaultHttpClient(), retryTemplate);
     }
 
     QwenImageStrategy(
             WebAgentProperties properties,
             Environment environment,
-            ObjectMapper jackson2,
             HttpClient httpClient,
             RetryTemplate retryTemplate) {
         this.properties = properties;
         this.environment = environment;
-        this.jackson2 = jackson2;
         this.httpClient = httpClient != null ? httpClient : buildDefaultHttpClient();
         this.retryTemplate = retryTemplate != null
                 ? retryTemplate
@@ -212,7 +208,7 @@ public class QwenImageStrategy implements PptImageStrategy {
         root.put("model", model);
         root.put("input", input);
         root.put("parameters", parameters);
-        return jackson2.writeValueAsString(root);
+        return JsonUtils.toJson(root);
     }
 
     Optional<String> extractImageUrl(String responseBody) {
@@ -220,7 +216,7 @@ public class QwenImageStrategy implements PptImageStrategy {
             return Optional.empty();
         }
         try {
-            JsonNode root = jackson2.readTree(responseBody);
+            JsonNode root = JsonUtils.readTree(responseBody);
             JsonNode choices = root.path("output").path("choices");
             if (choices.isArray() && !choices.isEmpty()) {
                 JsonNode content = choices.get(0).path("message").path("content");

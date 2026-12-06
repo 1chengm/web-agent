@@ -1,14 +1,13 @@
 package com.mcc.webagent.manager;
 
 import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mcc.webagent.common.util.JsonUtils;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.model.dto.PptFlexNodeDTO;
 import com.mcc.webagent.model.dto.PptThemeDTO;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 
@@ -34,8 +33,6 @@ public class PptCatalogManager {
     private static final List<String> THEME_IDS = List.of("editorial", "corporate", "minimal", "dark");
     private static final String PRESETS_PATH = "ppt/flex-presets/presets.json";
 
-    @Qualifier("jackson2ObjectMapper")
-    private final ObjectMapper jackson2;
     private final WebAgentProperties properties;
 
     private final Map<String, PptThemeDTO> themesById = new LinkedHashMap<>(8);
@@ -109,7 +106,7 @@ public class PptCatalogManager {
         for (String id : THEME_IDS) {
             String path = "ppt/themes/" + id + ".json";
             try (InputStream in = new ClassPathResource(path).getInputStream()) {
-                PptThemeDTO theme = jackson2.readValue(in, PptThemeDTO.class);
+                PptThemeDTO theme = JsonUtils.fromJson(in, PptThemeDTO.class);
                 if (theme != null && theme.getId() != null) {
                     themesById.put(theme.getId(), theme);
                 }
@@ -122,7 +119,7 @@ public class PptCatalogManager {
 
     private void loadPresets() {
         try (InputStream in = new ClassPathResource(PRESETS_PATH).getInputStream()) {
-            List<FlexPreset> loaded = jackson2.readValue(in, new TypeReference<>() {});
+            List<FlexPreset> loaded = JsonUtils.fromJson(in, new TypeReference<>() {});
             this.presets = loaded != null ? List.copyOf(loaded) : Collections.emptyList();
         } catch (Exception e) {
             log.warn("加载 PPT Flex 预设失败，降级为空列表：{}", e.getMessage());

@@ -2,9 +2,9 @@ package com.mcc.webagent.rpc.http;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.exception.BusinessException;
+import com.mcc.webagent.common.util.JsonUtils;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.model.param.OAuthAuthorizeUrlParam;
 import com.mcc.webagent.model.param.QqTokenExchangeParam;
@@ -51,9 +51,6 @@ public class QqOAuthHttpClient {
     private static final String USER_AGENT = "web-agent-oauth/1.0";
 
     private final WebAgentProperties properties;
-
-    @Qualifier("jackson2ObjectMapper")
-    private final ObjectMapper objectMapper;
 
     @Qualifier("externalHttpClient")
     private final HttpClient httpClient;
@@ -196,7 +193,7 @@ public class QqOAuthHttpClient {
                 log.warn("QQ 互联 get_user_info 返回失败：ret={}, msg={}", ret, msg);
                 throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "获取 QQ 用户资料失败：" + msg);
             }
-            Map<String, Object> parsed = objectMapper.convertValue(
+            Map<String, Object> parsed = JsonUtils.convertValue(
                     root, new TypeReference<LinkedHashMap<String, Object>>() {
                     });
             return parsed != null ? parsed : Collections.emptyMap();
@@ -249,9 +246,9 @@ public class QqOAuthHttpClient {
         }
     }
 
-    private JsonNode parseQqJsonNode(String rawBody) throws Exception {
+    private JsonNode parseQqJsonNode(String rawBody) {
         String payload = unwrapJsonp(rawBody);
-        return objectMapper.readTree(payload);
+        return JsonUtils.readTree(payload);
     }
 
     private static boolean looksLikeJsonOrJsonp(String body) {

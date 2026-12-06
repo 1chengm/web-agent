@@ -55,7 +55,7 @@ class PptLayoutAndJsonUtilsTest {
                 ```
                 希望满足要求！
                 """;
-        PptSlideDTO slide = PptJsonUtils.parseAndNormalizeSlide(objectMapper, messy, 2);
+        PptSlideDTO slide = PptJsonUtils.parseAndNormalizeSlide(messy, 2);
         assertThat(slide.getTitle()).isEqualTo("容错测试");
         assertThat(slide.getBlocks().get(0).getType()).isEqualTo("text");
 
@@ -100,7 +100,7 @@ class PptLayoutAndJsonUtilsTest {
 
         assertThat(PptLayoutUtils.checkOverflow(slide)).isNotEmpty();
 
-        PptCatalogManager catalog = new PptCatalogManager(new ObjectMapper(), new WebAgentProperties());
+        PptCatalogManager catalog = new PptCatalogManager(new WebAgentProperties());
         catalog.init();
         assertThat(catalog.listThemes()).hasSize(4);
         assertThat(catalog.listPresets()).hasSize(12);

@@ -1,10 +1,9 @@
 package com.mcc.webagent.agent.tool;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.channel.util.ChannelContextFormatter;
 import com.mcc.webagent.common.enums.AgentModeEnum;
 import com.mcc.webagent.common.enums.PptSlideStatusEnum;
-import com.mcc.webagent.manager.ChannelTaskEventManager;
+import com.mcc.webagent.common.util.JsonUtils;
 import com.mcc.webagent.manager.ChannelTaskManager;
 import com.mcc.webagent.manager.PptDeckManager;
 import com.mcc.webagent.manager.TurnPersistenceManager;
@@ -24,7 +23,6 @@ import io.agentscope.core.tool.AgentTool;
 import io.agentscope.core.tool.ToolCallParam;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import reactor.core.publisher.Mono;
@@ -62,13 +60,9 @@ public class ChannelTaskInspectTool implements AgentTool {
     private static final int MAX_EVENT_TEXT_CHARS = 800;
 
     private final ChannelTaskManager channelTaskManager;
-    private final ChannelTaskEventManager channelTaskEventManager;
     private final PptDeckManager pptDeckManager;
     private final SiteService siteService;
     private final TurnPersistenceManager turnPersistenceManager;
-
-    @Qualifier("jackson2ObjectMapper")
-    private final ObjectMapper jackson2;
 
     @Override
     public String getName() {
@@ -128,7 +122,7 @@ public class ChannelTaskInspectTool implements AgentTool {
             snapshot.put("updatedAt", task.getUpdatedAt().toString());
         }
 
-        List<ChannelTaskEventPO> events = channelTaskEventManager.listRecentTaskEvents(task.getId(), MAX_TASK_EVENTS);
+        List<ChannelTaskEventPO> events = channelTaskManager.listRecentTaskEvents(task.getId(), MAX_TASK_EVENTS);
         String eventTimeline = ChannelContextFormatter.formatRecentActivityForRouter(events, MAX_EVENT_TEXT_CHARS);
         if (!eventTimeline.isEmpty()) {
             snapshot.put("recentEvents", eventTimeline);
@@ -156,7 +150,7 @@ public class ChannelTaskInspectTool implements AgentTool {
         }
 
         try {
-            return ToolResultBlock.text(jackson2.writeValueAsString(snapshot));
+            return ToolResultBlock.text(JsonUtils.toJson(snapshot));
         } catch (Exception e) {
             log.warn("序列化 inspect_channel_task 结果失败：taskSeq={}, err={}", taskSeq, e.getMessage());
             return ToolResultBlock.text("任务 #" + task.getTaskSeq() + "（" + task.getStatus() + "）：" + task.getLatestSummary());

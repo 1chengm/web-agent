@@ -10,6 +10,10 @@ import com.mcc.webagent.common.enums.ChannelChatScopeEnum;
 import com.mcc.webagent.common.enums.ChannelTypeEnum;
 import com.mcc.webagent.common.enums.ModelSlotEnum;
 import com.mcc.webagent.config.WebAgentProperties;
+import com.mcc.webagent.strategy.chat.ChatSceneExecutor;
+import com.mcc.webagent.strategy.chat.ImDmChatSceneStrategy;
+import com.mcc.webagent.strategy.chat.ImGroupChatSceneStrategy;
+import com.mcc.webagent.strategy.chat.WebChatSceneStrategy;
 import io.agentscope.core.model.Model;
 import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.harness.agent.DistributedStore;
@@ -21,6 +25,7 @@ import org.mockito.Mockito;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -55,17 +60,14 @@ class HarnessAgentExecutorMemoryIsolationTest {
         assertTrue(groupCtx.disableLongTermMemory());
         assertEquals("[发言人: 群友#a3f9] 你好", groupCtx.buildPrefixedUserContent());
         assertEquals("你好", groupCtx.userContent());
-        assertEquals(
-                new HarnessAgentExecutor.AgentCacheKey(AgentModeEnum.CHAT, false),
-                HarnessAgentExecutor.AgentCacheKey.of(AgentModeEnum.CHAT, true));
-        assertEquals(
-                new HarnessAgentExecutor.AgentCacheKey(AgentModeEnum.CHAT, true),
-                HarnessAgentExecutor.AgentCacheKey.of(AgentModeEnum.CHAT, false));
-
-        // 三元组缓存键严格隔离 Web Chat / IM DM Chat / IM Group Chat，杜绝跨渠道复用提示词与 Toolkit
-        HarnessAgentExecutor.AgentCacheKey webChatKey = HarnessAgentExecutor.AgentCacheKey.of(AgentModeEnum.CHAT, false, false);
-        HarnessAgentExecutor.AgentCacheKey imDmChatKey = HarnessAgentExecutor.AgentCacheKey.of(AgentModeEnum.CHAT, false, true);
-        HarnessAgentExecutor.AgentCacheKey imGroupChatKey = HarnessAgentExecutor.AgentCacheKey.of(AgentModeEnum.CHAT, true, true);
+        // 基于 (mode, profileKey, memoryEnabled) 的缓存键严格隔离 Web Chat / IM DM Chat / IM Group Chat
+        HarnessRunSpec webSpec = HarnessRunSpec.simple(AgentModeEnum.CHAT, "web", ModelSlotEnum.CHAT, "sys", 12, "hi");
+        HarnessRunSpec imDmSpec = HarnessRunSpec.simple(AgentModeEnum.CHAT, "im-dm", ModelSlotEnum.CHAT, "sys", 12, "hi");
+        HarnessRunSpec imGroupSpec = HarnessRunSpec.simple(AgentModeEnum.CHAT, "im-group", ModelSlotEnum.CHAT, "sys", 12, "hi");
+        HarnessAgentExecutor.AgentCacheKey webChatKey = HarnessAgentExecutor.AgentCacheKey.from(webSpec, true);
+        HarnessAgentExecutor.AgentCacheKey imDmChatKey = HarnessAgentExecutor.AgentCacheKey.from(imDmSpec, true);
+        HarnessAgentExecutor.AgentCacheKey imGroupChatKey = HarnessAgentExecutor.AgentCacheKey.from(imGroupSpec, false);
+        assertEquals(new HarnessAgentExecutor.AgentCacheKey(AgentModeEnum.CHAT, "web", true), webChatKey);
         assertNotEquals(webChatKey, imDmChatKey);
         assertNotEquals(imDmChatKey, imGroupChatKey);
         assertNotEquals(webChatKey, imGroupChatKey);
@@ -123,7 +125,11 @@ class HarnessAgentExecutorMemoryIsolationTest {
     void shouldSwitchToGroupSystemPromptWithoutMemoryToolsInChatModeHandler() {
         HarnessAgentExecutor executor = Mockito.mock(HarnessAgentExecutor.class);
         ChannelTaskInspectTool inspectTool = Mockito.mock(ChannelTaskInspectTool.class);
-        ChatModeHandler handler = new ChatModeHandler(executor, inspectTool);
+        ChatSceneExecutor sceneExecutor = new ChatSceneExecutor(List.of(
+                new ImGroupChatSceneStrategy(inspectTool),
+                new ImDmChatSceneStrategy(inspectTool),
+                new WebChatSceneStrategy()));
+        ChatModeHandler handler = new ChatModeHandler(executor, sceneExecutor);
 
         TurnExecutionContext groupCtx = new TurnExecutionContext(
                 900L, 99L, 1001L, "chat-99", AgentModeEnum.CHAT, null,

@@ -37,7 +37,7 @@ class VisualSelectionServiceImplTest {
         siteCodeService = Mockito.mock(SiteCodeService.class);
         siteService = Mockito.mock(SiteService.class);
         pptService = Mockito.mock(PptService.class);
-        manager = new VisualSelectionServiceImpl(siteCodeService, siteService, pptService, new ObjectMapper());
+        manager = new VisualSelectionServiceImpl(siteCodeService, siteService, pptService);
     }
 
     @Test

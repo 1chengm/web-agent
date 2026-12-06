@@ -1,9 +1,9 @@
 package com.mcc.webagent.channel.gateway;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.common.enums.ChannelChatScopeEnum;
 import com.mcc.webagent.common.enums.ChannelTypeEnum;
+import com.mcc.webagent.common.util.JsonUtils;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.model.dto.ChannelInboundMessageDTO;
 import com.mcc.webagent.rpc.http.QqBotHttpClient;
@@ -64,9 +64,6 @@ public class QqWsGateway extends AbstractChannelWsGateway {
 
     @Qualifier("externalOkHttpClient")
     private final OkHttpClient okHttpClient;
-
-    @Qualifier("jackson2ObjectMapper")
-    private final ObjectMapper objectMapper;
 
     @Qualifier("channelExecutor")
     private final ExecutorService channelExecutor;
@@ -138,7 +135,7 @@ public class QqWsGateway extends AbstractChannelWsGateway {
             return;
         }
         try {
-            JsonNode root = objectMapper.readTree(text);
+            JsonNode root = JsonUtils.readTree(text);
             int op = root.path("op").asInt(-1);
             if (root.has("s") && !root.get("s").isNull()) {
                 this.lastSeq = root.get("s").asLong();
@@ -207,7 +204,7 @@ public class QqWsGateway extends AbstractChannelWsGateway {
             Map<String, Object> frame = new LinkedHashMap<>(2);
             frame.put("op", op);
             frame.put("d", data);
-            ws.send(objectMapper.writeValueAsString(frame));
+            ws.send(JsonUtils.toJson(frame));
         } catch (Throwable t) {
             logger.warn("发送 QQ Gateway op={} 帧失败：{}", op, t.getMessage());
         }

@@ -53,7 +53,7 @@ class TurnEventServiceImplTest {
         WebAgentProperties props = new WebAgentProperties();
         props.getTurn().setDeltaCoalesceMs(80L);
 
-        service = new TurnEventServiceImpl(props, provider, new ObjectMapper(), scheduler);
+        service = new TurnEventServiceImpl(props, provider, scheduler);
     }
 
     @AfterEach

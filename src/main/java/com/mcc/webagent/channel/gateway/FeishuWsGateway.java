@@ -1,7 +1,6 @@
 package com.mcc.webagent.channel.gateway;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lark.oapi.event.EventDispatcher;
 import com.lark.oapi.service.im.ImService;
 import com.lark.oapi.service.im.v1.model.EventMessage;
@@ -11,6 +10,7 @@ import com.lark.oapi.service.im.v1.model.P2MessageReceiveV1;
 import com.lark.oapi.service.im.v1.model.UserId;
 import com.mcc.webagent.common.enums.ChannelChatScopeEnum;
 import com.mcc.webagent.common.enums.ChannelTypeEnum;
+import com.mcc.webagent.common.util.JsonUtils;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.model.dto.ChannelInboundMessageDTO;
 import com.mcc.webagent.rpc.http.FeishuBotHttpClient;
@@ -38,9 +38,6 @@ public class FeishuWsGateway extends AbstractChannelWsGateway {
     private final WebAgentProperties properties;
     private final FeishuBotHttpClient feishuBotHttpClient;
     private final ChannelIngressService channelIngressService;
-
-    @Qualifier("jackson2ObjectMapper")
-    private final ObjectMapper objectMapper;
 
     @Qualifier("channelExecutor")
     private final ExecutorService channelExecutor;
@@ -176,7 +173,7 @@ public class FeishuWsGateway extends AbstractChannelWsGateway {
             return "";
         }
         try {
-            JsonNode root = objectMapper.readTree(rawContentJson);
+            JsonNode root = JsonUtils.readTree(rawContentJson);
             return root != null && root.has("text") ? root.path("text").asText("") : "";
         } catch (Exception e) {
             return rawContentJson.trim();

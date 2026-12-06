@@ -76,6 +76,7 @@ public class WebAppModeHandler implements AgentModeHandler {
         String effectivePrompt = buildEffectiveUserPrompt(ctx, selectedElementsContext);
         HarnessRunSpec spec = new HarnessRunSpec(
                 mode(),
+                HarnessRunSpec.DEFAULT_PROFILE,
                 primaryModelSlot(),
                 AgentPromptConstant.WEB_APP_SYSTEM_PROMPT,
                 WEB_APP_MAX_ITERS,

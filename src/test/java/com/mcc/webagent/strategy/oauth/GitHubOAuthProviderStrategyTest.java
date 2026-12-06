@@ -53,7 +53,7 @@ class GitHubOAuthProviderStrategyTest {
         retryTemplate = ExternalHttpClientConfig.buildRetryTemplate(
                 "test-github", 2L, Duration.ofMillis(1), 1.0, Duration.ZERO, Duration.ofMillis(5));
 
-        GitHubOAuthHttpClient gitHubHttpClient = new GitHubOAuthHttpClient(properties, objectMapper, httpClient, retryTemplate);
+        GitHubOAuthHttpClient gitHubHttpClient = new GitHubOAuthHttpClient(properties, httpClient, retryTemplate);
         strategy = new GitHubOAuthProviderStrategy(properties, gitHubHttpClient);
     }
 

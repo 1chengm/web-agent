@@ -52,7 +52,7 @@ class FeishuWsGatewayTest {
             return null;
         }).when(channelExecutor).submit(any(Runnable.class));
 
-        gateway = new FeishuWsGateway(properties, httpClient, ingressService, objectMapper, channelExecutor);
+        gateway = new FeishuWsGateway(properties, httpClient, ingressService, channelExecutor);
         gateway.cachedBotOpenId = "ou_bot";
     }
 

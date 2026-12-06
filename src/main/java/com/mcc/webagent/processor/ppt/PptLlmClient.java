@@ -1,10 +1,10 @@
 package com.mcc.webagent.processor.ppt;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.agent.event.AgentEventMapper;
 import com.mcc.webagent.agent.model.ModelFactory;
 import com.mcc.webagent.common.enums.ModelSlotEnum;
 import com.mcc.webagent.common.enums.PptSlideStatusEnum;
+import com.mcc.webagent.common.util.JsonUtils;
 import com.mcc.webagent.common.util.PptJsonUtils;
 import com.mcc.webagent.common.util.PptLayoutUtils;
 import com.mcc.webagent.common.util.PptPromptUtils;
@@ -23,7 +23,6 @@ import io.agentscope.core.model.GenerateOptions;
 import io.agentscope.core.model.Model;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
 import java.util.Collections;
@@ -49,8 +48,6 @@ public class PptLlmClient {
 
     private final ModelFactory modelFactory;
     private final WebAgentProperties properties;
-    @Qualifier("jackson2ObjectMapper")
-    private final ObjectMapper jackson2;
 
     /**
      * 通过 AgentScope {@link Model#stream} 流式聚合结构化 JSON 输出，并线程安全累加 {@link ChatUsage}。
@@ -126,7 +123,7 @@ public class PptLlmClient {
                         ? userPrompt
                         : PptPromptUtils.buildSlideRepairPrompt(item, lastRaw, lastIssues);
                 lastRaw = invokeStructuredModel(ModelSlotEnum.PPT, sysPrompt, prompt, eventMapper);
-                PptSlideDTO slide = PptJsonUtils.parseAndNormalizeSlide(jackson2, lastRaw, item.getPageIndex());
+                PptSlideDTO slide = PptJsonUtils.parseAndNormalizeSlide(lastRaw, item.getPageIndex());
                 lastIssues = PptLayoutUtils.checkOverflow(slide);
                 if (lastIssues.isEmpty()) {
                     slide.setStatus(PptSlideStatusEnum.READY.getCode());
@@ -155,12 +152,7 @@ public class PptLlmClient {
 
         int maxRepairs = Math.max(0, properties.getPpt().getMaxSlideRepairAttempts());
         String sysPrompt = PptPromptUtils.buildSlideSystemPrompt();
-        String existingJson;
-        try {
-            existingJson = jackson2.writeValueAsString(existingSlide);
-        } catch (Exception e) {
-            existingJson = "{}";
-        }
+        String existingJson = JsonUtils.toJsonOrFallback(existingSlide, "{}");
         String basePrompt = PptPromptUtils.buildSlideRewriteUserPrompt(
                 deck, existingSlide, existingJson, outlineItem, theme, instruction);
 
@@ -172,7 +164,7 @@ public class PptLlmClient {
                         ? basePrompt
                         : PptPromptUtils.buildSlideRepairPrompt(outlineItem, lastRaw, lastIssues);
                 lastRaw = invokeStructuredModel(ModelSlotEnum.PPT, sysPrompt, prompt, eventMapper);
-                PptSlideDTO slide = PptJsonUtils.parseAndNormalizeSlide(jackson2, lastRaw, existingSlide.getPageIndex());
+                PptSlideDTO slide = PptJsonUtils.parseAndNormalizeSlide(lastRaw, existingSlide.getPageIndex());
                 lastIssues = PptLayoutUtils.checkOverflow(slide);
                 if (lastIssues.isEmpty()) {
                     clearStaleImageUrlsOnEdit(existingSlide, slide, instruction);

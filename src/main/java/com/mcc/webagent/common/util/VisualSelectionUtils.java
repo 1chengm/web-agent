@@ -1,7 +1,6 @@
 package com.mcc.webagent.common.util;
 
 import lombok.extern.slf4j.Slf4j;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.common.enums.MessageBlockTypeEnum;
 import com.mcc.webagent.model.dto.VisualSelectionDTO;
 
@@ -133,8 +132,7 @@ public final class VisualSelectionUtils {
      * 从历史用户消息的 {@code blocks} 中无损提取 {@code selection} 块并还原为 {@link VisualSelectionDTO} 列表
      * （供 {@code editLastTurn} 自动继承原选中元素）。
      */
-    public static List<VisualSelectionDTO> fromMessageBlocks(
-            ObjectMapper jackson2, List<Map<String, Object>> blocks) {
+    public static List<VisualSelectionDTO> fromMessageBlocks(List<Map<String, Object>> blocks) {
         if (blocks == null || blocks.isEmpty()) {
             return Collections.emptyList();
         }
@@ -150,9 +148,9 @@ public final class VisualSelectionUtils {
             for (Object rawItem : list) {
                 if (rawItem instanceof VisualSelectionDTO dto) {
                     restored.add(dto);
-                } else if (rawItem instanceof Map<?, ?> map && jackson2 != null) {
+                } else if (rawItem instanceof Map<?, ?> map) {
                     try {
-                        VisualSelectionDTO dto = jackson2.convertValue(map, VisualSelectionDTO.class);
+                        VisualSelectionDTO dto = JsonUtils.convertValue(map, VisualSelectionDTO.class);
                         if (dto != null) {
                             restored.add(dto);
                         }

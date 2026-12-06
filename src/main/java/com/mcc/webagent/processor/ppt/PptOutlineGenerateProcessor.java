@@ -1,6 +1,5 @@
 package com.mcc.webagent.processor.ppt;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.agent.event.PptEventEmitter;
 import com.mcc.webagent.common.enums.ModelSlotEnum;
 import com.mcc.webagent.common.util.PptJsonUtils;
@@ -13,7 +12,6 @@ import com.mcc.webagent.model.dto.PptOutlineDTO;
 import com.mcc.webagent.model.dto.PptSourceSectionDTO;
 import com.mcc.webagent.model.po.PptDeckPO;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
 import java.util.Collections;
@@ -39,8 +37,6 @@ public class PptOutlineGenerateProcessor implements PptPipelineProcessor {
     private final PptDeckManager pptDeckManager;
     private final PptLlmClient pptLlmClient;
     private final WebAgentProperties properties;
-    @Qualifier("jackson2ObjectMapper")
-    private final ObjectMapper jackson2;
 
     @Override
     public String[] type() {
@@ -82,7 +78,7 @@ public class PptOutlineGenerateProcessor implements PptPipelineProcessor {
         String rawJson = pptLlmClient.invokeStructuredModel(
                 ModelSlotEnum.PPT, sysPrompt, userPrompt, context.getEventMapper());
         PptOutlineDTO outline = PptJsonUtils.parseAndNormalizeOutline(
-                jackson2, rawJson, context.getTopic().trim(), maxSlides);
+                rawJson, context.getTopic().trim(), maxSlides);
 
         PptDeckPO persisted = pptDeckManager.upsertOutlineDeck(
                 context.getUserId(),

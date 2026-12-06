@@ -2,7 +2,6 @@ package com.mcc.webagent.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.common.constant.ChatConstant;
 import com.mcc.webagent.common.constant.RedisKeyConstant;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
@@ -12,6 +11,7 @@ import com.mcc.webagent.common.enums.OAuthProviderEnum;
 import com.mcc.webagent.common.enums.UserStatusEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.common.util.BeanCopyUtils;
+import com.mcc.webagent.common.util.JsonUtils;
 import com.mcc.webagent.common.util.JwtUtils;
 import com.mcc.webagent.common.util.UserValidationUtils;
 import com.mcc.webagent.config.WebAgentProperties;
@@ -38,7 +38,6 @@ import com.mcc.webagent.strategy.oauth.OAuthProviderStrategy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -89,9 +88,6 @@ public class OAuthServiceImpl implements OAuthService {
     private final JwtUtils jwtUtils;
     private final WebAgentProperties properties;
     private final ObjectProvider<StringRedisTemplate> redisTemplateProvider;
-
-    @Qualifier("jackson2ObjectMapper")
-    private final ObjectMapper objectMapper;
 
     @Override
     public OAuthAuthorizeVO createLoginAuthorizeUrl(String provider, String rawRedirect) {
@@ -391,7 +387,7 @@ public class OAuthServiceImpl implements OAuthService {
         int ttlSeconds = Math.max(60, properties.getOauth().getStateTtlSeconds());
         String key = RedisKeyConstant.buildOAuthStateKey(state);
         try {
-            redis.opsForValue().set(key, objectMapper.writeValueAsString(payload), Duration.ofSeconds(ttlSeconds));
+            redis.opsForValue().set(key, JsonUtils.toJson(payload), Duration.ofSeconds(ttlSeconds));
         } catch (Exception e) {
             log.error("序列化或保存 OAuth state 失败：{}", e.getMessage());
             throw BusinessException.of(ErrorCodeEnum.SYSTEM_ERROR, "生成授权状态失败");
@@ -405,7 +401,7 @@ public class OAuthServiceImpl implements OAuthService {
             return null;
         }
         try {
-            return objectMapper.readValue(json, OAuthStateDTO.class);
+            return JsonUtils.fromJson(json, OAuthStateDTO.class);
         } catch (Exception e) {
             log.warn("反序列化 OAuth state 失败：{}", e.getMessage());
             return null;

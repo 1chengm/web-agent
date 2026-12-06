@@ -128,7 +128,7 @@ class OAuthServiceImplTest {
 
         service = new OAuthServiceImpl(
                 executor, accountManager, identityMapper,
-                avatarHttpClient, fileStorageService, jwtUtils, props, redisProvider, objectMapper);
+                avatarHttpClient, fileStorageService, jwtUtils, props, redisProvider);
     }
 
     @Test

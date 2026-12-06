@@ -1,11 +1,11 @@
 package com.mcc.webagent.rpc.http;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.common.enums.ChannelChatScopeEnum;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.common.util.ExpiringCache;
+import com.mcc.webagent.common.util.JsonUtils;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.model.param.QqSendMessageParam;
 import com.mcc.webagent.model.param.QqUploadMediaParam;
@@ -68,9 +68,6 @@ public class QqBotHttpClient {
     @Qualifier("externalHttpClient")
     private final HttpClient httpClient;
 
-    @Qualifier("jackson2ObjectMapper")
-    private final ObjectMapper objectMapper;
-
     @Qualifier("externalHttpRetryTemplate")
     private final RetryTemplate retryTemplate;
 
@@ -119,7 +116,7 @@ public class QqBotHttpClient {
                         .header("Content-Type", "application/json")
                         .header("Accept", "application/json")
                         .POST(HttpRequest.BodyPublishers.ofString(
-                                objectMapper.writeValueAsString(payload), StandardCharsets.UTF_8))
+                                JsonUtils.toJson(payload), StandardCharsets.UTF_8))
                         .build();
 
                 HttpResponse<String> response = sendWithRetry("qq-bot-access-token", request);
@@ -128,7 +125,7 @@ public class QqBotHttpClient {
                     throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "获取 QQ Bot 访问令牌失败");
                 }
 
-                JsonNode root = objectMapper.readTree(response.body());
+                JsonNode root = JsonUtils.readTree(response.body());
                 String token = root.path("access_token").asText("").trim();
                 if (!StringUtils.hasText(token)) {
                     log.warn("QQ getAppAccessToken 未返回有效 access_token：body={}", response.body());
@@ -170,7 +167,7 @@ public class QqBotHttpClient {
                 log.warn("调用 QQ GET /gateway 返回非 2xx：status={}, body={}", response.statusCode(), response.body());
                 throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "获取 QQ Gateway 地址失败");
             }
-            JsonNode root = objectMapper.readTree(response.body());
+            JsonNode root = JsonUtils.readTree(response.body());
             String wsUrl = root.path("url").asText("").trim();
             if (!StringUtils.hasText(wsUrl)) {
                 throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "QQ Gateway 响应缺少 url");
@@ -344,7 +341,7 @@ public class QqBotHttpClient {
 
     private JsonNode postAuthorizedJson(String url, Map<String, Object> body, String errPrefix) {
         try {
-            String json = objectMapper.writeValueAsString(body);
+            String json = JsonUtils.toJson(body);
             String token = getAppAccessToken();
             HttpResponse<String> response = sendAuthorizedPost(url, token, json);
             if (response.statusCode() == 401) {
@@ -358,9 +355,9 @@ public class QqBotHttpClient {
                 throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, errPrefix + "（HTTP " + response.statusCode() + "）");
             }
             if (!StringUtils.hasText(response.body())) {
-                return objectMapper.createObjectNode();
+                return JsonUtils.createObjectNode();
             }
-            return objectMapper.readTree(response.body());
+            return JsonUtils.readTree(response.body());
         } catch (BusinessException e) {
             throw e;
         } catch (InterruptedException ie) {

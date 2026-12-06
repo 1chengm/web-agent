@@ -1,6 +1,6 @@
 package com.mcc.webagent.service.impl;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mcc.webagent.common.util.JsonUtils;
 import com.mcc.webagent.common.util.VisualSelectionUtils;
 import com.mcc.webagent.model.dto.PptBlockDTO;
 import com.mcc.webagent.model.dto.PptSlideDTO;
@@ -15,7 +15,6 @@ import com.mcc.webagent.service.SiteService;
 import com.mcc.webagent.service.VisualSelectionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -45,8 +44,6 @@ public class VisualSelectionServiceImpl implements VisualSelectionService {
     private final SiteCodeService siteCodeService;
     private final SiteService siteService;
     private final PptService pptService;
-    @Qualifier("jackson2ObjectMapper")
-    private final ObjectMapper jackson2;
 
     @Override
     public List<VisualSelectionDTO> sanitize(List<VisualSelectionDTO> raw) {
@@ -60,7 +57,7 @@ public class VisualSelectionServiceImpl implements VisualSelectionService {
 
     @Override
     public List<VisualSelectionDTO> fromMessageBlocks(List<Map<String, Object>> blocks) {
-        return VisualSelectionUtils.fromMessageBlocks(jackson2, blocks);
+        return VisualSelectionUtils.fromMessageBlocks(blocks);
     }
 
     @Override
@@ -294,14 +291,7 @@ public class VisualSelectionServiceImpl implements VisualSelectionService {
     }
 
     private String toJsonSilently(Object obj) {
-        if (obj == null || jackson2 == null) {
-            return null;
-        }
-        try {
-            return jackson2.writeValueAsString(obj);
-        } catch (Exception e) {
-            return null;
-        }
+        return obj != null ? JsonUtils.toJsonOrFallback(obj, null) : null;
     }
 
     private static PptSlideDTO findSlide(List<PptSlideDTO> slides, int pageIndex) {

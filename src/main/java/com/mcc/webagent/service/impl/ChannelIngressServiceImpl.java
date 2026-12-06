@@ -18,7 +18,6 @@ import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.common.util.ExpiringCache;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.manager.ChannelBindingManager;
-import com.mcc.webagent.manager.ChannelTaskEventManager;
 import com.mcc.webagent.manager.ChannelTaskManager;
 import com.mcc.webagent.manager.TurnPersistenceManager;
 import com.mcc.webagent.manager.UserAccountManager;
@@ -106,7 +105,6 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
     private final ChannelBindService channelBindService;
     private final ChannelBindingManager channelBindingManager;
     private final ChannelTaskManager channelTaskManager;
-    private final ChannelTaskEventManager channelTaskEventManager;
     private final UserAccountManager userAccountManager;
     private final ConversationService conversationService;
     private final TurnService turnService;
@@ -514,10 +512,8 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
                 .latestSummary(initialSummary)
                 .lastTrunkMsgId(lastTrunkMsgId)
                 .build());
-        if (channelTaskEventManager != null) {
-            channelTaskEventManager.insertEventForTask(
-                    task, ChannelTaskEventTypeEnum.STARTED, ctx.senderLabelForTurn(), initialSummary);
-        }
+        channelTaskManager.insertEventForTask(
+                task, ChannelTaskEventTypeEnum.STARTED, ctx.senderLabelForTurn(), initialSummary);
 
         String combinedPrefix = combinePromptPrefix(trunkContextPrefix, ctx.speakerPromptPrefix());
         submitAndAck(ctx, task, branchConv, userPrompt, combinedPrefix, true, false);
@@ -553,10 +549,8 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
                 .latestSummary(continueSummary)
                 .lastTrunkMsgId(latestTrunkMsgId)
                 .build());
-        if (channelTaskEventManager != null) {
-            channelTaskEventManager.insertEventForTask(
-                    task, ChannelTaskEventTypeEnum.CONTINUED, ctx.senderLabelForTurn(), continueSummary);
-        }
+        channelTaskManager.insertEventForTask(
+                task, ChannelTaskEventTypeEnum.CONTINUED, ctx.senderLabelForTurn(), continueSummary);
 
         String combinedPrefix = combinePromptPrefix(deltaPrefix, ctx.speakerPromptPrefix());
         submitAndAck(ctx, task, branchConv, userPrompt, combinedPrefix, true, true);
@@ -751,10 +745,8 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
                     .status(ChannelTaskStatusEnum.STOPPED.getCode())
                     .latestSummary("已手动停止任务")
                     .build());
-            if (channelTaskEventManager != null) {
-                channelTaskEventManager.insertEventForTask(
-                        targetTask, ChannelTaskEventTypeEnum.STOPPED, ctx.senderLabelForTurn(), "已手动停止任务");
-            }
+            channelTaskManager.insertEventForTask(
+                    targetTask, ChannelTaskEventTypeEnum.STOPPED, ctx.senderLabelForTurn(), "已手动停止任务");
         }
         String title = ChannelTaskDeliveryHelper.resolveTaskDisplayTitle(targetTask, null, "未命名任务");
         log.info("IM 手动停止任务处理完成：channel={}, taskSeq={}, convId={}, stoppedActive={}, wasRunning={}",
@@ -1000,7 +992,7 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
 
     private List<ChannelTaskEventPO> loadRecentWindowEvents(
             ChannelTaskWindowParam window, List<ChannelTaskPO> recentTasks) {
-        if (channelTaskEventManager == null || recentTasks == null || recentTasks.isEmpty()) {
+        if (recentTasks == null || recentTasks.isEmpty()) {
             return List.of();
         }
         List<Long> taskIds = recentTasks.stream()
@@ -1010,7 +1002,7 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
         if (taskIds.isEmpty()) {
             return List.of();
         }
-        return channelTaskEventManager.listRecentWindowEvents(window, taskIds, MAX_RECENT_ACTIVITY_EVENTS);
+        return channelTaskManager.listRecentWindowEvents(window, taskIds, MAX_RECENT_ACTIVITY_EVENTS);
     }
 
     private static String compactInstruction(String rawInstruction) {

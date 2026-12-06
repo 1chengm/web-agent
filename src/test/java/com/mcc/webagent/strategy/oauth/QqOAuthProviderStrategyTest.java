@@ -53,7 +53,7 @@ class QqOAuthProviderStrategyTest {
         httpClient = mock(HttpClient.class);
         RetryTemplate retryTemplate = ExternalHttpClientConfig.buildRetryTemplate(
                 "test-qq-oauth", 2L, Duration.ofMillis(1), 1.0, Duration.ZERO, Duration.ofMillis(5));
-        QqOAuthHttpClient qqHttpClient = new QqOAuthHttpClient(properties, objectMapper, httpClient, retryTemplate);
+        QqOAuthHttpClient qqHttpClient = new QqOAuthHttpClient(properties, httpClient, retryTemplate);
         strategy = new QqOAuthProviderStrategy(properties, qqHttpClient);
     }
 

@@ -3,30 +3,37 @@ package com.mcc.webagent.manager;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.mcc.webagent.common.enums.AgentModeEnum;
+import com.mcc.webagent.common.enums.ChannelTaskEventTypeEnum;
 import com.mcc.webagent.common.enums.ChannelTaskStatusEnum;
 import com.mcc.webagent.common.util.BeanCopyUtils;
+import com.mcc.webagent.mapper.ChannelTaskEventMapper;
 import com.mcc.webagent.mapper.ChannelTaskMapper;
 import com.mcc.webagent.model.param.ChannelTaskCreateParam;
+import com.mcc.webagent.model.param.ChannelTaskEventCreateParam;
 import com.mcc.webagent.model.param.ChannelTaskUpdateParam;
 import com.mcc.webagent.model.param.ChannelTaskWindowParam;
+import com.mcc.webagent.model.po.ChannelTaskEventPO;
 import com.mcc.webagent.model.po.ChannelTaskPO;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
 /**
- * IM 窗口轻量任务账本（{@code channel_task}）数据聚合 Manager：
- * 负责窗口内自增短编号 {@code task_seq} 分配（并发唯一键冲突自动重试）、近期活跃任务检索、
- * 里程碑进度回填及批量归档，严格遵守单向分层（严禁依赖 Service）。
+ * IM 窗口轻量任务账本（{@code channel_task} + {@code channel_task_event}）聚合 Manager：
+ * 组合多 DAO 完成窗口内自增短编号 {@code task_seq} 分配（并发唯一键冲突自动重试）、近期活跃任务检索、
+ * 里程碑进度回填、批量归档以及控制面活动事件写入与时间线查询，严格遵守单向分层（严禁依赖 Service）。
  *
  * @author web-agent
  * @since 2026-12-05
  */
+@Slf4j
 @Component
 @RequiredArgsConstructor
 public class ChannelTaskManager {
@@ -34,11 +41,15 @@ public class ChannelTaskManager {
     private static final int MAX_SEQ_RETRY_ATTEMPTS = 3;
     private static final int DEFAULT_TASK_LIST_LIMIT = 5;
     private static final int MAX_TASK_LIST_LIMIT = 50;
+    private static final int DEFAULT_WINDOW_EVENT_LIMIT = 8;
+    private static final int MAX_EVENT_LIMIT = 30;
     private static final int MAX_TITLE_LENGTH = 200;
     private static final int MAX_CREATOR_LABEL_LENGTH = 64;
+    private static final int MAX_EVENT_SUMMARY_LENGTH = 240;
     private static final String DEFAULT_TASK_TITLE = "未命名任务";
 
     private final ChannelTaskMapper taskMapper;
+    private final ChannelTaskEventMapper eventMapper;
 
     /**
      * 在指定聊天窗口下创建新任务卡，自动分配递增 {@code task_seq}（并发唯一键冲突时重新查询并最多重试 3 次）。
@@ -187,6 +198,126 @@ public class ChannelTaskManager {
                 .eq(ChannelTaskPO::getArchived, Boolean.FALSE)
                 .set(ChannelTaskPO::getArchived, Boolean.TRUE)
                 .set(ChannelTaskPO::getUpdatedAt, OffsetDateTime.now()));
+    }
+
+    /**
+     * 写入一条只追加的任务控制面活动事件；异常内部捕获打告警，确保绝不阻断 IM 主流程或交付回调。
+     */
+    public void insertEvent(ChannelTaskEventCreateParam param) {
+        if (param == null
+                || !StringUtils.hasText(param.getChannelType())
+                || !StringUtils.hasText(param.getChatScope())
+                || !StringUtils.hasText(param.getExternalChatId())
+                || param.getTaskId() == null
+                || param.getTaskSeq() == null
+                || param.getEventType() == null
+                || !StringUtils.hasText(param.getSummary())) {
+            return;
+        }
+        try {
+            ChannelTaskEventPO po = BeanCopyUtils.copy(param, ChannelTaskEventPO::new);
+            po.setChannelType(param.getChannelType().trim());
+            po.setAppId(normalizeKeyPart(param.getAppId()));
+            po.setChatScope(param.getChatScope().trim());
+            po.setExternalChatId(param.getExternalChatId().trim());
+            po.setMode(normalizeKeyPart(param.getMode()));
+            po.setEventType(param.getEventType().getCode());
+            po.setActorLabel(truncateWithEllipsis(normalizeSingleLine(param.getActorLabel()), MAX_CREATOR_LABEL_LENGTH));
+            po.setSummary(truncateWithEllipsis(normalizeSingleLine(param.getSummary()), MAX_EVENT_SUMMARY_LENGTH));
+            eventMapper.insert(po);
+        } catch (Exception e) {
+            log.warn("写入 channel_task_event 失败（已忽略不影响主流程）：taskId={}, seq={}, type={}, err={}",
+                    param.getTaskId(), param.getTaskSeq(), param.getEventType(), e.getMessage());
+        }
+    }
+
+    /**
+     * 便捷方法：直接基于既有 {@link ChannelTaskPO} 构造并写入一条任务控制面事件。
+     */
+    public void insertEventForTask(
+            ChannelTaskPO task,
+            ChannelTaskEventTypeEnum eventType,
+            String actorLabel,
+            String summary) {
+        if (task == null || task.getId() == null || task.getTaskSeq() == null || eventType == null) {
+            return;
+        }
+        insertEvent(ChannelTaskEventCreateParam.builder()
+                .channelType(task.getChannelType())
+                .appId(task.getAppId())
+                .chatScope(task.getChatScope())
+                .externalChatId(task.getExternalChatId())
+                .taskId(task.getId())
+                .taskSeq(task.getTaskSeq())
+                .mode(task.getMode())
+                .eventType(eventType)
+                .actorLabel(actorLabel)
+                .summary(summary)
+                .build());
+    }
+
+    /**
+     * 查询当前聊天窗口下近期跨分支活动时间线（按时间正序返回，仅保留未归档任务事件）。
+     */
+    public List<ChannelTaskEventPO> listRecentWindowEvents(
+            ChannelTaskWindowParam window,
+            List<Long> activeTaskIds,
+            int limit) {
+        if (!isValidWindow(window) || activeTaskIds == null || activeTaskIds.isEmpty()) {
+            return Collections.emptyList();
+        }
+        int safeLimit = limit <= 0 ? DEFAULT_WINDOW_EVENT_LIMIT : Math.min(limit, MAX_EVENT_LIMIT);
+        List<ChannelTaskEventPO> rows = eventMapper.selectList(
+                new LambdaQueryWrapper<ChannelTaskEventPO>()
+                        .eq(ChannelTaskEventPO::getChannelType, window.getChannelType().trim())
+                        .eq(ChannelTaskEventPO::getAppId, normalizeKeyPart(window.getAppId()))
+                        .eq(ChannelTaskEventPO::getChatScope, window.getChatScope().trim())
+                        .eq(ChannelTaskEventPO::getExternalChatId, window.getExternalChatId().trim())
+                        .in(ChannelTaskEventPO::getTaskId, activeTaskIds)
+                        .orderByDesc(ChannelTaskEventPO::getCreatedAt)
+                        .orderByDesc(ChannelTaskEventPO::getId)
+                        .last("LIMIT " + safeLimit));
+        return reverseChronological(rows);
+    }
+
+    /**
+     * 查询指定任务卡的近期事件轨迹（按时间正序返回，供 L2 只读观测工具消费）。
+     */
+    public List<ChannelTaskEventPO> listRecentTaskEvents(Long taskId, int limit) {
+        if (taskId == null || taskId <= 0L) {
+            return Collections.emptyList();
+        }
+        int safeLimit = limit <= 0 ? DEFAULT_WINDOW_EVENT_LIMIT : Math.min(limit, MAX_EVENT_LIMIT);
+        List<ChannelTaskEventPO> rows = eventMapper.selectList(
+                new LambdaQueryWrapper<ChannelTaskEventPO>()
+                        .eq(ChannelTaskEventPO::getTaskId, taskId)
+                        .orderByDesc(ChannelTaskEventPO::getCreatedAt)
+                        .orderByDesc(ChannelTaskEventPO::getId)
+                        .last("LIMIT " + safeLimit));
+        return reverseChronological(rows);
+    }
+
+    private static List<ChannelTaskEventPO> reverseChronological(List<ChannelTaskEventPO> rows) {
+        if (rows == null || rows.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<ChannelTaskEventPO> ordered = new ArrayList<>(rows);
+        Collections.reverse(ordered);
+        return ordered;
+    }
+
+    private static String normalizeSingleLine(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "";
+        }
+        return raw.replace('\r', ' ').replace('\n', ' ').replaceAll("\\s+", " ").trim();
+    }
+
+    private static String truncateWithEllipsis(String text, int maxLen) {
+        if (text == null || text.length() <= maxLen) {
+            return text == null ? "" : text;
+        }
+        return text.substring(0, Math.max(1, maxLen - 1)) + "…";
     }
 
     /**

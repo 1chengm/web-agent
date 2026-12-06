@@ -1,6 +1,5 @@
 package com.mcc.webagent.channel.router;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.agent.model.ModelFactory;
 import com.mcc.webagent.common.constant.AgentPromptConstant;
 import com.mcc.webagent.common.enums.AgentModeEnum;
@@ -56,7 +55,7 @@ class ChannelRouterTest {
         when(modelFactory.hasSlot("router")).thenReturn(true);
         when(modelFactory.getModel("router")).thenReturn(mockModel);
 
-        router = new ChannelRouter(modelFactory, properties, new ObjectMapper());
+        router = new ChannelRouter(modelFactory, properties);
     }
 
     @Test

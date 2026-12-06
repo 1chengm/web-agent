@@ -44,7 +44,7 @@ class PoiPptxExportStrategyTest {
 
     @Test
     void rendersNativeTableFourChartTypesTimelineCalloutKpiAndEmbeddedPngWithoutCorruptNotes() throws Exception {
-        PptCatalogManager catalog = new PptCatalogManager(new ObjectMapper(), new WebAgentProperties());
+        PptCatalogManager catalog = new PptCatalogManager(new WebAgentProperties());
         catalog.init();
         PptThemeDTO theme = catalog.getThemeOrDefault("editorial");
 

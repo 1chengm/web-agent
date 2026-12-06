@@ -1,7 +1,6 @@
 package com.mcc.webagent.rpc.http;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lark.oapi.Client;
 import com.lark.oapi.core.response.RawResponse;
 import com.lark.oapi.core.token.AccessTokenType;
@@ -16,12 +15,12 @@ import com.lark.oapi.service.im.v1.model.ReplyMessageReqBody;
 import com.lark.oapi.service.im.v1.model.ReplyMessageResp;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.exception.BusinessException;
+import com.mcc.webagent.common.util.JsonUtils;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.model.param.FeishuSendMessageParam;
 import com.mcc.webagent.model.param.FeishuUploadFileParam;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
@@ -53,9 +52,6 @@ public class FeishuBotHttpClient {
     private static final long REQUEST_TIMEOUT_SECONDS = 30L;
 
     private final WebAgentProperties properties;
-
-    @Qualifier("jackson2ObjectMapper")
-    private final ObjectMapper objectMapper;
 
     private final Object clientLock = new Object();
     private volatile Client sdkClient;
@@ -155,7 +151,7 @@ public class FeishuBotHttpClient {
             }
 
             String fileKey = resp.getData().getFileKey().trim();
-            String contentJson = objectMapper.writeValueAsString(Map.of("file_key", fileKey));
+            String contentJson = JsonUtils.toJson(Map.of("file_key", fileKey));
             return sendReply(FeishuSendMessageParam.builder()
                     .replyToMessageId(param.getReplyToMessageId())
                     .chatId(param.getChatId())
@@ -191,7 +187,7 @@ public class FeishuBotHttpClient {
                 return null;
             }
             String body = new String(raw.getBody(), StandardCharsets.UTF_8);
-            JsonNode root = objectMapper.readTree(body);
+            JsonNode root = JsonUtils.readTree(body);
             String openId = root.path("bot").path("open_id").asText("").trim();
             return StringUtils.hasText(openId) ? openId : null;
         } catch (Exception e) {
@@ -224,7 +220,7 @@ public class FeishuBotHttpClient {
         if (MSG_TYPE_TEXT.equals(msgType)) {
             try {
                 String safeText = param.getText() != null ? param.getText() : "";
-                return objectMapper.writeValueAsString(Map.of("text", safeText));
+                return JsonUtils.toJson(Map.of("text", safeText));
             } catch (Exception e) {
                 throw BusinessException.of(ErrorCodeEnum.SYSTEM_ERROR, "序列化飞书文本消息失败", e);
             }

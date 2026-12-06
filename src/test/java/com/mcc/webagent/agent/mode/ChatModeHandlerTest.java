@@ -7,6 +7,10 @@ import com.mcc.webagent.common.enums.AgentModeEnum;
 import com.mcc.webagent.common.enums.ChannelChatScopeEnum;
 import com.mcc.webagent.common.enums.ChannelTypeEnum;
 import com.mcc.webagent.model.param.ChannelTaskWindowParam;
+import com.mcc.webagent.strategy.chat.ChatSceneExecutor;
+import com.mcc.webagent.strategy.chat.ImDmChatSceneStrategy;
+import com.mcc.webagent.strategy.chat.ImGroupChatSceneStrategy;
+import com.mcc.webagent.strategy.chat.WebChatSceneStrategy;
 import io.agentscope.core.agent.RuntimeContext;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -22,7 +26,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * {@link ChatModeHandler} 三态提示词精准路由（Web / IM 私聊 / IM 群聊）、L2 只读工具按渠道挂载与关键提示词规则单元测试。
+ * {@link ChatModeHandler} + {@link ChatSceneExecutor} 三态场景策略（Web / IM 私聊 / IM 群聊）
+ * 提示词路由、L2 只读工具按渠道挂载与 {@code profileKey} 缓存变体隔离单元测试。
  *
  * @author web-agent
  * @since 2026-12-06
@@ -30,11 +35,16 @@ import static org.mockito.Mockito.when;
 class ChatModeHandlerTest {
 
     @Test
-    void selectsDistinctSystemPromptAndMountsInspectToolOnlyForImChannels() {
+    void selectsDistinctSceneStrategyProfileAndMountsInspectToolOnlyForImChannels() {
         HarnessAgentExecutor executor = mock(HarnessAgentExecutor.class);
         ChannelTaskInspectTool inspectTool = mock(ChannelTaskInspectTool.class);
         when(inspectTool.getName()).thenReturn(ChannelTaskInspectTool.TOOL_NAME);
-        ChatModeHandler handler = new ChatModeHandler(executor, inspectTool);
+
+        ChatSceneExecutor sceneExecutor = new ChatSceneExecutor(List.of(
+                new ImGroupChatSceneStrategy(inspectTool),
+                new ImDmChatSceneStrategy(inspectTool),
+                new WebChatSceneStrategy()));
+        ChatModeHandler handler = new ChatModeHandler(executor, sceneExecutor);
 
         ChannelTaskWindowParam dmWindow = ChannelTaskWindowParam.of("qq_bot", "app1", "dm", "u1");
         TurnExecutionContext webCtx = ctx(ChannelTypeEnum.WEB, ChannelChatScopeEnum.DM, false, null);
@@ -42,15 +52,25 @@ class ChatModeHandlerTest {
         TurnExecutionContext feishuDmCtx = ctx(ChannelTypeEnum.FEISHU, ChannelChatScopeEnum.DM, false, null);
         TurnExecutionContext groupCtx = ctx(ChannelTypeEnum.QQ_BOT, ChannelChatScopeEnum.GROUP, true, null);
 
-        assertThat(ChatModeHandler.resolveSystemPrompt(webCtx)).isEqualTo(AgentPromptConstant.CHAT_SYSTEM_PROMPT);
-        assertThat(ChatModeHandler.resolveSystemPrompt(imDmCtx)).isEqualTo(AgentPromptConstant.CHAT_IM_DM_SYSTEM_PROMPT);
-        assertThat(ChatModeHandler.resolveSystemPrompt(feishuDmCtx)).isEqualTo(AgentPromptConstant.CHAT_IM_DM_SYSTEM_PROMPT);
-        assertThat(ChatModeHandler.resolveSystemPrompt(groupCtx)).isEqualTo(AgentPromptConstant.CHAT_GROUP_SYSTEM_PROMPT);
+        HarnessRunSpec webSpec = sceneExecutor.buildRunSpec(webCtx);
+        HarnessRunSpec imDmSpec = sceneExecutor.buildRunSpec(imDmCtx);
+        HarnessRunSpec feishuDmSpec = sceneExecutor.buildRunSpec(feishuDmCtx);
+        HarnessRunSpec groupSpec = sceneExecutor.buildRunSpec(groupCtx);
+
+        assertThat(webSpec.profileKey()).isEqualTo(WebChatSceneStrategy.PROFILE_KEY);
+        assertThat(webSpec.systemPrompt()).isEqualTo(AgentPromptConstant.CHAT_SYSTEM_PROMPT);
+        assertThat(imDmSpec.profileKey()).isEqualTo(ImDmChatSceneStrategy.PROFILE_KEY);
+        assertThat(imDmSpec.systemPrompt()).isEqualTo(AgentPromptConstant.CHAT_IM_DM_SYSTEM_PROMPT);
+        assertThat(feishuDmSpec.profileKey()).isEqualTo(ImDmChatSceneStrategy.PROFILE_KEY);
+        assertThat(feishuDmSpec.systemPrompt()).isEqualTo(AgentPromptConstant.CHAT_IM_DM_SYSTEM_PROMPT);
+        assertThat(groupSpec.profileKey()).isEqualTo(ImGroupChatSceneStrategy.PROFILE_KEY);
+        assertThat(groupSpec.systemPrompt()).isEqualTo(AgentPromptConstant.CHAT_GROUP_SYSTEM_PROMPT);
 
         // IM 私聊：挂载 inspect_channel_task 并把当前窗口注入 RuntimeContext
         handler.execute(imDmCtx, h -> {});
         ArgumentCaptor<HarnessRunSpec> imSpecCaptor = ArgumentCaptor.forClass(HarnessRunSpec.class);
         verify(executor).execute(eq(imDmCtx), imSpecCaptor.capture(), any());
+        assertThat(imSpecCaptor.getValue().profileKey()).isEqualTo("im-dm");
         assertThat(imSpecCaptor.getValue().systemPrompt()).isEqualTo(AgentPromptConstant.CHAT_IM_DM_SYSTEM_PROMPT);
         assertThat(imSpecCaptor.getValue().toolkitSupplier()).isNotNull();
         assertThat(imSpecCaptor.getValue().toolkitSupplier().get().getTool(ChannelTaskInspectTool.TOOL_NAME)).isSameAs(inspectTool);
@@ -63,6 +83,7 @@ class ChatModeHandlerTest {
         handler.execute(webCtx, h -> {});
         ArgumentCaptor<HarnessRunSpec> webSpecCaptor = ArgumentCaptor.forClass(HarnessRunSpec.class);
         verify(executor).execute(eq(webCtx), webSpecCaptor.capture(), any());
+        assertThat(webSpecCaptor.getValue().profileKey()).isEqualTo("web");
         assertThat(webSpecCaptor.getValue().systemPrompt()).isEqualTo(AgentPromptConstant.CHAT_SYSTEM_PROMPT);
         assertThat(webSpecCaptor.getValue().toolkitSupplier()).isNull();
         assertThat(webSpecCaptor.getValue().contextCustomizer()).isNull();

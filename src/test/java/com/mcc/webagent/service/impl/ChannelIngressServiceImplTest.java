@@ -1,6 +1,5 @@
 package com.mcc.webagent.service.impl;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.agent.event.TurnCompletionCallback;
 import com.mcc.webagent.agent.event.TurnCompletionResult;
 import com.mcc.webagent.agent.model.ModelFactory;
@@ -24,7 +23,6 @@ import com.mcc.webagent.common.util.JwtUtils;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.manager.AgentStateManager;
 import com.mcc.webagent.manager.ChannelBindingManager;
-import com.mcc.webagent.manager.ChannelTaskEventManager;
 import com.mcc.webagent.manager.ChannelTaskManager;
 import com.mcc.webagent.manager.PptDeckManager;
 import com.mcc.webagent.manager.TurnPersistenceManager;
@@ -110,7 +108,6 @@ class ChannelIngressServiceImplTest {
     private ChannelBindService channelBindService;
     private ChannelBindingManager channelBindingManager;
     private ChannelTaskManager channelTaskManager;
-    private ChannelTaskEventManager channelTaskEventManager;
     private UserAccountManager userAccountManager;
     private ConversationService conversationService;
     private TurnService turnService;
@@ -157,14 +154,13 @@ class ChannelIngressServiceImplTest {
         adapterExecutor = new ChannelAdapterExecutor(List.of(qqStrategy, feishuStrategy));
         modelFactory = mock(ModelFactory.class);
         when(modelFactory.hasSlot(anyString())).thenReturn(false);
-        channelRouter = spy(new ChannelRouter(modelFactory, properties, new ObjectMapper()));
+        channelRouter = spy(new ChannelRouter(modelFactory, properties));
 
         channelBindService = mock(ChannelBindService.class);
         channelBindingManager = mock(ChannelBindingManager.class);
         channelTaskManager = mock(ChannelTaskManager.class);
-        channelTaskEventManager = mock(ChannelTaskEventManager.class);
         when(channelTaskManager.listRecentActiveTasks(any(), anyInt())).thenReturn(List.of());
-        when(channelTaskEventManager.listRecentWindowEvents(any(), anyList(), anyInt())).thenReturn(List.of());
+        when(channelTaskManager.listRecentWindowEvents(any(), anyList(), anyInt())).thenReturn(List.of());
         when(channelTaskManager.insertTask(any())).thenAnswer(inv -> {
             ChannelTaskCreateParam p = inv.getArgument(0);
             int seq = taskSeqCounter.incrementAndGet();
@@ -217,8 +213,7 @@ class ChannelIngressServiceImplTest {
                 conversationService,
                 siteService,
                 publishService,
-                channelTaskManager,
-                channelTaskEventManager);
+                channelTaskManager);
 
         UserPO groupBotUser = new UserPO();
         groupBotUser.setId(GROUP_BOT_USER_ID);
@@ -240,7 +235,6 @@ class ChannelIngressServiceImplTest {
                 channelBindService,
                 channelBindingManager,
                 channelTaskManager,
-                channelTaskEventManager,
                 userAccountManager,
                 conversationService,
                 turnService,
@@ -493,7 +487,7 @@ class ChannelIngressServiceImplTest {
                         && ChannelTaskStatusEnum.RUNNING.getCode().equals(u.getStatus())
                         && u.getLatestSummary() != null && u.getLatestSummary().contains("收到指令：把咖啡 PPT 加上最新定价")
                         && Long.valueOf(16L).equals(u.getLastTrunkMsgId())));
-        verify(channelTaskEventManager).insertEventForTask(
+        verify(channelTaskManager).insertEventForTask(
                 eq(coffeeTask),
                 eq(ChannelTaskEventTypeEnum.CONTINUED),
                 any(),
@@ -1886,7 +1880,7 @@ class ChannelIngressServiceImplTest {
         evContinue.setActorLabel("AliceDM");
         evContinue.setSummary("收到指令：把第 7 页配图重新生成");
         evContinue.setCreatedAt(OffsetDateTime.now());
-        when(channelTaskEventManager.listRecentWindowEvents(any(), eq(List.of(runningPpt.getId())), anyInt()))
+        when(channelTaskManager.listRecentWindowEvents(any(), eq(List.of(runningPpt.getId())), anyInt()))
                 .thenReturn(List.of(evContinue));
 
         doReturn(ChannelRouteDecision.directChat("刚才让你改的第 7 页弄得怎么样了？"))

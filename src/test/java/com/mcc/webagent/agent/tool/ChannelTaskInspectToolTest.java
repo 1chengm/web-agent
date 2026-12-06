@@ -1,14 +1,13 @@
 package com.mcc.webagent.agent.tool;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.common.enums.AgentModeEnum;
 import com.mcc.webagent.common.enums.ChannelTaskEventTypeEnum;
 import com.mcc.webagent.common.enums.ChannelTaskStatusEnum;
 import com.mcc.webagent.common.enums.PptDeckStatusEnum;
 import com.mcc.webagent.common.enums.PptSlideStatusEnum;
 import com.mcc.webagent.common.enums.PptStageEnum;
-import com.mcc.webagent.manager.ChannelTaskEventManager;
+import com.mcc.webagent.common.util.JsonUtils;
 import com.mcc.webagent.manager.ChannelTaskManager;
 import com.mcc.webagent.manager.PptDeckManager;
 import com.mcc.webagent.manager.TurnPersistenceManager;
@@ -47,28 +46,22 @@ import static org.mockito.Mockito.*;
 class ChannelTaskInspectToolTest {
 
     private ChannelTaskManager channelTaskManager;
-    private ChannelTaskEventManager channelTaskEventManager;
     private PptDeckManager pptDeckManager;
     private SiteService siteService;
     private TurnPersistenceManager turnPersistenceManager;
-    private ObjectMapper objectMapper;
     private ChannelTaskInspectTool tool;
 
     @BeforeEach
     void setUp() {
         channelTaskManager = mock(ChannelTaskManager.class);
-        channelTaskEventManager = mock(ChannelTaskEventManager.class);
         pptDeckManager = mock(PptDeckManager.class);
         siteService = mock(SiteService.class);
         turnPersistenceManager = mock(TurnPersistenceManager.class);
-        objectMapper = new ObjectMapper();
         tool = new ChannelTaskInspectTool(
                 channelTaskManager,
-                channelTaskEventManager,
                 pptDeckManager,
                 siteService,
-                turnPersistenceManager,
-                objectMapper);
+                turnPersistenceManager);
     }
 
     @Test
@@ -91,7 +84,7 @@ class ChannelTaskInspectToolTest {
         ev.setEventType(ChannelTaskEventTypeEnum.PPT_READY.getCode());
         ev.setSummary("已完成 2 页 PPTX 导出（配图 1/2）");
         ev.setCreatedAt(OffsetDateTime.now());
-        when(channelTaskEventManager.listRecentTaskEvents(eq(101L), anyInt())).thenReturn(List.of(ev));
+        when(channelTaskManager.listRecentTaskEvents(eq(101L), anyInt())).thenReturn(List.of(ev));
 
         PptBlockDTO readyImg = new PptBlockDTO();
         readyImg.setType("image");
@@ -135,7 +128,7 @@ class ChannelTaskInspectToolTest {
 
         ToolResultBlock result = tool.inspectSync(param);
         String text = extractText(result);
-        JsonNode root = objectMapper.readTree(text);
+        JsonNode root = JsonUtils.readTree(text);
 
         assertEquals(1, root.get("taskSeq").asInt());
         assertEquals("READY", root.get("status").asText());
@@ -165,7 +158,7 @@ class ChannelTaskInspectToolTest {
         task.setPublicUrl("https://www.epsilon.beauty/sites/900/55/");
         task.setConversationId(702L);
         when(channelTaskManager.findByWindowAndSeq(window, 2)).thenReturn(task);
-        when(channelTaskEventManager.listRecentTaskEvents(eq(202L), anyInt())).thenReturn(List.of());
+        when(channelTaskManager.listRecentTaskEvents(eq(202L), anyInt())).thenReturn(List.of());
         when(turnPersistenceManager.listRecentMessages(eq(702L), anyInt())).thenReturn(List.of());
 
         SiteDTO site = new SiteDTO();
@@ -183,7 +176,7 @@ class ChannelTaskInspectToolTest {
                 .runtimeContext(rc)
                 .build());
 
-        JsonNode root = objectMapper.readTree(extractText(result));
+        JsonNode root = JsonUtils.readTree(extractText(result));
         assertEquals(2, root.get("taskSeq").asInt());
         assertEquals("https://www.epsilon.beauty/sites/900/55/", root.get("publicUrl").asText());
         assertEquals(55L, root.get("webAppDetail").get("siteId").asLong());

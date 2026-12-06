@@ -116,7 +116,7 @@ class GroupSpeakerLabelAndOutlineFormatterTest {
     void shouldIncludeCompactOutlineInToolResultAndInjectImHintInPptModeHandler() throws Exception {
         ObjectMapper mapper = new ObjectMapper();
         PptService pptService = Mockito.mock(PptService.class);
-        PptAgentToolFactory toolFactory = new PptAgentToolFactory(pptService, mapper);
+        PptAgentToolFactory toolFactory = new PptAgentToolFactory(pptService);
         PptModeHandler modeHandler = new PptModeHandler(
                 Mockito.mock(HarnessAgentExecutor.class), toolFactory, pptService, null);
 

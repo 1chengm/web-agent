@@ -41,7 +41,7 @@ class QwenImageStrategyTest {
         chat.setBaseUrl("https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1");
         props.getModels().getSlots().put(ModelSlotEnum.CHAT.getCode(), chat);
 
-        QwenImageStrategy strategy = new QwenImageStrategy(props, new MockEnvironment(), mapper, fastRetryTemplate);
+        QwenImageStrategy strategy = new QwenImageStrategy(props, new MockEnvironment(), fastRetryTemplate);
         assertThat(strategy.getCode()).isEqualTo(QwenImageStrategy.CODE);
         assertThat(strategy.supports("QWEN")).isTrue();
         assertThat(strategy.resolveEndpoint(props.getPpt().getImage())).isEqualTo(
@@ -57,7 +57,7 @@ class QwenImageStrategyTest {
     @Test
     void buildsOfficialQwenImage30ProPayloadAndExtractsUrl() throws Exception {
         WebAgentProperties props = new WebAgentProperties();
-        QwenImageStrategy strategy = new QwenImageStrategy(props, new MockEnvironment(), mapper, fastRetryTemplate);
+        QwenImageStrategy strategy = new QwenImageStrategy(props, new MockEnvironment(), fastRetryTemplate);
 
         String reqJson = strategy.buildRequestJson("qwen-image-3.0-pro", "AI 智能体架构示意", "1280*720");
         JsonNode reqNode = mapper.readTree(reqJson);
@@ -90,7 +90,7 @@ class QwenImageStrategyTest {
     @Test
     void skipsGracefullyWhenMissingApiKeyAndAdaptsResolutionAndPrompt() {
         WebAgentProperties props = new WebAgentProperties();
-        QwenImageStrategy strategy = new QwenImageStrategy(props, new MockEnvironment(), mapper, fastRetryTemplate);
+        QwenImageStrategy strategy = new QwenImageStrategy(props, new MockEnvironment(), fastRetryTemplate);
 
         PptThemeDTO theme = new PptThemeDTO();
         theme.setId("dark");
@@ -152,7 +152,7 @@ class QwenImageStrategyTest {
         when(mockHttp.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
                 .thenReturn(resp429, resp429, resp200, imgResp);
 
-        QwenImageStrategy strategy = new QwenImageStrategy(props, new MockEnvironment(), mapper, mockHttp, fastRetryTemplate);
+        QwenImageStrategy strategy = new QwenImageStrategy(props, new MockEnvironment(), mockHttp, fastRetryTemplate);
         PptImageStrategy.ImagePromptContext ctx = new PptImageStrategy.ImagePromptContext(
                 "测试演示", "封面", List.of(), "封面插图", "精致 2.5D 商务插画");
 
@@ -178,7 +178,7 @@ class QwenImageStrategyTest {
         when(mockHttp.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
                 .thenReturn(resp400);
 
-        QwenImageStrategy strategy = new QwenImageStrategy(props, new MockEnvironment(), mapper, mockHttp, fastRetryTemplate);
+        QwenImageStrategy strategy = new QwenImageStrategy(props, new MockEnvironment(), mockHttp, fastRetryTemplate);
         PptImageStrategy.ImagePromptContext ctx = new PptImageStrategy.ImagePromptContext(
                 "测试演示", "封面", List.of(), "封面插图", "精致 2.5D 商务插画");
 

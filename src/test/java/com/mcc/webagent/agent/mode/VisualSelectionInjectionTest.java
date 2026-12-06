@@ -75,7 +75,7 @@ class VisualSelectionInjectionTest {
         siteService = Mockito.mock(SiteService.class);
         pptService = Mockito.mock(PptService.class);
         selectionContextManager = new VisualSelectionServiceImpl(
-                siteCodeService, siteService, pptService, objectMapper);
+                siteCodeService, siteService, pptService);
 
         conversationService = Mockito.mock(ConversationService.class);
         modeRegistry = Mockito.mock(AgentModeRegistry.class);
@@ -259,7 +259,7 @@ class VisualSelectionInjectionTest {
 
         PptModeHandler realPptHandler = new PptModeHandler(
                 Mockito.mock(HarnessAgentExecutor.class),
-                new PptAgentToolFactory(pptService, objectMapper),
+                new PptAgentToolFactory(pptService),
                 pptService,
                 selectionContextManager);
         TurnExecutionContext pptTurnCtx = new TurnExecutionContext(

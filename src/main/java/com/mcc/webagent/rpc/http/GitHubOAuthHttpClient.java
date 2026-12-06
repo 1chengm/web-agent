@@ -2,9 +2,9 @@ package com.mcc.webagent.rpc.http;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.exception.BusinessException;
+import com.mcc.webagent.common.util.JsonUtils;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.model.param.GitHubTokenExchangeParam;
 import com.mcc.webagent.model.param.OAuthAuthorizeUrlParam;
@@ -50,9 +50,6 @@ public class GitHubOAuthHttpClient {
 
     private final WebAgentProperties properties;
 
-    @Qualifier("jackson2ObjectMapper")
-    private final ObjectMapper objectMapper;
-
     @Qualifier("externalHttpClient")
     private final HttpClient httpClient;
 
@@ -91,7 +88,7 @@ public class GitHubOAuthHttpClient {
                     .header("Content-Type", "application/json")
                     .header("User-Agent", USER_AGENT)
                     .POST(HttpRequest.BodyPublishers.ofString(
-                            objectMapper.writeValueAsString(payload), StandardCharsets.UTF_8))
+                            JsonUtils.toJson(payload), StandardCharsets.UTF_8))
                     .build();
 
             HttpResponse<String> response = sendWithRetry("github-oauth-token", request);
@@ -99,7 +96,7 @@ public class GitHubOAuthHttpClient {
                 log.warn("GitHub 换取 access_token 返回非 2xx：status={}", response.statusCode());
                 throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "GitHub 授权换取令牌失败");
             }
-            JsonNode root = objectMapper.readTree(response.body());
+            JsonNode root = JsonUtils.readTree(response.body());
             String error = root.path("error").asText("");
             if (StringUtils.hasText(error)) {
                 String desc = root.path("error_description").asText(error);
@@ -141,7 +138,7 @@ public class GitHubOAuthHttpClient {
                 log.warn("GitHub /user 返回非 2xx：status={}", response.statusCode());
                 throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "获取 GitHub 用户资料失败");
             }
-            Map<String, Object> parsed = objectMapper.readValue(
+            Map<String, Object> parsed = JsonUtils.fromJson(
                     response.body(), new TypeReference<LinkedHashMap<String, Object>>() {
                     });
             return parsed != null ? parsed : Collections.emptyMap();
@@ -175,7 +172,7 @@ public class GitHubOAuthHttpClient {
                 log.warn("GitHub /user/emails 返回非 2xx（已回退无邮箱静默注册）：status={}", response.statusCode());
                 return null;
             }
-            JsonNode array = objectMapper.readTree(response.body());
+            JsonNode array = JsonUtils.readTree(response.body());
             if (!array.isArray()) {
                 return null;
             }

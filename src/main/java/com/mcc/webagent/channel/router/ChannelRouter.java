@@ -1,7 +1,6 @@
 package com.mcc.webagent.channel.router;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.agent.model.ModelFactory;
 import com.mcc.webagent.channel.util.ChannelContextFormatter;
 import com.mcc.webagent.common.constant.AgentPromptConstant;
@@ -10,6 +9,7 @@ import com.mcc.webagent.common.enums.ChannelChatScopeEnum;
 import com.mcc.webagent.common.enums.ChannelRouteActionEnum;
 import com.mcc.webagent.common.enums.ChannelTaskStatusEnum;
 import com.mcc.webagent.common.enums.ModelSlotEnum;
+import com.mcc.webagent.common.util.JsonUtils;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.model.po.ChannelTaskEventPO;
 import com.mcc.webagent.model.po.ChannelTaskPO;
@@ -22,7 +22,6 @@ import io.agentscope.core.model.GenerateOptions;
 import io.agentscope.core.model.Model;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
@@ -76,9 +75,6 @@ public class ChannelRouter {
 
     private final ModelFactory modelFactory;
     private final WebAgentProperties properties;
-
-    @Qualifier("jackson2ObjectMapper")
-    private final ObjectMapper jackson2;
 
     /** 前置快速识别无需鉴权的指令（空消息、{@code /bind}、{@code /help}）；未命中返回 {@code null}。 */
     public ChannelRouteDecision parseQuickCommand(String rawText) {
@@ -346,7 +342,7 @@ public class ChannelRouter {
         }
         JsonNode root;
         try {
-            root = jackson2.readTree(jsonText);
+            root = JsonUtils.readTree(jsonText);
         } catch (Exception e) {
             log.warn("IM Slow Path Router JSON 解析失败（降级 DIRECT_CHAT）：{}", e.getMessage());
             return ChannelRouteDecision.directChat(userText);

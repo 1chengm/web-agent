@@ -14,7 +14,6 @@ import com.mcc.webagent.common.util.ArtifactDownloadSignUtils;
 import com.mcc.webagent.common.util.BeanCopyUtils;
 import com.mcc.webagent.common.util.JwtUtils;
 import com.mcc.webagent.config.WebAgentProperties;
-import com.mcc.webagent.manager.ChannelTaskEventManager;
 import com.mcc.webagent.manager.ChannelTaskManager;
 import com.mcc.webagent.manager.PptDeckManager;
 import com.mcc.webagent.model.dto.ArtifactDownloadDTO;
@@ -73,7 +72,6 @@ class ChannelTaskDeliveryHelper {
     private final SiteService siteService;
     private final PublishService publishService;
     private final ChannelTaskManager channelTaskManager;
-    private final ChannelTaskEventManager channelTaskEventManager;
 
     /**
      * 轮次终态异步交付回调：按 DM / Group 精准输出文本、权威大纲、{@code .pptx} 与链接，并更新 {@code channel_task}。
@@ -710,8 +708,8 @@ class ChannelTaskDeliveryHelper {
                         .latestSummary(latestSummary)
                         .publicUrl(publicUrl)
                         .build());
-                if (eventType != null && channelTaskEventManager != null && StringUtils.hasText(latestSummary)) {
-                    channelTaskEventManager.insertEventForTask(targetTask, eventType, null, latestSummary);
+                if (eventType != null && StringUtils.hasText(latestSummary)) {
+                    channelTaskManager.insertEventForTask(targetTask, eventType, null, latestSummary);
                 }
             }
         } catch (Exception e) {

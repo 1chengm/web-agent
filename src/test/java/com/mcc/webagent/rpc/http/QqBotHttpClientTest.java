@@ -57,7 +57,7 @@ class QqBotHttpClientTest {
         when(mockHttp.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
                 .thenReturn(tokenResp1, gateway401, tokenResp2, gatewayOk);
 
-        QqBotHttpClient client = new QqBotHttpClient(props, mockHttp, objectMapper, retryTemplate);
+        QqBotHttpClient client = new QqBotHttpClient(props, mockHttp, retryTemplate);
 
         // 连续两次 getAppAccessToken 命中内存缓存，仅发 1 次 HTTP
         assertEquals("tok-v1", client.getAppAccessToken());
@@ -74,7 +74,7 @@ class QqBotHttpClientTest {
     void nextMsgSeqShouldIncrementPerMsgIdAndDefaultOneForBlank() {
         WebAgentProperties props = new WebAgentProperties();
         HttpClient mockHttp = mock(HttpClient.class);
-        QqBotHttpClient client = new QqBotHttpClient(props, mockHttp, objectMapper, retryTemplate);
+        QqBotHttpClient client = new QqBotHttpClient(props, mockHttp, retryTemplate);
 
         assertEquals(1, client.nextMsgSeq(null));
         assertEquals(1, client.nextMsgSeq("  "));
@@ -116,7 +116,7 @@ class QqBotHttpClientTest {
         when(mockHttp.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
                 .thenReturn(tokenResp, expired400, proactiveOk);
 
-        QqBotHttpClient client = new QqBotHttpClient(props, mockHttp, objectMapper, retryTemplate);
+        QqBotHttpClient client = new QqBotHttpClient(props, mockHttp, retryTemplate);
         String sentId = client.sendMessage(QqSendMessageParam.builder()
                 .chatScope(ChannelChatScopeEnum.DM)
                 .targetId("u_openid_1")

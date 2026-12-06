@@ -36,7 +36,7 @@ class PptAgentToolsTest {
     @BeforeEach
     void setUp() {
         pptService = Mockito.mock(PptService.class);
-        toolFactory = new PptAgentToolFactory(pptService, new ObjectMapper());
+        toolFactory = new PptAgentToolFactory(pptService);
         modeHandler = new PptModeHandler(
                 Mockito.mock(HarnessAgentExecutor.class),
                 toolFactory,

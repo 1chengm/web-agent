@@ -112,7 +112,7 @@ class QqWsGatewayTest {
         ScheduledExecutorService scheduler = mock(ScheduledExecutorService.class);
 
         QqWsGateway gateway = new QqWsGateway(
-                props, httpClient, ingressService, okHttpClient, objectMapper, channelExecutor, scheduler);
+                props, httpClient, ingressService, okHttpClient, channelExecutor, scheduler);
 
         // 禁用态 start 不应启动
         props.getChannel().getQqBot().setEnabled(false);
@@ -205,7 +205,6 @@ class QqWsGatewayTest {
         QqBotHttpClient client = new QqBotHttpClient(
                 props,
                 mockHttp,
-                objectMapper,
                 ExternalHttpClientConfig.buildRetryTemplate(
                         "test-qq-ws", 2L, java.time.Duration.ofMillis(1), 1.0, java.time.Duration.ZERO, java.time.Duration.ofMillis(5)));
         assertEquals("wss://api.sgroup.qq.com/websocket", client.getGatewayUrl());

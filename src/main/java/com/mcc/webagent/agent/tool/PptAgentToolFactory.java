@@ -1,7 +1,7 @@
 package com.mcc.webagent.agent.tool;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.agent.context.TurnPptContext;
+import com.mcc.webagent.common.util.JsonUtils;
 import com.mcc.webagent.model.dto.PptOutlineDTO;
 import com.mcc.webagent.model.vo.PptDeckVO;
 import com.mcc.webagent.service.PptService;
@@ -10,7 +10,6 @@ import io.agentscope.core.message.ToolResultBlock;
 import io.agentscope.core.tool.AgentTool;
 import io.agentscope.core.tool.ToolCallParam;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -39,8 +38,6 @@ public class PptAgentToolFactory {
     public static final String TOOL_SWITCH_THEME = "switch_ppt_theme";
 
     private final PptService pptService;
-    @Qualifier("jackson2ObjectMapper")
-    private final ObjectMapper jackson2;
 
     /**
      * 创建注册到 {@code PptModeHandler} 的 4 个标准 {@link AgentTool} 实例。
@@ -86,7 +83,7 @@ public class PptAgentToolFactory {
                 }
                 summary.put("outline", compactSlides);
             }
-            return jackson2.writeValueAsString(summary);
+            return JsonUtils.toJson(summary);
         } catch (Exception e) {
             return "{\"status\":\"" + vo.getStatus() + "\",\"deckId\":" + vo.getId() + "}";
         }

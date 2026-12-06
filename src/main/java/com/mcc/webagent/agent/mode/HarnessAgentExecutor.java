@@ -68,31 +68,17 @@ public class HarnessAgentExecutor {
     private final Map<AgentCacheKey, HarnessAgent> cachedAgents = new ConcurrentHashMap<>(8);
 
     /**
-     * Agent 实例缓存复合键：按模式、是否启用长期记忆以及是否为 IM 渠道进行物理隔离
-     * （确保 Web 纯聊天、IM 私聊主干与 IM 群聊主干各自持有独立的系统提示词与受控工具集）。
+     * Agent 实例缓存复合键：由 {@link HarnessRunSpec} 自身声明的 {@code (mode, profileKey)} 与记忆开关共同隔离，
+     * 执行器底层不感知上层渠道业务细节。
      *
      * @param mode          交互模式枚举
-     * @param memoryEnabled 是否启用个人长期记忆（Web/DM 为 {@code true}，IM 群聊为 {@code false}）
-     * @param imChannel     是否来自 IM 渠道（用于隔离 IM 专属提示词与 {@code inspect_channel_task} 工具）
+     * @param profileKey    运行变体标识（由各策略在 {@link HarnessRunSpec} 中声明，如 {@code default} / {@code web} / {@code im-dm} / {@code im-group}）
+     * @param memoryEnabled 是否启用个人长期记忆
      */
-    public record AgentCacheKey(AgentModeEnum mode, boolean memoryEnabled, boolean imChannel) {
+    public record AgentCacheKey(AgentModeEnum mode, String profileKey, boolean memoryEnabled) {
 
-        public AgentCacheKey(AgentModeEnum mode, boolean memoryEnabled) {
-            this(mode, memoryEnabled, false);
-        }
-
-        /**
-         * 根据交互模式与 {@code disableLongTermMemory} 开关构造默认 Web 缓存键。
-         */
-        public static AgentCacheKey of(AgentModeEnum mode, boolean disableLongTermMemory) {
-            return new AgentCacheKey(mode, !disableLongTermMemory, false);
-        }
-
-        /**
-         * 根据交互模式、记忆开关与渠道标识构造缓存键。
-         */
-        public static AgentCacheKey of(AgentModeEnum mode, boolean disableLongTermMemory, boolean imChannel) {
-            return new AgentCacheKey(mode, !disableLongTermMemory, imChannel);
+        public static AgentCacheKey from(HarnessRunSpec spec, boolean memoryEnabled) {
+            return new AgentCacheKey(spec.mode(), spec.profileKey(), memoryEnabled);
         }
     }
 
@@ -104,8 +90,7 @@ public class HarnessAgentExecutor {
             HarnessRunSpec spec,
             Consumer<TurnExecutionHandle> onHandleReady) {
 
-        boolean imChannel = ctx.sourceChannel() != null && ctx.sourceChannel().isImChannel();
-        AgentCacheKey cacheKey = AgentCacheKey.of(spec.mode(), ctx.disableLongTermMemory(), imChannel);
+        AgentCacheKey cacheKey = AgentCacheKey.from(spec, !ctx.disableLongTermMemory());
         HarnessAgent agent = getOrCreateAgent(spec, cacheKey);
         RuntimeContext runtimeContext = RuntimeContext.builder()
                 .userId(ctx.resolveAgentUserKey())
