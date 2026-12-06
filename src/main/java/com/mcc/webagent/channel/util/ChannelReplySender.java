@@ -18,7 +18,8 @@ public final class ChannelReplySender {
     }
 
     /**
-     * 安全发送文本回复；平台接口异常时捕获打告警，不中断主流程或异步交付回调。
+     * 安全发送文本回复；出站前统一经 {@link ImPlainTextFormatter} 清洗残留 Markdown 语法，
+     * 平台接口异常时捕获打告警，不中断主流程或异步交付回调。
      */
     public static void safeReplyText(
             ChannelAdapterStrategy adapter,
@@ -27,8 +28,9 @@ public final class ChannelReplySender {
         if (adapter == null || inbound == null) {
             return;
         }
+        String plainText = ImPlainTextFormatter.format(text);
         try {
-            adapter.sendTextReply(ChannelOutboundReplyDTO.fromInbound(inbound, text));
+            adapter.sendTextReply(ChannelOutboundReplyDTO.fromInbound(inbound, plainText));
         } catch (Exception e) {
             log.warn("发送 IM 回复失败（已捕获不中断主流程）：channel={}, scope={}, msgId={}, error={}",
                     inbound.getChannelType() != null ? inbound.getChannelType().getCode() : "unknown",

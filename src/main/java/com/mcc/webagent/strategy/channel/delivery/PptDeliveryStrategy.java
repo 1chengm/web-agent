@@ -158,7 +158,7 @@ public class PptDeliveryStrategy implements ChannelDeliveryStrategy {
         if (task != null && task.getTaskSeq() != null) {
             summaryBuf.append("【任务 #").append(task.getTaskSeq()).append("】");
         }
-        summaryBuf.append("PPT 已生成完毕！\n下载链接：").append(signedUrl);
+        summaryBuf.append("《").append(deckTitle).append("》PPT 已生成！\n下载链接：").append(signedUrl);
         if (!ctx.group() && conversationId != null) {
             summaryBuf.append("\n工作台在线精修：").append(publicBaseUrl).append("/c/").append(conversationId);
         }

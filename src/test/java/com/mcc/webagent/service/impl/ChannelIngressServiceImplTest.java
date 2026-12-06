@@ -4,6 +4,7 @@ import com.mcc.webagent.agent.event.TurnCompletionCallback;
 import com.mcc.webagent.agent.event.TurnCompletionResult;
 import com.mcc.webagent.agent.model.ModelFactory;
 import com.mcc.webagent.channel.router.ChannelRouteDecision;
+import com.mcc.webagent.cache.CacheService;
 import com.mcc.webagent.channel.router.ChannelRouter;
 import com.mcc.webagent.common.constant.ChatConstant;
 import com.mcc.webagent.common.enums.AgentModeEnum;
@@ -69,9 +70,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.data.redis.core.HashOperations;
-import org.springframework.data.redis.core.StringRedisTemplate;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -121,8 +119,7 @@ class ChannelIngressServiceImplTest {
     private ArtifactService artifactService;
     private SiteService siteService;
     private PublishService publishService;
-    private StringRedisTemplate redisTemplate;
-    private HashOperations<String, Object, Object> hashOps;
+    private CacheService cacheService;
     private ChannelIngressServiceImpl ingressService;
 
     private final AtomicInteger taskSeqCounter = new AtomicInteger(0);
@@ -205,13 +202,8 @@ class ChannelIngressServiceImplTest {
         siteService = mock(SiteService.class);
         publishService = mock(PublishService.class);
 
-        redisTemplate = mock(StringRedisTemplate.class);
-        hashOps = mock(HashOperations.class);
-        when(redisTemplate.opsForHash()).thenReturn(hashOps);
-        when(hashOps.increment(anyString(), any(), eq(1L))).thenReturn(1L);
-
-        ObjectProvider<StringRedisTemplate> redisProvider = mock(ObjectProvider.class);
-        when(redisProvider.getIfAvailable()).thenReturn(redisTemplate);
+        cacheService = mock(CacheService.class);
+        when(cacheService.hIncrement(anyString(), anyString(), eq(1L), eq(Duration.ofHours(2)))).thenReturn(1L);
 
         deliveryExecutor = new ChannelDeliveryExecutor(
                 List.of(
@@ -252,7 +244,7 @@ class ChannelIngressServiceImplTest {
                 conversationService,
                 turnService,
                 turnPersistenceManager,
-                redisProvider);
+                cacheService);
     }
 
     // ==================== SuperAgent 双轨与单一真相源核心测试 ====================
@@ -291,8 +283,8 @@ class ChannelIngressServiceImplTest {
         // 校验：直通常驻主干 500L、注入 <recent_channel_tasks> 并安全拼接群发言人前缀、默认开启思考+联网搜索、走 Redis Hash 频控
         verify(conversationService, never()).createChannelConversation(any());
         verifyNoInteractions(modelFactory);
-        verify(hashOps).increment(matches("^channel:group:limit:\\d{10}:qq_bot:grp9$"), eq("chat"), eq(1L));
-        verify(redisTemplate).expire(matches("^channel:group:limit:\\d{10}:qq_bot:grp9$"), eq(Duration.ofHours(2)));
+        verify(cacheService).hIncrement(
+                matches("^channel:group:limit:\\d{10}:qq_bot:grp9$"), eq("chat"), eq(1L), eq(Duration.ofHours(2)));
 
         ArgumentCaptor<InternalSubmitTurnParam> turnCaptor = ArgumentCaptor.forClass(InternalSubmitTurnParam.class);
         verify(turnService).submitInternalTurn(turnCaptor.capture());
@@ -407,7 +399,8 @@ class ChannelIngressServiceImplTest {
 
         // 校验：新建 PPT 分支会话，绝不覆盖 trunk_conversation_id，群 PPT 频控写 Hash field "ppt"
         verify(channelBindingManager, never()).upsertTrunkBinding(any());
-        verify(hashOps).increment(matches("^channel:group:limit:\\d{10}:qq_bot:grp9$"), eq("ppt"), eq(1L));
+        verify(cacheService).hIncrement(
+                matches("^channel:group:limit:\\d{10}:qq_bot:grp9$"), eq("ppt"), eq(1L), eq(Duration.ofHours(2)));
 
         ArgumentCaptor<ChannelTaskCreateParam> taskCaptor = ArgumentCaptor.forClass(ChannelTaskCreateParam.class);
         verify(channelTaskManager).insertTask(taskCaptor.capture());
@@ -650,7 +643,7 @@ class ChannelIngressServiceImplTest {
         ArgumentCaptor<InternalSubmitTurnParam> plainCaptor = ArgumentCaptor.forClass(InternalSubmitTurnParam.class);
         verify(turnService).submitInternalTurn(plainCaptor.capture());
         assertNull(plainCaptor.getValue().getPromptPrefix());
-        verifyNoInteractions(redisTemplate);
+        verifyNoInteractions(cacheService);
     }
 
     @Test
@@ -734,7 +727,7 @@ class ChannelIngressServiceImplTest {
 
         verify(feishuStrategy).sendTextReply(argThat(r ->
                 r.getText().contains("请问你想修改哪一份 PPT") && r.getText().contains("#1") && r.getText().contains("#3")));
-        verifyNoInteractions(turnService, redisTemplate);
+        verifyNoInteractions(turnService, cacheService);
 
         // 用户在 120s 内回复 "#1" → 自动从 JVM 缓存取出原请求并执行 CONTINUE_TASK(1)（不再调 Router！）
         clearInvocations(feishuStrategy, channelRouter);
@@ -958,7 +951,7 @@ class ChannelIngressServiceImplTest {
         verify(feishuStrategy).sendTextReply(replyCaptor.capture());
         assertTrue(replyCaptor.getValue().getText().contains("/bind"));
         assertTrue(replyCaptor.getValue().getText().contains("https://www.epsilon.beauty"));
-        verifyNoInteractions(turnService, redisTemplate);
+        verifyNoInteractions(turnService, cacheService);
     }
 
     @Test
@@ -1183,16 +1176,17 @@ class ChannelIngressServiceImplTest {
         ArgumentCaptor<ChannelFileReplyParam> fileCaptor = ArgumentCaptor.forClass(ChannelFileReplyParam.class);
         verify(qqStrategy).sendFileReply(fileCaptor.capture());
         assertEquals("年度复盘.pptx", fileCaptor.getValue().getFilename());
-        String encodedAnnualName = java.net.URLEncoder.encode("年度复盘.pptx", StandardCharsets.UTF_8).replace("+", "%20");
         String signedUrl = fileCaptor.getValue().getPublicSignedUrl();
-        assertTrue(signedUrl.contains("/api/artifacts/77/public-download/") && signedUrl.endsWith("/" + encodedAnnualName));
+        assertTrue(signedUrl.contains("/api/artifacts/77/public-download/") && signedUrl.endsWith("/ppt-77.pptx"));
         assertFalse(signedUrl.contains("?"));
+        assertFalse(signedUrl.contains("%"));
         assertNull(fileCaptor.getValue().getFileBytes());
 
         ArgumentCaptor<ChannelOutboundReplyDTO> allTextReplies = ArgumentCaptor.forClass(ChannelOutboundReplyDTO.class);
         verify(qqStrategy, times(3)).sendTextReply(allTextReplies.capture());
         String readyText = allTextReplies.getAllValues().get(2).getText();
-        assertTrue(readyText.contains("/api/artifacts/77/public-download/") && readyText.contains("/" + encodedAnnualName));
+        assertTrue(readyText.contains("《年度复盘》"));
+        assertTrue(readyText.contains("/api/artifacts/77/public-download/") && readyText.contains("/ppt-77.pptx"));
         assertFalse(readyText.contains("/c/601"), "群聊 PPT 绝不可下发会 403 的 /c/{convId} 链接");
         verifyNoInteractions(artifactService);
     }
@@ -1237,7 +1231,8 @@ class ChannelIngressServiceImplTest {
                 .textContent("/web 做一个咖啡店官网")
                 .build());
 
-        verify(hashOps).increment(matches("^channel:group:limit:\\d{10}:feishu:oc_grp1$"), eq("web"), eq(1L));
+        verify(cacheService).hIncrement(
+                matches("^channel:group:limit:\\d{10}:feishu:oc_grp1$"), eq("web"), eq(1L), eq(Duration.ofHours(2)));
         ArgumentCaptor<InternalSubmitTurnParam> grpTurnCaptor = ArgumentCaptor.forClass(InternalSubmitTurnParam.class);
         verify(turnService).submitInternalTurn(grpTurnCaptor.capture());
         assertEquals(GROUP_BOT_USER_ID, grpTurnCaptor.getValue().getUserId());
@@ -1398,8 +1393,9 @@ class ChannelIngressServiceImplTest {
         ArgumentCaptor<ChannelOutboundReplyDTO> replies = ArgumentCaptor.forClass(ChannelOutboundReplyDTO.class);
         verify(feishuStrategy, times(2)).sendTextReply(replies.capture());
         String readyReply = replies.getAllValues().get(1).getText();
-        String encodedQuarterlyName = java.net.URLEncoder.encode("季度复盘.pptx", StandardCharsets.UTF_8).replace("+", "%20");
-        assertTrue(readyReply.contains("/api/artifacts/88/public-download/") && readyReply.contains("/" + encodedQuarterlyName));
+        assertTrue(readyReply.contains("《季度复盘》"));
+        assertTrue(readyReply.contains("/api/artifacts/88/public-download/") && readyReply.contains("/ppt-88.pptx"));
+        assertFalse(readyReply.contains("%"));
         assertFalse(readyReply.contains("?exp="));
         assertTrue(readyReply.contains("https://www.epsilon.beauty/c/809"));
     }

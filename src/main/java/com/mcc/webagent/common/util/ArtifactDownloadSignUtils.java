@@ -2,13 +2,13 @@ package com.mcc.webagent.common.util;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
-import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.regex.Pattern;
 
 /**
  * 产物公开免登下载链接无状态 HMAC-SHA256 签名与常量时间验签工具类。
@@ -30,6 +30,8 @@ public final class ArtifactDownloadSignUtils {
     private static final String HMAC_SHA256_ALGORITHM = "HmacSHA256";
     private static final String SHA256_ALGORITHM = "SHA-256";
     private static final String PUBLIC_DOWNLOAD_PATH_TEMPLATE = "/api/artifacts/%d/public-download/%d/%s/%s";
+    private static final Pattern SAFE_ASCII_FILENAME_PATTERN = Pattern.compile("^[A-Za-z0-9._-]{1,40}$");
+    private static final Pattern SAFE_EXT_PATTERN = Pattern.compile("^\\.[A-Za-z0-9]{1,8}$");
 
     private ArtifactDownloadSignUtils() {
     }
@@ -112,14 +114,18 @@ public final class ArtifactDownloadSignUtils {
 
     /**
      * 构造零查询参数的纯路径公开签名下载完整 URL（{@code /api/artifacts/{id}/public-download/{exp}/{sig}/{filename}}），
-     * 确保 URL 严格以 {@code .pptx} 结尾，避免 QQ 富媒体抓取器将 {@code ?exp=...} 拼进展示文件名。
+     * 确保 URL 严格以简洁 ASCII 文件名结尾（如 {@code ppt-42.pptx}）：
+     * <ul>
+     *   <li>避免中文经百分号编码暴涨为超长 {@code %E4%B8%89...} 链接，也避免 QQ 富媒体抓取器将未解码的 {@code %XX} 直接展示为卡片文件名；</li>
+     *   <li>真实中文文件名仍由服务端响应头 {@code Content-Disposition: attachment; filename*=UTF-8''...} 与飞书 multipart 上传完整保留。</li>
+     * </ul>
      *
      * @param publicBaseUrl 对外站点根地址（如 {@code https://www.epsilon.beauty}）
      * @param artifactId    产物主键 ID
-     * @param pathFilename  URL 末段文件名（如 {@code deck-42.pptx}）
+     * @param pathFilename  建议文件名（若含非 ASCII 字符或超长则自动收敛为 {@code ppt-{artifactId}.{ext}}）
      * @param ttlSeconds    有效时长（秒）
      * @param secret        有效签名密钥
-     * @return 严格以 {@code /{filename}} 结尾的完整签名下载 URL
+     * @return 严格以纯 ASCII {@code /{filename}} 结尾的简短签名下载 URL
      */
     public static String buildPublicDownloadUrl(
             String publicBaseUrl,
@@ -130,15 +136,32 @@ public final class ArtifactDownloadSignUtils {
         long safeTtl = Math.max(60L, ttlSeconds);
         long exp = Instant.now().getEpochSecond() + safeTtl;
         String sig = sign(artifactId, exp, secret);
-        String safeName = (pathFilename == null || pathFilename.isBlank())
-                ? "deck-" + artifactId + ".pptx"
-                : pathFilename.trim();
-        String encodedFilename = URLEncoder.encode(safeName, StandardCharsets.UTF_8).replace("+", "%20");
+        String urlSafeName = resolveUrlSafePathFilename(artifactId, pathFilename);
         String base = publicBaseUrl != null ? publicBaseUrl.trim() : "";
         while (base.endsWith("/")) {
             base = base.substring(0, base.length() - 1);
         }
-        return base + String.format(PUBLIC_DOWNLOAD_PATH_TEMPLATE, artifactId, exp, sig, encodedFilename);
+        return base + String.format(PUBLIC_DOWNLOAD_PATH_TEMPLATE, artifactId, exp, sig, urlSafeName);
+    }
+
+    /**
+     * 将下载链接末段文件名收敛为简洁安全的纯 ASCII 形式：
+     * 已是简短 ASCII 文件名（如 {@code Q3-Report.pptx}）直接保留；含中文或特殊字符时收敛为 {@code ppt-{artifactId}{ext}}。
+     */
+    public static String resolveUrlSafePathFilename(long artifactId, String rawFilename) {
+        String trimmed = rawFilename != null ? rawFilename.trim() : "";
+        if (SAFE_ASCII_FILENAME_PATTERN.matcher(trimmed).matches() && !trimmed.contains("..")) {
+            return trimmed;
+        }
+        String ext = ".pptx";
+        int dot = trimmed.lastIndexOf('.');
+        if (dot > 0 && dot < trimmed.length() - 1) {
+            String candidate = trimmed.substring(dot);
+            if (SAFE_EXT_PATTERN.matcher(candidate).matches()) {
+                ext = candidate;
+            }
+        }
+        return "ppt-" + artifactId + ext;
     }
 
     private static byte[] sha256(byte[] input) {

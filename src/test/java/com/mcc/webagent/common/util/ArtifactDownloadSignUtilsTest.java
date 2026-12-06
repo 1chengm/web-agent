@@ -67,5 +67,11 @@ class ArtifactDownloadSignUtilsTest {
         String sig = segments[1];
         assertEquals("deck-42.pptx", segments[2]);
         assertTrue(ArtifactDownloadSignUtils.verify(42L, exp, sig, SECRET));
+
+        // 含中文标题时自动收敛为短 ASCII 路径段 ppt-{id}.pptx，避免 %E4%B8%89... 乱码与链接过长
+        String cnUrl = ArtifactDownloadSignUtils.buildPublicDownloadUrl(
+                "https://www.epsilon.beauty/", 20L, "三角函数与解三角形专题.pptx", 3600L, SECRET);
+        assertTrue(cnUrl.endsWith("/ppt-20.pptx"));
+        assertFalse(cnUrl.contains("%"));
     }
 }
