@@ -3,7 +3,7 @@ package com.mcc.webagent.strategy.ppt.export;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.common.enums.PptSlideStatusEnum;
 import com.mcc.webagent.config.WebAgentProperties;
-import com.mcc.webagent.manager.PptCatalogManager;
+import com.mcc.webagent.common.util.PptThemeCatalog;
 import com.mcc.webagent.model.dto.PptBlockDTO;
 import com.mcc.webagent.model.dto.PptFlexNodeDTO;
 import com.mcc.webagent.model.dto.PptSlideDTO;
@@ -44,9 +44,7 @@ class PoiPptxExportStrategyTest {
 
     @Test
     void rendersNativeTableFourChartTypesTimelineCalloutKpiAndEmbeddedPngWithoutCorruptNotes() throws Exception {
-        PptCatalogManager catalog = new PptCatalogManager(new WebAgentProperties());
-        catalog.init();
-        PptThemeDTO theme = catalog.getThemeOrDefault("editorial");
+        PptThemeDTO theme = PptThemeCatalog.getThemeOrDefault("editorial");
 
         PptBlockRenderExecutor blockRenderExecutor = new PptBlockRenderExecutor(List.of(
                 new TextBlockRenderStrategy(),

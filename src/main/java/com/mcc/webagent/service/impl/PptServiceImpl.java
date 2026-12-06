@@ -4,8 +4,8 @@ import com.mcc.webagent.agent.event.AgentEventMapper;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.enums.PptDeckStatusEnum;
 import com.mcc.webagent.common.exception.BusinessException;
+import com.mcc.webagent.common.util.PptThemeCatalog;
 import com.mcc.webagent.config.WebAgentProperties;
-import com.mcc.webagent.manager.PptCatalogManager;
 import com.mcc.webagent.manager.PptDeckManager;
 import com.mcc.webagent.manager.TurnPersistenceManager;
 import com.mcc.webagent.model.dto.PptOutlineDTO;
@@ -45,7 +45,6 @@ public class PptServiceImpl implements PptService {
     private static final int LOCK_STRIPES = 64;
 
     private final PptDeckManager pptDeckManager;
-    private final PptCatalogManager catalogManager;
     private final TurnPersistenceManager turnPersistenceManager;
     private final PptPipelineProcessorHelper pipelineHelper;
     private final WebAgentProperties properties;
@@ -53,7 +52,7 @@ public class PptServiceImpl implements PptService {
 
     @Override
     public List<PptThemeDTO> listThemes() {
-        return catalogManager.listThemes();
+        return PptThemeCatalog.listThemes();
     }
 
     @Override
@@ -137,7 +136,7 @@ public class PptServiceImpl implements PptService {
             throw BusinessException.forbidden("无权修改该会话的演示文稿");
         }
 
-        PptThemeDTO theme = catalogManager.getThemeOrDefault(themeId);
+        PptThemeDTO theme = resolveThemeOrDefault(themeId);
         PptPipelineContext ctx = PptPipelineContext.forOutlineGenerate(
                 userId, conversationId, turnId, existing, topic, slideCount, theme, attachmentIds, eventMapper);
         PptPipelineResult result = pipelineHelper.execute(ctx);
@@ -160,7 +159,7 @@ public class PptServiceImpl implements PptService {
             throw BusinessException.badRequest("请先生成 PPT 大纲后再生成完整幻灯片");
         }
 
-        PptThemeDTO theme = catalogManager.getThemeOrDefault(deck.getThemeId());
+        PptThemeDTO theme = resolveThemeOrDefault(deck.getThemeId());
         pptDeckManager.ensureStableArtifact(deck, turnId);
 
         PptPipelineContext ctx = PptPipelineContext.forDeckGenerate(
@@ -188,7 +187,7 @@ public class PptServiceImpl implements PptService {
                 throw BusinessException.badRequest("指定页码不存在：" + pageIndex);
             }
 
-            PptThemeDTO theme = catalogManager.getThemeOrDefault(deck.getThemeId());
+            PptThemeDTO theme = resolveThemeOrDefault(deck.getThemeId());
             pptDeckManager.ensureStableArtifact(deck, null);
 
             PptPipelineContext ctx = PptPipelineContext.forAgentSlideRewrite(
@@ -208,7 +207,7 @@ public class PptServiceImpl implements PptService {
         if (themeId == null || themeId.isBlank()) {
             throw BusinessException.badRequest("themeId 不能为空");
         }
-        if (!catalogManager.hasTheme(themeId)) {
+        if (!PptThemeCatalog.hasTheme(themeId)) {
             throw BusinessException.badRequest("不支持的主题 ID：" + themeId);
         }
 
@@ -216,8 +215,8 @@ public class PptServiceImpl implements PptService {
         return executeWithAgentLock(initialDeck.getId(), () -> {
             PptDeckPO deck = pptDeckManager.findOwnedDeckByConversation(userId, conversationId);
             String normalizedThemeId = themeId.trim();
-            PptThemeDTO currentTheme = catalogManager.getThemeOrDefault(deck.getThemeId());
-            PptThemeDTO targetTheme = catalogManager.getThemeOrDefault(normalizedThemeId);
+            PptThemeDTO currentTheme = resolveThemeOrDefault(deck.getThemeId());
+            PptThemeDTO targetTheme = resolveThemeOrDefault(normalizedThemeId);
 
             if (PptDeckManager.hasRenderedOrGeneratedSlides(deck)) {
                 pptDeckManager.ensureStableArtifact(deck, null);
@@ -260,7 +259,7 @@ public class PptServiceImpl implements PptService {
 
             String nextThemeId = deck.getThemeId();
             if (request.getThemeId() != null && !request.getThemeId().isBlank()) {
-                if (!catalogManager.hasTheme(request.getThemeId())) {
+                if (!PptThemeCatalog.hasTheme(request.getThemeId())) {
                     throw BusinessException.badRequest("不支持的主题 ID：" + request.getThemeId());
                 }
                 nextThemeId = request.getThemeId().trim();
@@ -291,7 +290,7 @@ public class PptServiceImpl implements PptService {
                 throw BusinessException.badRequest("指定页码不存在：" + targetPage);
             }
 
-            PptThemeDTO theme = catalogManager.getThemeOrDefault(deck.getThemeId());
+            PptThemeDTO theme = resolveThemeOrDefault(deck.getThemeId());
             if (!PptDeckStatusEnum.OUTLINE_DRAFT.matches(deck.getStatus())) {
                 pptDeckManager.ensureStableArtifact(deck, null);
             }
@@ -308,7 +307,7 @@ public class PptServiceImpl implements PptService {
         if (request == null || request.getThemeId() == null || request.getThemeId().isBlank()) {
             throw BusinessException.badRequest("themeId 不能为空");
         }
-        if (!catalogManager.hasTheme(request.getThemeId())) {
+        if (!PptThemeCatalog.hasTheme(request.getThemeId())) {
             throw BusinessException.badRequest("不支持的主题 ID：" + request.getThemeId());
         }
         return executeWithCanvasLock(deckId, () -> {
@@ -316,8 +315,8 @@ public class PptServiceImpl implements PptService {
             assertMutableForCanvas(deck, request.getRevision());
 
             String normalizedThemeId = request.getThemeId().trim();
-            PptThemeDTO currentTheme = catalogManager.getThemeOrDefault(deck.getThemeId());
-            PptThemeDTO targetTheme = catalogManager.getThemeOrDefault(normalizedThemeId);
+            PptThemeDTO currentTheme = resolveThemeOrDefault(deck.getThemeId());
+            PptThemeDTO targetTheme = resolveThemeOrDefault(normalizedThemeId);
 
             if (PptDeckManager.hasRenderedOrGeneratedSlides(deck)) {
                 pptDeckManager.ensureStableArtifact(deck, null);
@@ -367,6 +366,13 @@ public class PptServiceImpl implements PptService {
                     ErrorCodeEnum.RESOURCE_CONFLICT,
                     "演示文稿版本已更新（当前 revision=" + deck.getRevision() + "），请刷新后重试");
         }
+    }
+
+    private PptThemeDTO resolveThemeOrDefault(String themeId) {
+        String defaultId = properties != null && properties.getPpt() != null
+                ? properties.getPpt().getDefaultThemeId()
+                : "editorial";
+        return PptThemeCatalog.getThemeOrDefault(themeId, defaultId);
     }
 
     private ReentrantLock lockForDeck(Long deckId) {

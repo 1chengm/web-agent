@@ -87,10 +87,7 @@ public class QqWsGateway extends AbstractChannelWsGateway {
 
     @Override
     protected boolean isConfigured() {
-        WebAgentProperties.Channel.QqBot cfg = properties.getChannel().getQqBot();
-        return cfg != null && cfg.isEnabled()
-                && StringUtils.hasText(cfg.getAppId())
-                && StringUtils.hasText(cfg.getClientSecret());
+        return properties.getChannel().isChannelEnabled(ChannelTypeEnum.QQ_BOT);
     }
 
     @Override

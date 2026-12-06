@@ -1,7 +1,6 @@
 package com.mcc.webagent.strategy.channel;
 
 import com.mcc.webagent.common.enums.ChannelTypeEnum;
-import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.model.dto.ChannelOutboundReplyDTO;
 import com.mcc.webagent.model.param.ChannelFileReplyParam;
 import com.mcc.webagent.model.param.QqSendMessageParam;
@@ -9,7 +8,6 @@ import com.mcc.webagent.model.param.QqUploadMediaParam;
 import com.mcc.webagent.rpc.http.QqBotHttpClient;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
-import org.springframework.util.StringUtils;
 
 /**
  * QQ 开放平台机器人渠道薄策略实现：按 {@code chatScope} 将统一出站请求委托给 {@link QqBotHttpClient}。
@@ -21,28 +19,11 @@ import org.springframework.util.StringUtils;
 @RequiredArgsConstructor
 public class QqBotChannelStrategy implements ChannelAdapterStrategy {
 
-    private final WebAgentProperties properties;
-
     private final QqBotHttpClient qqBotHttpClient;
 
     @Override
     public ChannelTypeEnum channelType() {
         return ChannelTypeEnum.QQ_BOT;
-    }
-
-    @Override
-    public boolean isEnabled() {
-        WebAgentProperties.Channel.QqBot cfg = properties.getChannel().getQqBot();
-        return cfg != null
-                && cfg.isEnabled()
-                && StringUtils.hasText(cfg.getAppId())
-                && StringUtils.hasText(cfg.getClientSecret());
-    }
-
-    @Override
-    public String appId() {
-        WebAgentProperties.Channel.QqBot cfg = properties.getChannel().getQqBot();
-        return cfg != null && cfg.getAppId() != null ? cfg.getAppId().trim() : "";
     }
 
     @Override

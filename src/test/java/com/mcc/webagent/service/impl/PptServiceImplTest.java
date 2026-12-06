@@ -15,9 +15,7 @@ import com.mcc.webagent.common.enums.PptStageEnum;
 import com.mcc.webagent.common.enums.SseEventTypeEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.config.WebAgentProperties;
-import com.mcc.webagent.manager.DocumentIngestManager;
 import com.mcc.webagent.manager.ObjectStorageManager;
-import com.mcc.webagent.manager.PptCatalogManager;
 import com.mcc.webagent.manager.PptDeckManager;
 import com.mcc.webagent.manager.TurnPersistenceManager;
 import com.mcc.webagent.mapper.ArtifactMapper;
@@ -103,13 +101,11 @@ class PptServiceImplTest {
 
     private PptDeckMapper pptDeckMapper;
     private ArtifactMapper artifactMapper;
-    private DocumentIngestManager documentIngestManager;
     private TurnPersistenceManager turnPersistenceManager;
     private ModelFactory modelFactory;
     private Model mockModel;
     private ObjectStorageManager storageManager;
     private ObjectProvider<ObjectStorageManager> storageProvider;
-    private PptCatalogManager catalogManager;
     private PptDeckManager pptDeckManager;
     private WebAgentProperties props;
     private ObjectMapper objectMapper;
@@ -133,7 +129,6 @@ class PptServiceImplTest {
 
         pptDeckMapper = Mockito.mock(PptDeckMapper.class);
         artifactMapper = Mockito.mock(ArtifactMapper.class);
-        documentIngestManager = Mockito.mock(DocumentIngestManager.class);
         turnPersistenceManager = Mockito.mock(TurnPersistenceManager.class);
         modelFactory = Mockito.mock(ModelFactory.class);
         mockModel = Mockito.mock(Model.class);
@@ -142,9 +137,7 @@ class PptServiceImplTest {
         when(storageProvider.getIfAvailable()).thenReturn(storageManager);
 
         props.getPpt().getImage().setProvider(PlaceholderImageStrategy.CODE);
-        catalogManager = new PptCatalogManager(props);
-        catalogManager.init();
-        pptDeckManager = new PptDeckManager(pptDeckMapper, artifactMapper);
+        pptDeckManager = Mockito.spy(new PptDeckManager(pptDeckMapper, artifactMapper, storageProvider, props));
         imageStrategyExecutor = new PptImageStrategyExecutor(List.of(new PlaceholderImageStrategy()), props);
 
         when(modelFactory.hasSlot(ModelSlotEnum.PPT)).thenReturn(true);
@@ -166,8 +159,7 @@ class PptServiceImplTest {
         PptxExportStrategy exportStrategy = new PoiPptxExportStrategy(blockRenderExecutor);
         PptLlmClient llmClient = new PptLlmClient(modelFactory, props);
         List<PptPipelineProcessor> processors = List.of(
-                new PptOutlineGenerateProcessor(
-                        documentIngestManager, catalogManager, pptDeckManager, llmClient, props),
+                new PptOutlineGenerateProcessor(pptDeckManager, llmClient, props),
                 new PptSlidesGenerateProcessor(pptDeckManager, llmClient, props),
                 new PptAgentSlideRewriteProcessor(llmClient),
                 new PptCanvasSlideUpdateProcessor(pptDeckManager),
@@ -175,14 +167,14 @@ class PptServiceImplTest {
                 new PptImageResolveProcessor(pptDeckManager, customImageExecutor, storageProvider, props),
                 new PptRenderExportProcessor(pptDeckManager, exportStrategy, storageProvider, props));
         PptPipelineProcessorHelper helper = new PptPipelineProcessorHelper(processors, pptDeckManager);
-        return new PptServiceImpl(pptDeckManager, catalogManager, turnPersistenceManager, helper, props);
+        return new PptServiceImpl(pptDeckManager, turnPersistenceManager, helper, props);
     }
 
     @Test
     void generateOutlineIngestsAttachmentsCachesSourceSummaryAndUpsertsSameDeckOnReRun() {
         List<PptSourceSectionDTO> sections = List.of(
                 new PptSourceSectionDTO(50L, "spec.md", "S1:1", "背景", "核心需求摘要"));
-        when(documentIngestManager.ingestAttachments(1L, 10L, List.of(50L))).thenReturn(sections);
+        Mockito.doReturn(sections).when(pptDeckManager).ingestSourceAttachments(1L, 10L, List.of(50L));
         when(mockModel.stream(anyList(), anyList(), any())).thenReturn(Flux.just(
                 chatResp("""
                         {"title":"云原生架构汇报","slides":[
@@ -247,7 +239,7 @@ class PptServiceImplTest {
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCodeEnum.FORBIDDEN);
 
-        verify(documentIngestManager, never()).ingestAttachments(any(), any(), any());
+        verify(pptDeckManager, never()).ingestSourceAttachments(any(), any(), any());
         verify(mockModel, never()).stream(anyList(), anyList(), any());
     }
 
@@ -276,7 +268,7 @@ class PptServiceImplTest {
 
         PptDeckVO result = service.generateDeck(1L, 10L, 2L, "请精简表达", eventMapper, new AtomicBoolean(false));
 
-        verify(documentIngestManager, never()).ingestAttachments(any(), any(), any());
+        verify(pptDeckManager, never()).ingestSourceAttachments(any(), any(), any());
         assertThat(result.getStatus()).isEqualTo(PptDeckStatusEnum.READY.getCode());
         assertThat(result.getStage()).isEqualTo(PptStageEnum.RENDER.getCode());
         assertThat(result.getSlides()).hasSize(2);

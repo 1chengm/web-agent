@@ -184,6 +184,40 @@ public class ChannelTaskManager {
     }
 
     /**
+     * 聚合回填分支任务里程碑并同步写入控制面活动事件（异常静默兜底，绝不中断 IM 交付主流程）。
+     */
+    public void recordMilestone(
+            ChannelTaskPO task,
+            Long branchConvId,
+            ChannelTaskStatusEnum newStatus,
+            String updatedTitle,
+            String latestSummary,
+            String publicUrl,
+            ChannelTaskEventTypeEnum eventType) {
+        try {
+            ChannelTaskPO targetTask = task != null
+                    ? task
+                    : (branchConvId != null ? findByConversationId(branchConvId) : null);
+            if (targetTask == null || targetTask.getId() == null) {
+                return;
+            }
+            updateTaskProgress(ChannelTaskUpdateParam.builder()
+                    .taskId(targetTask.getId())
+                    .status(newStatus != null ? newStatus.getCode() : null)
+                    .title(StringUtils.hasText(updatedTitle) ? updatedTitle.trim() : null)
+                    .latestSummary(latestSummary)
+                    .publicUrl(publicUrl)
+                    .build());
+            if (eventType != null && StringUtils.hasText(latestSummary)) {
+                insertEventForTask(targetTask, eventType, null, latestSummary);
+            }
+        } catch (Exception e) {
+            log.warn("更新分支任务里程碑失败（已捕获不中断 IM 交付）：branchConvId={}, error={}",
+                    branchConvId, e.getMessage());
+        }
+    }
+
+    /**
      * 将指定窗口下所有未归档任务卡批量置为 {@code archived = true}（用于 {@code /new} 重置及 DM 解绑/换绑隔离）。
      */
     public void archiveWindowTasks(ChannelTaskWindowParam window) {

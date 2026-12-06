@@ -3,8 +3,10 @@ package com.mcc.webagent.manager;
 import com.mcc.webagent.common.enums.ArtifactKindEnum;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.exception.BusinessException;
+import com.mcc.webagent.common.util.DocumentTextExtractor;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.mapper.ArtifactMapper;
+import com.mcc.webagent.mapper.PptDeckMapper;
 import com.mcc.webagent.model.dto.PptSourceSectionDTO;
 import com.mcc.webagent.model.po.ArtifactPO;
 import org.apache.pdfbox.pdmodel.PDDocument;
@@ -28,7 +30,7 @@ class DocumentIngestManagerTest {
 
     private ArtifactMapper artifactMapper;
     private ObjectStorageManager storageManager;
-    private DocumentIngestManager ingestManager;
+    private PptDeckManager pptDeckManager;
 
     @SuppressWarnings("unchecked")
     @BeforeEach
@@ -37,7 +39,8 @@ class DocumentIngestManagerTest {
         storageManager = Mockito.mock(ObjectStorageManager.class);
         ObjectProvider<ObjectStorageManager> provider = Mockito.mock(ObjectProvider.class);
         when(provider.getIfAvailable()).thenReturn(storageManager);
-        ingestManager = new DocumentIngestManager(artifactMapper, provider, new WebAgentProperties());
+        pptDeckManager = new PptDeckManager(
+                Mockito.mock(PptDeckMapper.class), artifactMapper, provider, new WebAgentProperties());
     }
 
     @Test
@@ -58,7 +61,7 @@ class DocumentIngestManagerTest {
         when(storageManager.getObject("web-agent", "attachments/report.docx"))
                 .thenReturn(new ByteArrayInputStream(docxOut.toByteArray()));
 
-        List<PptSourceSectionDTO> sections = ingestManager.ingestAttachments(1L, 100L, List.of(11L, 12L));
+        List<PptSourceSectionDTO> sections = pptDeckManager.ingestSourceAttachments(1L, 100L, List.of(11L, 12L));
         assertThat(sections).hasSize(3);
         assertThat(sections.get(0).getSectionRef()).isEqualTo("S1:1");
         assertThat(sections.get(0).getHeading()).isEqualTo("产品定位");
@@ -72,7 +75,7 @@ class DocumentIngestManagerTest {
             pdf.addPage(new PDPage());
             pdf.save(pdfOut);
         }
-        assertThat(ingestManager.parseDocumentBytes(13L, 3, "empty.pdf", pdfOut.toByteArray())).isEmpty();
+        assertThat(DocumentTextExtractor.extractSections(13L, 3, "empty.pdf", pdfOut.toByteArray())).isEmpty();
     }
 
     @Test
@@ -80,7 +83,7 @@ class DocumentIngestManagerTest {
         ArtifactPO others = buildUploadArtifact(21L, 2L, 100L, "secret.md", "attachments/secret.md");
         when(artifactMapper.selectById(21L)).thenReturn(others);
 
-        assertThatThrownBy(() -> ingestManager.ingestAttachments(1L, 100L, List.of(21L)))
+        assertThatThrownBy(() -> pptDeckManager.ingestSourceAttachments(1L, 100L, List.of(21L)))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCodeEnum.FORBIDDEN);
@@ -88,7 +91,7 @@ class DocumentIngestManagerTest {
         ArtifactPO boundToOtherConv = buildUploadArtifact(22L, 1L, 200L, "other.md", "attachments/other.md");
         when(artifactMapper.selectById(22L)).thenReturn(boundToOtherConv);
 
-        assertThatThrownBy(() -> ingestManager.ingestAttachments(1L, 100L, List.of(22L)))
+        assertThatThrownBy(() -> pptDeckManager.ingestSourceAttachments(1L, 100L, List.of(22L)))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCodeEnum.FORBIDDEN);

@@ -12,46 +12,62 @@ import java.util.Optional;
 public enum ChannelRouteActionEnum {
 
     /** 账号绑定（{@code /bind <8位绑定码>}） */
-    BIND("BIND"),
+    BIND("BIND", null, null),
 
     /** 帮助说明（{@code /help} 或空消息） */
-    HELP("HELP"),
+    HELP("HELP", null, null),
 
     /** 开启全新对话并归档当前窗口任务卡（{@code /new}） */
-    NEW_CHAT("NEW_CHAT"),
+    NEW_CHAT("NEW_CHAT", null, null),
 
     /** 查看当前聊天窗口近期活跃任务列表（{@code /tasks}） */
-    LIST_TASKS("LIST_TASKS"),
+    LIST_TASKS("LIST_TASKS", null, null),
 
     /** 派生全新 PPT 分支任务（{@code /ppt <主题>} 或自然语言新建） */
-    START_PPT("START_PPT"),
+    START_PPT("START_PPT", "群聊 /ppt 功能", "生成演示文稿"),
 
     /** 派生全新 WebApp 分支任务（{@code /web <需求>} 或自然语言新建） */
-    START_WEB_APP("START_WEB_APP"),
+    START_WEB_APP("START_WEB_APP", "群聊 /web 功能", "构建网页应用"),
 
     /** 续接指定 {@code #seq} 任务（显式 {@code #编号}、唯一近期大纲确认或 LLM 指定） */
-    CONTINUE_TASK("CONTINUE_TASK"),
+    CONTINUE_TASK("CONTINUE_TASK", "群聊任务协作", "继续编辑任务"),
 
     /** 发布网页应用并回传公开链接（{@code /publish [#seq]}、{@code #seq 发布} 或 LLM 指定） */
-    PUBLISH_WEB_APP("PUBLISH_WEB_APP"),
+    PUBLISH_WEB_APP("PUBLISH_WEB_APP", "群聊网页应用发布", "发布网页应用"),
 
     /** 打断/停止正在运行中的任务（{@code /stop [#seq]}、{@code #seq 停止} 或 LLM 指定） */
-    STOP_TASK("STOP_TASK"),
+    STOP_TASK("STOP_TASK", "群聊任务停止", "停止任务"),
 
     /** 存在多个同类型候选任务且指代含糊，需向用户简短反问确认 */
-    CLARIFY("CLARIFY"),
+    CLARIFY("CLARIFY", null, null),
 
     /** 留在常驻主干 {@code CHAT} 会话直接对话 */
-    DIRECT_CHAT("DIRECT_CHAT");
+    DIRECT_CHAT("DIRECT_CHAT", null, null);
 
     private final String code;
+    private final String groupFeatureName;
+    private final String groupActionDesc;
 
-    ChannelRouteActionEnum(String code) {
+    ChannelRouteActionEnum(String code, String groupFeatureName, String groupActionDesc) {
         this.code = code;
+        this.groupFeatureName = groupFeatureName;
+        this.groupActionDesc = groupActionDesc;
     }
 
     public String getCode() {
         return code;
+    }
+
+    public boolean requiresBoundUserInGroup() {
+        return groupFeatureName != null;
+    }
+
+    public String getGroupFeatureName() {
+        return groupFeatureName;
+    }
+
+    public String getGroupActionDesc() {
+        return groupActionDesc;
     }
 
     public boolean matches(String value) {

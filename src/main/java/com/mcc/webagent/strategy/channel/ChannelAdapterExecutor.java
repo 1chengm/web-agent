@@ -3,6 +3,7 @@ package com.mcc.webagent.strategy.channel;
 import com.mcc.webagent.common.enums.ChannelTypeEnum;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.exception.BusinessException;
+import com.mcc.webagent.config.WebAgentProperties;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -12,7 +13,8 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * IM 多渠道出站策略路由执行器：按 {@link ChannelTypeEnum} 路由并校验对应 {@link ChannelAdapterStrategy}。
+ * IM 多渠道出站策略路由执行器：按 {@link ChannelTypeEnum} 路由并基于 {@link WebAgentProperties.Channel}
+ * 唯一配置真源校验渠道启用态。
  *
  * @author web-agent
  * @since 2026-12-05
@@ -22,6 +24,7 @@ import java.util.Optional;
 public class ChannelAdapterExecutor {
 
     private final List<ChannelAdapterStrategy> strategyList;
+    private final WebAgentProperties properties;
 
     private volatile Map<ChannelTypeEnum, ChannelAdapterStrategy> strategyIndex;
 
@@ -40,7 +43,7 @@ public class ChannelAdapterExecutor {
      */
     public ChannelAdapterStrategy resolveEnabled(ChannelTypeEnum channelType) {
         ChannelAdapterStrategy strategy = findStrategy(channelType).orElse(null);
-        if (strategy == null || !strategy.isEnabled()) {
+        if (strategy == null || properties == null || !properties.getChannel().isChannelEnabled(channelType)) {
             throw BusinessException.of(ErrorCodeEnum.CHANNEL_UNSUPPORTED);
         }
         return strategy;

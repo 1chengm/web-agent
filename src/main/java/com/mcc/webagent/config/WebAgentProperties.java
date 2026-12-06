@@ -1,7 +1,9 @@
 package com.mcc.webagent.config;
 
+import com.mcc.webagent.common.enums.ChannelTypeEnum;
 import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.util.StringUtils;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -311,6 +313,49 @@ public class WebAgentProperties {
         private Router router = new Router();
 
         /**
+         * 判断指定 IM 渠道是否已在配置中启用且凭据完整（全链路唯一配置真源，供网关与出站路由器共用）。
+         */
+        public boolean isChannelEnabled(ChannelTypeEnum channelType) {
+            if (channelType == null) {
+                return false;
+            }
+            return switch (channelType) {
+                case FEISHU -> feishu != null && feishu.isConfigured();
+                case QQ_BOT -> qqBot != null && qqBot.isConfigured();
+                default -> false;
+            };
+        }
+
+        /**
+         * 返回指定 IM 渠道配置的机器人应用 ID（未配置时返回空串）。
+         */
+        public String resolveAppId(ChannelTypeEnum channelType) {
+            if (channelType == null) {
+                return "";
+            }
+            String raw = switch (channelType) {
+                case FEISHU -> feishu != null ? feishu.getAppId() : null;
+                case QQ_BOT -> qqBot != null ? qqBot.getAppId() : null;
+                default -> null;
+            };
+            return raw != null ? raw.trim() : "";
+        }
+
+        /**
+         * 返回去除尾部斜杠后的公网基础地址。
+         */
+        public String resolvePublicBaseUrl() {
+            if (!StringUtils.hasText(publicBaseUrl)) {
+                return "https://www.epsilon.beauty";
+            }
+            String trimmed = publicBaseUrl.trim();
+            while (trimmed.endsWith("/")) {
+                trimmed = trimmed.substring(0, trimmed.length() - 1);
+            }
+            return trimmed;
+        }
+
+        /**
          * 飞书机器人长连接与 OpenAPI 配置。
          */
         @Data
@@ -319,6 +364,10 @@ public class WebAgentProperties {
             private String appId = "";
             private String appSecret = "";
             private String apiBaseUrl = "https://open.feishu.cn/open-apis";
+
+            public boolean isConfigured() {
+                return enabled && StringUtils.hasText(appId) && StringUtils.hasText(appSecret);
+            }
         }
 
         /**
@@ -332,6 +381,10 @@ public class WebAgentProperties {
             private String tokenUrl = "https://bots.qq.com/app/getAppAccessToken";
             private String apiBaseUrl = "https://api.sgroup.qq.com";
             private boolean sandbox = false;
+
+            public boolean isConfigured() {
+                return enabled && StringUtils.hasText(appId) && StringUtils.hasText(clientSecret);
+            }
         }
 
         /**

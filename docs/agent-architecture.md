@@ -159,8 +159,8 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
   - `BuilderCircuitBreakerMiddleware`：构建沙箱连续失败熔断保护。
 
 ### 5.2 Turn 与连接解耦（Redis Stream + SSE）
-- `POST /api/chat/turns` 快速落库 `chat_turn(status='RUNNING')`（靠部分唯一索引 `uk_turn_active` 防止同会话并发），提交异步线程池 `turnExecutor` 立即返回 `turnId`；
-- `TurnEventPublisher` 将内部事件经 `AgentEventMapper` / `PptEventEmitter` 统一映射为标准 SSE 帧写入 Redis Stream（`MAXLEN ~ 20000`，TTL 1h），`GET /api/chat/turns/{id}/events` 支持 `Last-Event-ID` / `?after=` 断线补帧与 15s 心跳；
+- `TurnServiceImpl` 专注轮次生命周期编排，内存运行态由包级 `ActiveTurnRegistry` 托管，产物终态提取收敛至 `TurnCompletionResult.fromBlocks(...)`，并通过内部 `TurnLaunchSpec` 消除长参数列表；
+- `TurnEventServiceImpl` 作为轻量门面组合三个单一职责协作者：`TurnDeltaCoalescer`（40ms 增量微批合并）、`TurnEventStreamStore`（Redis Stream `MAXLEN ~ 20000` / TTL 1h 与内存降级）与 `TurnSseBroadcaster`（`Last-Event-ID` / `?after=` 断线补帧与 15s 心跳）；
 - `POST /api/chat/turns/{id}/stop` 协作中断执行并落 `STOPPED` 终态；终态将聚合结构化 `blocks` 落库 `chat_message`，并由会话详情直接返回 `latestArtifact`（及 `ppt` 模式的完整 `ppt_deck`）实现刷新零丢失恢复。
 
 ### 5.3 WebApp 构建沙箱与两阶段发布链
@@ -172,13 +172,14 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
   3. `/api/sites/{siteId}/files`、`/file`、`/download` 直接读取本地归档源码或打包下载，零容器唤醒。
 
 ### 5.4 PPT 生成流水线（`processor/ppt/*` + `strategy/ppt/*`）
-- **参考文档摄取**：`DocumentIngestManager` 基于 Apache PDFBox 3.0.5 与 Apache POI 5.4.1 解析用户上传的参考文档并写入 `artifact`；
+- **高内聚 PPT 领域模型与参考文档摄取**：静态内置主题与 Flex 预设收敛至纯只读资产类 `PptThemeCatalog`（零 Manager 冗余）；参考文档解析抽为纯无状态 `DocumentTextExtractor`（PDFBox 3.0.5 + POI 5.4.1 + Markdown/TXT），并由 `PptDeckManager.ingestSourceAttachments(...)` 统一组合 `ArtifactMapper` 与 MinIO 聚合调用；
 - **大纲与并发分页及配图防拖死/竞态**：`PptOutlineGenerateProcessor` → `PptSlidesGenerateProcessor`（默认 6 页并发 + 自动单页修复）→ `PptImageResolveProcessor`（对接百炼 Token Plan `qwen-image-3.0-pro`，默认并发 `concurrency=4`、错峰 `stagger-delay-ms=500`、对齐 DashScope 官方默认读超时 `timeout-seconds=300`、关闭额外提示词扩写 `prompt-extend=false`、`imageGenRetryTemplate` 最多重试 1 次、Stage 3 配图总时长预算硬上限 `stage-timeout-seconds=600s`，超时优雅降级矢量占位进入 `.pptx` 导出；每张配图入 MinIO 后在 `slideCheckpointLock` 锁内原子回填 `imageUrl` → `saveSlidesCheckpoint` 增量落库 → 推 `slide_ready` SSE 帧，避免刷新丢图）；
 - **实时编辑与导出**：支持前端大纲修改、单页内容微调（`PptCanvasSlideUpdateProcessor`）、Agent 指令重写单页（`PptAgentSlideRewriteProcessor`）、实时切换主题（`PptThemeSwitchProcessor`），并通过 `PoiPptxExportStrategy` + 8 类 `PptBlockRenderStrategy` 原生导出可编辑 `.pptx`；Web 与 IM 下载文件名统一由 `PptDeckManager.buildPptxFilename(...)` 生成可读中文/规范标题（彻底消除 `deck-{id}.pptx` 硬编码）。
 
-### 5.5 IM 多渠道 SuperAgent Router 与主干-分支实时状态回流架构（v0.6.6）
-- **零公网 Webhook 暴露、三态提示词、三元组缓存隔离与出站降级**：
-  - 飞书走官方 `oapi-sdk:2.8.2` 长连接 WS（`FeishuWsGateway`，Java 21 虚拟线程启动），QQ 走 OpenAPI v2 WebSocket Gateway 状态机（`QqWsGateway`），均继承 `AbstractChannelWsGateway` 纯出站建连；`ChannelIngressServiceImpl` 直接持有通用有界 `ExpiringCache` 完成 15 分钟事件去重（上限 10,000）与 120s CLARIFY 态缓存（上限 2,000），全部 IM 对话/创作轮次默认开启思考 + 联网搜索；
+### 5.5 IM 多渠道 SuperAgent Router 与主干-分支实时状态回流架构（v0.6.7）
+- **零公网 Webhook 暴露、纯净出站策略、三态场景策略与终态交付策略**：
+  - 飞书走官方 `oapi-sdk:2.8.2` 长连接 WS（`FeishuWsGateway`，Java 21 虚拟线程启动），QQ 走 OpenAPI v2 WebSocket Gateway 状态机（`QqWsGateway`），均继承 `AbstractChannelWsGateway` 纯出站建连；`ChannelAdapterStrategy` 仅保留纯粹出站发送契约（`channelType` / `sendTextReply` / `sendFileReply` / `prefersPublicFileUrl`），渠道启停与 `appId` 唯一归口 `WebAgentProperties.Channel`；
+  - `ChannelIngressServiceImpl` 委托 `ChannelReplyTemplates`（纯静态文案模板）、`ChannelTaskCoordinator`（进度视图增强与 WebApp 发布）与 `strategy/channel/delivery/ChannelDeliveryExecutor`（`ChatDeliveryStrategy` / `WebAppDeliveryStrategy` / `PptDeliveryStrategy` 零模式 `if/else` 分发），并在 `switch` 前基于 `ChannelRouteActionEnum` 元数据统一执行群聊未绑定权限前置守卫；
   - `ChatModeHandler` 委托 `strategy/chat/ChatSceneExecutor` + 3 个 `ChatSceneStrategy`（`WebChatSceneStrategy` / `ImDmChatSceneStrategy` / `ImGroupChatSceneStrategy`）零 `if/else` 路由渠道场景并声明各自 `profileKey`（`web` / `im-dm` / `im-group`）；`HarnessAgentExecutor.AgentCacheKey(mode, profileKey, memoryEnabled)` 直接消费规格自声明的 `profileKey`，执行器底层零渠道耦合；全项目 JSON 序列化/反序列化统一收敛至全局静态 `JsonUtils`（与 `Jackson2Config` 共用同一配置实例，零重复 `@Qualifier("jackson2ObjectMapper")` 注入）；
   - QQ 被动回复携带的 `msg_id` 超 5 分钟返回非 2xx 时，`QqBotHttpClient` 自动剥离 `msg_id`/`msg_seq` 降级为主动消息重试 1 次。
 - **常驻 `CHAT` 主干 + `channel_task` / `channel_task_event` 分支→主干实时状态回流（L1 热推 + L2 按需深查）**：

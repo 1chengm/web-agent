@@ -52,10 +52,7 @@ public class FeishuWsGateway extends AbstractChannelWsGateway {
 
     @Override
     protected boolean isConfigured() {
-        WebAgentProperties.Channel.Feishu cfg = properties.getChannel().getFeishu();
-        return cfg != null && cfg.isEnabled()
-                && StringUtils.hasText(cfg.getAppId())
-                && StringUtils.hasText(cfg.getAppSecret());
+        return properties.getChannel().isChannelEnabled(ChannelTypeEnum.FEISHU);
     }
 
     @Override

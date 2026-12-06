@@ -4,10 +4,13 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.mcc.webagent.common.enums.ArtifactKindEnum;
 import com.mcc.webagent.common.enums.ArtifactStatusEnum;
+import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.enums.PptDeckStatusEnum;
 import com.mcc.webagent.common.enums.PptSlideStatusEnum;
 import com.mcc.webagent.common.enums.PptStageEnum;
 import com.mcc.webagent.common.exception.BusinessException;
+import com.mcc.webagent.common.util.DocumentTextExtractor;
+import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.mapper.ArtifactMapper;
 import com.mcc.webagent.mapper.PptDeckMapper;
 import com.mcc.webagent.model.dto.PptOutlineDTO;
@@ -17,10 +20,13 @@ import com.mcc.webagent.model.po.ArtifactPO;
 import com.mcc.webagent.model.po.PptDeckPO;
 import com.mcc.webagent.model.vo.PptDeckVO;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
+import java.io.InputStream;
 import java.security.MessageDigest;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -29,9 +35,9 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * PPT 演示文稿与稳定产物（{@code ppt_deck} / {@code artifact}）持久化管理器。
- * <p>严格遵守单向分层边界：零 {@code agent.*} 包依赖，仅负责数据库读写、归属校验、
- * 状态检查点落库与 VO 转换，SSE 推帧由上层调用 {@code PptEventEmitter} 完成。</p>
+ * PPT 演示文稿领域聚合管理器（{@code ppt_deck} / {@code artifact} / 参考文档摄取）：
+ * <p>严格遵守单向分层边界：零 {@code agent.*} 包依赖，统一聚合数据库读写、归属校验、
+ * 上传参考文档 MinIO 拉取与切片、状态检查点落库与 VO 转换，SSE 推帧由上层调用 {@code PptEventEmitter} 完成。</p>
  *
  * @author web-agent
  * @since 2026-12-02
@@ -45,8 +51,9 @@ public class PptDeckManager {
     private static final int MAX_ERROR_MSG_LENGTH = 500;
 
     private final PptDeckMapper pptDeckMapper;
-
     private final ArtifactMapper artifactMapper;
+    private final ObjectProvider<ObjectStorageManager> storageManagerProvider;
+    private final WebAgentProperties properties;
 
     public PptDeckPO findByConversationId(Long conversationId) {
         if (conversationId == null || conversationId <= 0L) {
@@ -103,6 +110,77 @@ public class PptDeckManager {
             throw BusinessException.forbidden("无权访问该演示文稿");
         }
         return deck;
+    }
+
+    /**
+     * 校验上传文档附件归属（用户 + UPLOAD 类型 + 会话隔离），从 MinIO 读取字节并委托
+     * {@link DocumentTextExtractor} 提取结构化引用段落。
+     */
+    public List<PptSourceSectionDTO> ingestSourceAttachments(
+            Long userId, Long conversationId, List<Long> attachmentIds) {
+        if (attachmentIds == null || attachmentIds.isEmpty()) {
+            return Collections.emptyList();
+        }
+        ObjectStorageManager storageManager = storageManagerProvider != null
+                ? storageManagerProvider.getIfAvailable()
+                : null;
+        if (storageManager == null) {
+            throw BusinessException.of(ErrorCodeEnum.STORAGE_UNAVAILABLE);
+        }
+
+        List<PptSourceSectionDTO> allSections = new ArrayList<>();
+        int sourceIndex = 0;
+        for (Long artifactId : attachmentIds) {
+            if (artifactId == null || artifactId <= 0L) {
+                continue;
+            }
+            ArtifactPO artifact = findOwnedUploadArtifact(userId, conversationId, artifactId);
+            sourceIndex++;
+
+            String bucket = (artifact.getBucket() != null && !artifact.getBucket().isBlank())
+                    ? artifact.getBucket()
+                    : properties.getMinio().getBucket();
+            byte[] bytes = readArtifactBytes(storageManager, bucket, artifact.getObjectKey());
+            String filename = artifact.getFilename() != null ? artifact.getFilename() : "document.txt";
+            List<PptSourceSectionDTO> parsed = DocumentTextExtractor.extractSections(
+                    artifactId, sourceIndex, filename, bytes);
+            for (PptSourceSectionDTO sec : parsed) {
+                if (allSections.size() >= DocumentTextExtractor.MAX_TOTAL_SECTIONS) {
+                    return allSections;
+                }
+                allSections.add(sec);
+            }
+        }
+        return allSections;
+    }
+
+    private ArtifactPO findOwnedUploadArtifact(Long userId, Long conversationId, Long artifactId) {
+        ArtifactPO artifact = artifactMapper.selectById(artifactId);
+        if (artifact == null) {
+            throw BusinessException.notFound("参考文档附件不存在：" + artifactId);
+        }
+        if (!Objects.equals(userId, artifact.getUserId())) {
+            throw BusinessException.forbidden("无权访问他人上传的参考文档：" + artifactId);
+        }
+        if (!ArtifactKindEnum.UPLOAD.getCode().equals(artifact.getKind())) {
+            throw BusinessException.forbidden("仅支持引用用户上传文档附件：" + artifactId);
+        }
+        if (artifact.getConversationId() != null
+                && conversationId != null
+                && !Objects.equals(artifact.getConversationId(), conversationId)) {
+            throw BusinessException.forbidden("该附件已绑定其他会话，禁止跨会话引用：" + artifactId);
+        }
+        return artifact;
+    }
+
+    private static byte[] readArtifactBytes(ObjectStorageManager storage, String bucket, String objectKey) {
+        try (InputStream in = storage.getObject(bucket, objectKey)) {
+            return in.readAllBytes();
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "读取参考文档失败：" + e.getMessage(), e);
+        }
     }
 
     public void ensureStableArtifact(PptDeckPO deck, Long turnId) {

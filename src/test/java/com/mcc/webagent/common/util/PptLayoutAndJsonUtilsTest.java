@@ -3,7 +3,7 @@ package com.mcc.webagent.common.util;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.common.enums.PptSlideStatusEnum;
 import com.mcc.webagent.config.WebAgentProperties;
-import com.mcc.webagent.manager.PptCatalogManager;
+import com.mcc.webagent.common.util.PptThemeCatalog;
 import com.mcc.webagent.model.dto.PptBlockDTO;
 import com.mcc.webagent.model.dto.PptFlexNodeDTO;
 import com.mcc.webagent.model.dto.PptSlideDTO;
@@ -100,10 +100,8 @@ class PptLayoutAndJsonUtilsTest {
 
         assertThat(PptLayoutUtils.checkOverflow(slide)).isNotEmpty();
 
-        PptCatalogManager catalog = new PptCatalogManager(new WebAgentProperties());
-        catalog.init();
-        assertThat(catalog.listThemes()).hasSize(4);
-        assertThat(catalog.listPresets()).hasSize(12);
-        assertThat(catalog.getThemeOrDefault("unknown").getId()).isEqualTo("editorial");
+        assertThat(PptThemeCatalog.listThemes()).hasSize(4);
+        assertThat(PptThemeCatalog.listPresets()).hasSize(12);
+        assertThat(PptThemeCatalog.getThemeOrDefault("unknown").getId()).isEqualTo("editorial");
     }
 }

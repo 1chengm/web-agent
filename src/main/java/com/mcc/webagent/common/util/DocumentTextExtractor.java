@@ -1,13 +1,7 @@
-package com.mcc.webagent.manager;
+package com.mcc.webagent.common.util;
 
-import com.mcc.webagent.common.enums.ArtifactKindEnum;
-import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.exception.BusinessException;
-import com.mcc.webagent.config.WebAgentProperties;
-import com.mcc.webagent.mapper.ArtifactMapper;
 import com.mcc.webagent.model.dto.PptSourceSectionDTO;
-import com.mcc.webagent.model.po.ArtifactPO;
-import lombok.RequiredArgsConstructor;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.text.PDFTextStripper;
@@ -16,80 +10,34 @@ import org.apache.poi.xwpf.usermodel.XWPFParagraph;
 import org.apache.poi.xwpf.usermodel.XWPFTable;
 import org.apache.poi.xwpf.usermodel.XWPFTableCell;
 import org.apache.poi.xwpf.usermodel.XWPFTableRow;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.stereotype.Component;
 
 import java.io.ByteArrayInputStream;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
-import java.util.Objects;
 
 /**
- * 参考文档附件解析管理器：
- * 严格校验 {@code artifact.userId == currentUserId}、{@code kind == upload} 及会话归属后，
- * 从 MinIO 读取字节并解析 PDF / DOCX / Markdown / TXT 为带 {@code S1:1} 编号的 {@link PptSourceSectionDTO} 列表。
+ * 纯无状态参考文档文本提取与切片工具（支持 PDF / DOCX / Markdown / TXT）：
+ * 与对象存储及数据库归属校验解耦，供 {@link com.mcc.webagent.manager.PptDeckManager} 聚合调用。
  *
  * @author web-agent
- * @since 2026-11-28
+ * @since 2026-12-06
  */
-@Component
-@RequiredArgsConstructor
-public class DocumentIngestManager {
+public final class DocumentTextExtractor {
 
+    public static final int MAX_TOTAL_SECTIONS = 30;
     private static final int MAX_SECTION_CHARS = 1200;
     private static final int MAX_SECTIONS_PER_FILE = 12;
-    private static final int MAX_TOTAL_SECTIONS = 30;
 
-    private final ArtifactMapper artifactMapper;
-    private final ObjectProvider<ObjectStorageManager> storageManagerProvider;
-    private final WebAgentProperties properties;
-
-    /**
-     * 校验归属并解析多个上传文档附件为结构化引用段落。
-     */
-    public List<PptSourceSectionDTO> ingestAttachments(
-            Long userId, Long conversationId, List<Long> attachmentIds) {
-        if (attachmentIds == null || attachmentIds.isEmpty()) {
-            return Collections.emptyList();
-        }
-        ObjectStorageManager storageManager = storageManagerProvider.getIfAvailable();
-        if (storageManager == null) {
-            throw BusinessException.of(ErrorCodeEnum.STORAGE_UNAVAILABLE);
-        }
-
-        List<PptSourceSectionDTO> allSections = new ArrayList<>();
-        int sourceIndex = 0;
-        for (Long artifactId : attachmentIds) {
-            if (artifactId == null || artifactId <= 0L) {
-                continue;
-            }
-            ArtifactPO artifact = findOwnedUploadArtifact(userId, conversationId, artifactId);
-            sourceIndex++;
-
-            String bucket = (artifact.getBucket() != null && !artifact.getBucket().isBlank())
-                    ? artifact.getBucket()
-                    : properties.getMinio().getBucket();
-            byte[] bytes = readAllBytes(storageManager, bucket, artifact.getObjectKey());
-            String filename = artifact.getFilename() != null ? artifact.getFilename() : "document.txt";
-            List<PptSourceSectionDTO> parsed = parseDocumentBytes(artifactId, sourceIndex, filename, bytes);
-            for (PptSourceSectionDTO sec : parsed) {
-                if (allSections.size() >= MAX_TOTAL_SECTIONS) {
-                    return allSections;
-                }
-                allSections.add(sec);
-            }
-        }
-        return allSections;
+    private DocumentTextExtractor() {
     }
 
     /**
-     * 按扩展名分派解析文档字节（同时供单测直接调用）。
+     * 按文件扩展名分派解析文档字节流，并切分为带 {@code S1:1} 编号的结构化引用段落。
      */
-    public List<PptSourceSectionDTO> parseDocumentBytes(
+    public static List<PptSourceSectionDTO> extractSections(
             Long artifactId, int sourceIndex, String filename, byte[] bytes) {
         if (bytes == null || bytes.length == 0) {
             return Collections.emptyList();
@@ -99,50 +47,20 @@ public class DocumentIngestManager {
             case "pdf" -> parsePdf(artifactId, sourceIndex, filename, bytes);
             case "docx" -> parseDocx(artifactId, sourceIndex, filename, bytes);
             case "md", "markdown" -> parseMarkdown(artifactId, sourceIndex, filename, new String(bytes, StandardCharsets.UTF_8));
-            default -> parsePlainText(artifactId, sourceIndex, filename, new String(bytes, StandardCharsets.UTF_8));
+            default -> splitIntoSections(artifactId, sourceIndex, filename, new String(bytes, StandardCharsets.UTF_8));
         };
     }
 
-    private ArtifactPO findOwnedUploadArtifact(Long userId, Long conversationId, Long artifactId) {
-        ArtifactPO artifact = artifactMapper.selectById(artifactId);
-        if (artifact == null) {
-            throw BusinessException.notFound("参考文档附件不存在：" + artifactId);
-        }
-        if (!Objects.equals(userId, artifact.getUserId())) {
-            throw BusinessException.forbidden("无权访问他人上传的参考文档：" + artifactId);
-        }
-        if (!ArtifactKindEnum.UPLOAD.getCode().equals(artifact.getKind())) {
-            throw BusinessException.forbidden("仅支持引用用户上传文档附件：" + artifactId);
-        }
-        if (artifact.getConversationId() != null
-                && conversationId != null
-                && !Objects.equals(artifact.getConversationId(), conversationId)) {
-            throw BusinessException.forbidden("该附件已绑定其他会话，禁止跨会话引用：" + artifactId);
-        }
-        return artifact;
-    }
-
-    private static byte[] readAllBytes(ObjectStorageManager storage, String bucket, String objectKey) {
-        try (InputStream in = storage.getObject(bucket, objectKey)) {
-            return in.readAllBytes();
-        } catch (BusinessException e) {
-            throw e;
-        } catch (Exception e) {
-            throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "读取参考文档失败：" + e.getMessage(), e);
-        }
-    }
-
-    private List<PptSourceSectionDTO> parsePdf(Long artifactId, int sourceIndex, String filename, byte[] bytes) {
+    private static List<PptSourceSectionDTO> parsePdf(Long artifactId, int sourceIndex, String filename, byte[] bytes) {
         try (PDDocument doc = Loader.loadPDF(bytes)) {
             PDFTextStripper stripper = new PDFTextStripper();
-            String fullText = stripper.getText(doc);
-            return splitIntoSections(artifactId, sourceIndex, filename, fullText);
+            return splitIntoSections(artifactId, sourceIndex, filename, stripper.getText(doc));
         } catch (Exception e) {
             throw BusinessException.badRequest("PDF 文档解析失败（" + filename + "）：" + e.getMessage());
         }
     }
 
-    private List<PptSourceSectionDTO> parseDocx(Long artifactId, int sourceIndex, String filename, byte[] bytes) {
+    private static List<PptSourceSectionDTO> parseDocx(Long artifactId, int sourceIndex, String filename, byte[] bytes) {
         try (XWPFDocument doc = new XWPFDocument(new ByteArrayInputStream(bytes))) {
             StringBuilder sb = new StringBuilder();
             for (XWPFParagraph p : doc.getParagraphs()) {
@@ -172,7 +90,7 @@ public class DocumentIngestManager {
         }
     }
 
-    private List<PptSourceSectionDTO> parseMarkdown(Long artifactId, int sourceIndex, String filename, String text) {
+    private static List<PptSourceSectionDTO> parseMarkdown(Long artifactId, int sourceIndex, String filename, String text) {
         if (text == null || text.isBlank()) {
             return Collections.emptyList();
         }
@@ -185,7 +103,7 @@ public class DocumentIngestManager {
         for (String line : lines) {
             String trimmed = line.trim();
             if (trimmed.startsWith("#")) {
-                if (buf.length() > 0 && sections.size() < MAX_SECTIONS_PER_FILE) {
+                if (!buf.isEmpty() && sections.size() < MAX_SECTIONS_PER_FILE) {
                     idx++;
                     sections.add(new PptSourceSectionDTO(
                             artifactId, filename, "S" + sourceIndex + ":" + idx,
@@ -194,13 +112,13 @@ public class DocumentIngestManager {
                 }
                 currentHeading = trimmed.replaceFirst("^#+\\s*", "").trim();
             } else if (!trimmed.isEmpty()) {
-                if (buf.length() > 0) {
+                if (!buf.isEmpty()) {
                     buf.append('\n');
                 }
                 buf.append(trimmed);
             }
         }
-        if (buf.length() > 0 && sections.size() < MAX_SECTIONS_PER_FILE) {
+        if (!buf.isEmpty() && sections.size() < MAX_SECTIONS_PER_FILE) {
             idx++;
             sections.add(new PptSourceSectionDTO(
                     artifactId, filename, "S" + sourceIndex + ":" + idx,
@@ -209,11 +127,7 @@ public class DocumentIngestManager {
         return sections;
     }
 
-    private List<PptSourceSectionDTO> parsePlainText(Long artifactId, int sourceIndex, String filename, String text) {
-        return splitIntoSections(artifactId, sourceIndex, filename, text);
-    }
-
-    private List<PptSourceSectionDTO> splitIntoSections(Long artifactId, int sourceIndex, String filename, String text) {
+    private static List<PptSourceSectionDTO> splitIntoSections(Long artifactId, int sourceIndex, String filename, String text) {
         if (text == null || text.isBlank()) {
             return Collections.emptyList();
         }

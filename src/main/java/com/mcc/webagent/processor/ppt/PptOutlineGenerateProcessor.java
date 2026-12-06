@@ -4,9 +4,8 @@ import com.mcc.webagent.agent.event.PptEventEmitter;
 import com.mcc.webagent.common.enums.ModelSlotEnum;
 import com.mcc.webagent.common.util.PptJsonUtils;
 import com.mcc.webagent.common.util.PptPromptUtils;
+import com.mcc.webagent.common.util.PptThemeCatalog;
 import com.mcc.webagent.config.WebAgentProperties;
-import com.mcc.webagent.manager.DocumentIngestManager;
-import com.mcc.webagent.manager.PptCatalogManager;
 import com.mcc.webagent.manager.PptDeckManager;
 import com.mcc.webagent.model.dto.PptOutlineDTO;
 import com.mcc.webagent.model.dto.PptSourceSectionDTO;
@@ -32,8 +31,6 @@ public class PptOutlineGenerateProcessor implements PptPipelineProcessor {
     private static final int DEFAULT_SLIDE_COUNT = 8;
     private static final int MIN_SLIDE_COUNT = 3;
 
-    private final DocumentIngestManager documentIngestManager;
-    private final PptCatalogManager catalogManager;
     private final PptDeckManager pptDeckManager;
     private final PptLlmClient pptLlmClient;
     private final WebAgentProperties properties;
@@ -63,7 +60,7 @@ public class PptOutlineGenerateProcessor implements PptPipelineProcessor {
 
         List<PptSourceSectionDTO> sections = Collections.emptyList();
         if (context.getAttachmentIds() != null && !context.getAttachmentIds().isEmpty()) {
-            sections = documentIngestManager.ingestAttachments(
+            sections = pptDeckManager.ingestSourceAttachments(
                     context.getUserId(), context.getConversationId(), context.getAttachmentIds());
         }
 
@@ -72,7 +69,7 @@ public class PptOutlineGenerateProcessor implements PptPipelineProcessor {
                 context.getTopic(),
                 targetSlides,
                 context.getTheme(),
-                catalogManager.buildPresetSummaryForPrompt(),
+                PptThemeCatalog.buildPresetSummaryForPrompt(),
                 sections);
 
         String rawJson = pptLlmClient.invokeStructuredModel(

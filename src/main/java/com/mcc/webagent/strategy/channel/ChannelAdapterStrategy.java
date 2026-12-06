@@ -5,7 +5,8 @@ import com.mcc.webagent.model.dto.ChannelOutboundReplyDTO;
 import com.mcc.webagent.model.param.ChannelFileReplyParam;
 
 /**
- * IM 多渠道出站适配策略接口（支持飞书、QQ 机器人及预留 {@link ChannelTypeEnum#TELEGRAM} 零侵入扩展）。
+ * IM 多渠道出站适配策略接口（支持飞书、QQ 机器人及预留 {@link ChannelTypeEnum#TELEGRAM} 零侵入扩展）：
+ * 仅收敛纯粹的出站发送契约，渠道启停与 {@code appId} 等配置元信息统一归口 {@code WebAgentProperties.Channel}。
  *
  * @author web-agent
  * @since 2026-12-05
@@ -16,16 +17,6 @@ public interface ChannelAdapterStrategy {
      * 返回当前策略对应的渠道枚举。
      */
     ChannelTypeEnum channelType();
-
-    /**
-     * 判断当前渠道是否已在配置中启用且凭据完整。
-     */
-    boolean isEnabled();
-
-    /**
-     * 返回当前渠道配置的机器人应用 ID（未配置时返回空串）。
-     */
-    String appId();
 
     /**
      * 发送纯文本被动回复。

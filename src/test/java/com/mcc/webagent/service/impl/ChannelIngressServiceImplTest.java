@@ -61,6 +61,10 @@ import com.mcc.webagent.service.SiteService;
 import com.mcc.webagent.service.TurnService;
 import com.mcc.webagent.strategy.channel.ChannelAdapterExecutor;
 import com.mcc.webagent.strategy.channel.ChannelAdapterStrategy;
+import com.mcc.webagent.strategy.channel.delivery.ChannelDeliveryExecutor;
+import com.mcc.webagent.strategy.channel.delivery.ChatDeliveryStrategy;
+import com.mcc.webagent.strategy.channel.delivery.PptDeliveryStrategy;
+import com.mcc.webagent.strategy.channel.delivery.WebAppDeliveryStrategy;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -104,7 +108,8 @@ class ChannelIngressServiceImplTest {
     private ChannelAdapterExecutor adapterExecutor;
     private ModelFactory modelFactory;
     private ChannelRouter channelRouter;
-    private ChannelTaskDeliveryHelper deliveryHelper;
+    private ChannelDeliveryExecutor deliveryExecutor;
+    private ChannelTaskCoordinator taskCoordinator;
     private ChannelBindService channelBindService;
     private ChannelBindingManager channelBindingManager;
     private ChannelTaskManager channelTaskManager;
@@ -135,23 +140,25 @@ class ChannelIngressServiceImplTest {
         properties.getChannel().setGroupHourlyPptLimit(5);
         properties.getChannel().setGroupHourlyWebLimit(3);
         properties.getChannel().getRouter().setEnabled(true);
+        properties.getChannel().getQqBot().setEnabled(true);
+        properties.getChannel().getQqBot().setAppId("qq_app_1");
+        properties.getChannel().getQqBot().setClientSecret("qq_secret_1");
+        properties.getChannel().getFeishu().setEnabled(true);
+        properties.getChannel().getFeishu().setAppId("cli_fs_1");
+        properties.getChannel().getFeishu().setAppSecret("fs_secret_1");
 
         jwtUtils = new JwtUtils(properties);
         jwtUtils.init();
 
         qqStrategy = mock(ChannelAdapterStrategy.class);
         when(qqStrategy.channelType()).thenReturn(ChannelTypeEnum.QQ_BOT);
-        when(qqStrategy.isEnabled()).thenReturn(true);
-        when(qqStrategy.appId()).thenReturn("qq_app_1");
         when(qqStrategy.prefersPublicFileUrl(argThat(url -> url != null && url.startsWith("https://"))))
                 .thenReturn(true);
 
         feishuStrategy = mock(ChannelAdapterStrategy.class);
         when(feishuStrategy.channelType()).thenReturn(ChannelTypeEnum.FEISHU);
-        when(feishuStrategy.isEnabled()).thenReturn(true);
-        when(feishuStrategy.appId()).thenReturn("cli_fs_1");
 
-        adapterExecutor = new ChannelAdapterExecutor(List.of(qqStrategy, feishuStrategy));
+        adapterExecutor = new ChannelAdapterExecutor(List.of(qqStrategy, feishuStrategy), properties);
         modelFactory = mock(ModelFactory.class);
         when(modelFactory.hasSlot(anyString())).thenReturn(false);
         channelRouter = spy(new ChannelRouter(modelFactory, properties));
@@ -159,6 +166,7 @@ class ChannelIngressServiceImplTest {
         channelBindService = mock(ChannelBindService.class);
         channelBindingManager = mock(ChannelBindingManager.class);
         channelTaskManager = mock(ChannelTaskManager.class);
+        doCallRealMethod().when(channelTaskManager).recordMilestone(any(), any(), any(), any(), any(), any(), any());
         when(channelTaskManager.listRecentActiveTasks(any(), anyInt())).thenReturn(List.of());
         when(channelTaskManager.listRecentWindowEvents(any(), anyList(), anyInt())).thenReturn(List.of());
         when(channelTaskManager.insertTask(any())).thenAnswer(inv -> {
@@ -205,11 +213,15 @@ class ChannelIngressServiceImplTest {
         ObjectProvider<StringRedisTemplate> redisProvider = mock(ObjectProvider.class);
         when(redisProvider.getIfAvailable()).thenReturn(redisTemplate);
 
-        deliveryHelper = new ChannelTaskDeliveryHelper(
+        deliveryExecutor = new ChannelDeliveryExecutor(
+                List.of(
+                        new ChatDeliveryStrategy(),
+                        new WebAppDeliveryStrategy(properties, channelTaskManager),
+                        new PptDeliveryStrategy(properties, jwtUtils, pptDeckManager, artifactService, channelTaskManager)),
+                channelTaskManager);
+        taskCoordinator = new ChannelTaskCoordinator(
                 properties,
-                jwtUtils,
                 pptDeckManager,
-                artifactService,
                 conversationService,
                 siteService,
                 publishService,
@@ -231,7 +243,8 @@ class ChannelIngressServiceImplTest {
                 properties,
                 adapterExecutor,
                 channelRouter,
-                deliveryHelper,
+                deliveryExecutor,
+                taskCoordinator,
                 channelBindService,
                 channelBindingManager,
                 channelTaskManager,
