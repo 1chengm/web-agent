@@ -1,5 +1,6 @@
 package com.mcc.webagent.agent.builder;
 
+import com.mcc.webagent.agent.sandbox.StdinDockerSandbox;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.message.ToolResultBlock;
 import io.agentscope.core.tool.AgentTool;
@@ -15,6 +16,8 @@ import io.agentscope.harness.agent.filesystem.model.GrepResult;
 import io.agentscope.harness.agent.filesystem.model.LsResult;
 import io.agentscope.harness.agent.filesystem.model.ReadResult;
 import io.agentscope.harness.agent.filesystem.sandbox.AbstractSandboxFilesystem;
+import io.agentscope.harness.agent.filesystem.sandbox.PinnedSandboxFilesystem;
+import io.agentscope.harness.agent.filesystem.sandbox.SandboxBackedFilesystem;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
@@ -222,6 +225,45 @@ public final class BuilderFilesystemTools {
     }
 
     /**
+     * 统一文件落盘入口（供单文件 {@code write_file} 与多文件 {@code write_files} 共用）：
+     * 当底层文件系统绑定 {@link StdinDockerSandbox} 时，直接走单次内存 POSIX tar 管道
+     * {@link StdinDockerSandbox#uploadFilesBatch}；其余场景回退标准 {@code fs.uploadFiles}。
+     *
+     * @return 写入成功返回 {@code null}，失败返回可读错误说明
+     */
+    private static String uploadEntries(
+            AbstractSandboxFilesystem fs,
+            RuntimeContext ctx,
+            List<Map.Entry<String, byte[]>> entries) {
+        if (fs instanceof SandboxBackedFilesystem sbf
+                && sbf.getSandbox() instanceof StdinDockerSandbox stdinSandbox) {
+            if (fs instanceof PinnedSandboxFilesystem pinnedFs && !pinnedFs.isSandboxRunning()) {
+                return "文件写入失败: Sandbox has been released";
+            }
+            try {
+                stdinSandbox.uploadFilesBatch(entries);
+                return null;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return "文件写入被中断: " + e.getMessage();
+            } catch (Exception e) {
+                return "文件写入失败: " + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
+            }
+        }
+
+        List<FileUploadResponse> responses = fs.uploadFiles(ctx, entries);
+        List<String> errors = new ArrayList<>();
+        if (responses != null) {
+            for (FileUploadResponse resp : responses) {
+                if (resp != null && !resp.isSuccess()) {
+                    errors.add(resp.path() + ": " + resp.error());
+                }
+            }
+        }
+        return errors.isEmpty() ? null : "部分文件写入失败: " + String.join("; ", errors);
+    }
+
+    /**
      * 可选在文件写入/编辑后立即在同一轮内联执行 {@code pnpm run build}，省去模型额外一次往返推理。
      */
     private static String appendInlineBuildResult(
@@ -303,9 +345,9 @@ public final class BuilderFilesystemTools {
                 RuntimeContext ctx = param.getRuntimeContext();
                 mutationLock.lock();
                 try {
-                    List<FileUploadResponse> responses = fs.uploadFiles(ctx, List.of(Map.entry(relativePath, bytes)));
-                    if (responses != null && !responses.isEmpty() && !responses.get(0).isSuccess()) {
-                        return ToolResultBlock.error("写入失败 (" + relativePath + "): " + responses.get(0).error());
+                    String uploadError = uploadEntries(fs, ctx, List.of(Map.entry(relativePath, bytes)));
+                    if (uploadError != null) {
+                        return ToolResultBlock.error(uploadError);
                     }
                     String msg = "已写入 " + relativePath + " (" + bytes.length + " bytes)";
                     return ToolResultBlock.text(appendInlineBuildResult(fs, ctx, msg, runBuild));
@@ -405,17 +447,9 @@ public final class BuilderFilesystemTools {
                 RuntimeContext ctx = param.getRuntimeContext();
                 mutationLock.lock();
                 try {
-                    List<FileUploadResponse> responses = fs.uploadFiles(ctx, entries);
-                    List<String> errors = new ArrayList<>();
-                    if (responses != null) {
-                        for (FileUploadResponse resp : responses) {
-                            if (resp != null && !resp.isSuccess()) {
-                                errors.add(resp.path() + ": " + resp.error());
-                            }
-                        }
-                    }
-                    if (!errors.isEmpty()) {
-                        return ToolResultBlock.error("部分文件写入失败: " + String.join("; ", errors));
+                    String uploadError = uploadEntries(fs, ctx, entries);
+                    if (uploadError != null) {
+                        return ToolResultBlock.error(uploadError);
                     }
 
                     StringBuilder summary = new StringBuilder("批量写入成功（共 ")

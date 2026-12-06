@@ -1,5 +1,6 @@
 package com.mcc.webagent.agent.builder;
 
+import com.mcc.webagent.agent.sandbox.StdinDockerSandbox;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.ToolResultBlock;
@@ -17,6 +18,7 @@ import io.agentscope.harness.agent.filesystem.model.GrepResult;
 import io.agentscope.harness.agent.filesystem.model.LsResult;
 import io.agentscope.harness.agent.filesystem.model.ReadResult;
 import io.agentscope.harness.agent.filesystem.sandbox.AbstractSandboxFilesystem;
+import io.agentscope.harness.agent.filesystem.sandbox.PinnedSandboxFilesystem;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -105,6 +107,34 @@ class BuilderFilesystemToolsTest {
         ArgumentCaptor<List<Map.Entry<String, byte[]>>> captor = ArgumentCaptor.forClass(List.class);
         verify(fs).uploadFiles(any(), captor.capture());
         assertThat(captor.getValue()).hasSize(2);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void writeFilesUsesSingleTarBatchWhenBackedByStdinDockerSandbox() throws Exception {
+        StdinDockerSandbox stdinSandbox = mock(StdinDockerSandbox.class);
+        when(stdinSandbox.isRunning()).thenReturn(true);
+        PinnedSandboxFilesystem.markSandboxAcquired(stdinSandbox);
+        PinnedSandboxFilesystem pinnedFs = new PinnedSandboxFilesystem(stdinSandbox);
+        Toolkit batchToolkit = BuilderFilesystemTools.createToolkit(pinnedFs);
+
+        AgentTool tool = batchToolkit.getTool(BuilderFilesystemTools.TOOL_WRITE_FILES);
+        ToolCallParam param = ToolCallParam.builder()
+                .toolUseBlock(ToolUseBlock.builder().id("call-batch").name(BuilderFilesystemTools.TOOL_WRITE_FILES).input(Map.of()).build())
+                .input(Map.of("files", List.of(
+                        Map.of("path", "src/a.ts", "content", "export const a = 1;"),
+                        Map.of("path", "src/b.ts", "content", "export const b = 2;"),
+                        Map.of("path", "src/c.vue", "content", "<template><div /></template>"))))
+                .runtimeContext(RuntimeContext.builder().userId("1").sessionId("s-1").build())
+                .build();
+
+        ToolResultBlock result = tool.callAsync(param).block();
+        assertThat(extractText(result)).contains("批量写入成功（共 3 个文件）");
+
+        ArgumentCaptor<List<Map.Entry<String, byte[]>>> captor = ArgumentCaptor.forClass(List.class);
+        verify(stdinSandbox).uploadFilesBatch(captor.capture());
+        verify(stdinSandbox, never()).uploadFile(anyString(), any());
+        assertThat(captor.getValue()).hasSize(3);
     }
 
     @Test

@@ -2,35 +2,48 @@ package com.mcc.webagent.agent.sandbox;
 
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.harness.agent.sandbox.ExecResult;
+import io.agentscope.harness.agent.sandbox.SandboxErrorCode;
 import io.agentscope.harness.agent.sandbox.SandboxException;
+import io.agentscope.harness.agent.sandbox.WorkspaceMountSupport;
+import io.agentscope.harness.agent.sandbox.WorkspaceSpec;
 import io.agentscope.harness.agent.sandbox.impl.docker.DockerSandbox;
 import io.agentscope.harness.agent.sandbox.impl.docker.DockerSandboxState;
+import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 基于 Stdin 管道传参的 Docker 沙箱实现，解决官方 {@link DockerSandbox} 在 Windows 宿主机上的两大缺陷：
+ * 基于 Stdin 管道传参的 Docker 沙箱实现，解决官方 {@link DockerSandbox} 的三项核心缺陷：
  * <ol>
  *   <li>原生 {@code docker exec ... sh -c <command>} 经 Windows {@code CreateProcess} 传参时会吞掉双引号（Issue #3850），
  *       导致 {@code edit_file}、{@code grep_files} 与含双引号的 shell 命令全部语法报错；
  *       本类统一改用 {@code docker exec -i -w <workspaceRoot> <containerId> sh -s} 从 stdin 喂脚本，全平台零转义差异。</li>
  *   <li>原生 {@link #uploadFile} 通过 {@code docker cp} 写入容器，在 Windows Docker Desktop 下产出 {@code root:root} 属主，
- *       导致容器内非 root 用户（{@code agent}）二次编辑时报 {@code PermissionError}；
- *       本类改用 {@code docker exec mkdir -p} + {@code docker exec -i dd of=<path> status=none}，以容器当前用户原样落盘。</li>
+ *       且批量写入时逐文件创建子进程；本类统一通过 {@link #uploadFilesBatch} 将单文件或多文件打包为内存 POSIX tar 流，
+ *       以单次 {@code docker exec -i <cid> tar -xf - -C <workspaceRoot>} 原子落盘，既保持容器非 root 属主，
+ *       又将 20 文件批量写的 40 次 {@code docker exec} 进程开销收敛为 1 次。</li>
+ *   <li>覆写 {@link #doPersistWorkspace()} 在 {@code tar} 命令层硬排除 {@code node_modules / dist / .git / .pnpm-store / .vite}，
+ *       并设置 {@value #MAX_PERSIST_SNAPSHOT_BYTES} 字节硬上限，彻底杜绝清理失败时将数百 MB 依赖误写入 PostgreSQL 快照表。</li>
  * </ol>
  *
  * @author web-agent
  * @since 2026-11-25
  */
+@Slf4j
 public class StdinDockerSandbox extends DockerSandbox {
 
     /**
@@ -39,12 +52,27 @@ public class StdinDockerSandbox extends DockerSandbox {
     private static final int OUTPUT_TRUNCATE_BYTES = 512 * 1024;
 
     /**
-     * 目录创建命令超时时间（秒）。
+     * 快照归档体积硬上限（16MB）：正常源码工作区通常小于 1MB，超限立即熔断以保护 JVM 与数据库。
      */
-    private static final int MKDIR_TIMEOUT_SECONDS = 30;
+    static final int MAX_PERSIST_SNAPSHOT_BYTES = 16 * 1024 * 1024;
 
     /**
-     * 单文件写入命令超时时间（秒）。
+     * 工作区快照打包命令超时时间（秒）。
+     */
+    private static final int PERSIST_TAR_TIMEOUT_SECONDS = 120;
+
+    /**
+     * 快照打包时强制排除的构建依赖与产物目录（同时提供带 {@code ./} 前缀与裸名，兼容不同 tar 匹配规则）。
+     */
+    static final List<String> SNAPSHOT_EXCLUDES = List.of(
+            "./node_modules", "node_modules",
+            "./dist", "dist",
+            "./.git", ".git",
+            "./.pnpm-store", ".pnpm-store",
+            "./.vite", ".vite");
+
+    /**
+     * 文件写入（单文件或批量 tar）命令超时时间（秒）。
      */
     private static final int UPLOAD_TIMEOUT_SECONDS = 120;
 
@@ -52,6 +80,11 @@ public class StdinDockerSandbox extends DockerSandbox {
      * 流读取缓冲区大小（8KB）。
      */
     private static final int IO_BUFFER_SIZE = 8192;
+
+    /**
+     * tar 条目默认普通文件权限（0644）。
+     */
+    private static final int TAR_FILE_MODE = 0644;
 
     /**
      * 容器内默认工作区根路径兜底值。
@@ -82,37 +115,155 @@ public class StdinDockerSandbox extends DockerSandbox {
     }
 
     @Override
+    protected InputStream doPersistWorkspace() throws Exception {
+        String containerId = requireContainerId();
+        String workspaceRoot = resolveWorkspaceRoot();
+        List<String> argv = buildPersistTarCommand(containerId, workspaceRoot, resolveWorkspaceSpec());
+
+        Process process = new ProcessBuilder(argv).start();
+        CompletableFuture<StreamCapture> stderrFuture = readStreamAsync(process.getErrorStream());
+        byte[] archiveBytes;
+        try {
+            archiveBytes = readBoundedSnapshotStream(process.getInputStream(), MAX_PERSIST_SNAPSHOT_BYTES);
+            boolean finished = process.waitFor(PERSIST_TAR_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            if (!finished) {
+                process.destroyForcibly();
+                cancelQuietly(stderrFuture);
+                throw new SandboxException.SandboxRuntimeException(
+                        SandboxErrorCode.WORKSPACE_ARCHIVE_WRITE_ERROR,
+                        "Workspace snapshot tar timed out for container " + containerId);
+            }
+            int exitCode = process.exitValue();
+            if (exitCode != 0) {
+                String stderr = getCapture(stderrFuture).text();
+                throw new SandboxException.SandboxRuntimeException(
+                        SandboxErrorCode.WORKSPACE_ARCHIVE_WRITE_ERROR,
+                        "Workspace snapshot tar failed (exit=" + exitCode + "): " + stderr);
+            }
+            return new ByteArrayInputStream(archiveBytes);
+        } catch (SnapshotSizeExceededException e) {
+            process.destroyForcibly();
+            cancelQuietly(stderrFuture);
+            log.warn("沙箱工作区快照体积超过安全上限 ({} bytes)，已熔断中止持久化：containerId={}",
+                    MAX_PERSIST_SNAPSHOT_BYTES, containerId);
+            throw new SandboxException.SandboxRuntimeException(
+                    SandboxErrorCode.WORKSPACE_ARCHIVE_WRITE_ERROR, e.getMessage());
+        } catch (InterruptedException e) {
+            process.destroyForcibly();
+            cancelQuietly(stderrFuture);
+            Thread.currentThread().interrupt();
+            throw e;
+        }
+    }
+
+    @Override
     public void uploadFile(String remotePath, byte[] content) throws Exception {
         if (content == null) {
             throw new IllegalArgumentException("File content must not be null");
         }
+        uploadFilesBatch(List.of(Map.entry(remotePath, content)));
+    }
+
+    /**
+     * 将多个工作区文件打包为单个内存 POSIX tar 流，并通过单次 {@code docker exec -i <cid> tar -xf - -C <workspaceRoot>}
+     * 原子写入容器，避免逐文件写入触发数十次 {@code docker exec} 进程风暴，同时保持容器当前用户属主。
+     *
+     * @param files 待写入的 {@code (路径, UTF-8/二进制内容)} 列表
+     * @throws Exception 路径越界、打包失败或容器解压失败时抛出
+     */
+    public void uploadFilesBatch(List<Map.Entry<String, byte[]>> files) throws Exception {
+        if (files == null || files.isEmpty()) {
+            return;
+        }
         String containerId = requireContainerId();
-        String containerPath = validateAndResolveUploadPath(remotePath);
-        String parentDir = extractParentDir(containerPath);
+        String workspaceRoot = normalizePosixAbsolute(resolveWorkspaceRoot());
+        byte[] tarBytes = buildBatchTarBytes(files);
 
-        // 先以容器默认用户创建父目录（无 shell、无引号）
-        if (!"/".equals(parentDir)) {
-            ProcessResult mkdirRes = runProcessWithStdin(
-                    List.of("docker", "exec", containerId, "mkdir", "-p", parentDir),
-                    null,
-                    MKDIR_TIMEOUT_SECONDS,
-                    "mkdir -p " + parentDir);
-            if (mkdirRes.exitCode() != 0) {
-                throw new SandboxException.ExecException(
-                        mkdirRes.exitCode(), mkdirRes.stdout(), mkdirRes.stderr());
-            }
-        }
-
-        // 通过 dd 从 stdin 原始二进制落盘，绕开 docker cp 的 root:root 属主问题与宿主机临时文件
-        ProcessResult writeRes = runProcessWithStdin(
-                List.of("docker", "exec", "-i", containerId, "dd", "of=" + containerPath, "status=none"),
-                content,
+        ProcessResult res = runProcessWithStdin(
+                List.of("docker", "exec", "-i", containerId, "tar", "-xf", "-", "-C", workspaceRoot),
+                tarBytes,
                 UPLOAD_TIMEOUT_SECONDS,
-                "dd of=" + containerPath);
-        if (writeRes.exitCode() != 0) {
-            throw new SandboxException.ExecException(
-                    writeRes.exitCode(), writeRes.stdout(), writeRes.stderr());
+                "tar -xf - -C " + workspaceRoot + " (" + files.size() + " files)");
+        if (res.exitCode() != 0) {
+            throw new SandboxException.ExecException(res.exitCode(), res.stdout(), res.stderr());
         }
+    }
+
+    /**
+     * 构造快照持久化 {@code tar} 命令参数，在框架绑定挂载排除项之外强制追加依赖与构建产物排除规则。
+     */
+    static List<String> buildPersistTarCommand(String containerId, String workspaceRoot, WorkspaceSpec workspaceSpec) {
+        List<String> argv = new ArrayList<>(24);
+        argv.add("docker");
+        argv.add("exec");
+        argv.add(containerId);
+        argv.add("tar");
+        if (workspaceSpec != null) {
+            argv.addAll(WorkspaceMountSupport.tarExcludeArgsForBindMounts(workspaceSpec));
+        }
+        for (String exclude : SNAPSHOT_EXCLUDES) {
+            argv.add("--exclude=" + exclude);
+        }
+        argv.add("-cf");
+        argv.add("-");
+        argv.add("-C");
+        argv.add(workspaceRoot);
+        argv.add(".");
+        return argv;
+    }
+
+    /**
+     * 读取有界快照输入流：一旦总字节数超过 {@code maxBytes} 立即抛出 {@link SnapshotSizeExceededException}，
+     * 避免异常超大归档撑爆 JVM 堆内存或写入数据库。
+     */
+    static byte[] readBoundedSnapshotStream(InputStream in, int maxBytes) throws IOException {
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream(8192);
+        byte[] chunk = new byte[IO_BUFFER_SIZE];
+        int total = 0;
+        int read;
+        while ((read = in.read(chunk)) != -1) {
+            total += read;
+            if (total > maxBytes) {
+                throw new SnapshotSizeExceededException(
+                        "Workspace snapshot exceeded safety limit of " + maxBytes + " bytes");
+            }
+            buffer.write(chunk, 0, read);
+        }
+        return buffer.toByteArray();
+    }
+
+    /**
+     * 将待写入文件列表校验后打包为标准 POSIX tar 字节数组，条目路径均为相对于 {@code workspaceRoot} 的安全相对路径。
+     */
+    byte[] buildBatchTarBytes(List<Map.Entry<String, byte[]>> files) throws IOException {
+        String workspaceRoot = normalizePosixAbsolute(resolveWorkspaceRoot());
+        String prefix = "/".equals(workspaceRoot) ? "/" : workspaceRoot + "/";
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream(Math.max(4096, files.size() * 1024));
+        try (TarArchiveOutputStream tar = new TarArchiveOutputStream(out, StandardCharsets.UTF_8.name())) {
+            tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX);
+            tar.setBigNumberMode(TarArchiveOutputStream.BIGNUMBER_POSIX);
+            for (Map.Entry<String, byte[]> entry : files) {
+                if (entry == null) {
+                    throw new IllegalArgumentException("File entry must not be null");
+                }
+                byte[] content = entry.getValue();
+                if (content == null) {
+                    throw new IllegalArgumentException("File content must not be null: " + entry.getKey());
+                }
+                String containerPath = validateAndResolveUploadPath(entry.getKey());
+                String relativePath = containerPath.substring(prefix.length());
+
+                TarArchiveEntry tarEntry = new TarArchiveEntry(relativePath);
+                tarEntry.setSize(content.length);
+                tarEntry.setMode(TAR_FILE_MODE);
+                tar.putArchiveEntry(tarEntry);
+                tar.write(content);
+                tar.closeArchiveEntry();
+            }
+            tar.finish();
+        }
+        return out.toByteArray();
     }
 
     /**
@@ -152,14 +303,6 @@ public class StdinDockerSandbox extends DockerSandbox {
         return normalized;
     }
 
-    /**
-     * 提取规范化 POSIX 路径的父目录。
-     */
-    static String extractParentDir(String absolutePosixPath) {
-        int slash = absolutePosixPath.lastIndexOf('/');
-        return slash > 0 ? absolutePosixPath.substring(0, slash) : "/";
-    }
-
     private String requireContainerId() {
         String containerId = stateRef != null ? stateRef.getContainerId() : null;
         if (containerId == null || containerId.isBlank()) {
@@ -171,6 +314,10 @@ public class StdinDockerSandbox extends DockerSandbox {
     private String resolveWorkspaceRoot() {
         String root = stateRef != null ? stateRef.getWorkspaceRoot() : null;
         return (root != null && !root.isBlank()) ? root : DEFAULT_WORKSPACE_ROOT;
+    }
+
+    private WorkspaceSpec resolveWorkspaceSpec() {
+        return getState() != null ? getState().getWorkspaceSpec() : null;
     }
 
     /**
@@ -269,6 +416,12 @@ public class StdinDockerSandbox extends DockerSandbox {
 
     private static void cancelQuietly(CompletableFuture<?> future) {
         future.cancel(true);
+    }
+
+    static final class SnapshotSizeExceededException extends IOException {
+        SnapshotSizeExceededException(String message) {
+            super(message);
+        }
     }
 
     private record StreamCapture(String text, boolean truncated) {

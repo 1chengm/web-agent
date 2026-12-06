@@ -7,7 +7,15 @@ import io.agentscope.harness.agent.sandbox.SandboxContext;
 import io.agentscope.harness.agent.sandbox.WorkspaceSpec;
 import io.agentscope.harness.agent.sandbox.impl.docker.DockerSandboxClientOptions;
 import io.agentscope.harness.agent.sandbox.impl.docker.DockerSandboxState;
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import org.junit.jupiter.api.Test;
+
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -77,12 +85,69 @@ class StdinDockerSandboxTest {
     }
 
     @Test
-    void extractsParentDirectoryCorrectly() {
-        assertThat(StdinDockerSandbox.extractParentDir("/workspace/src/views/HomeView.vue"))
-                .isEqualTo("/workspace/src/views");
-        assertThat(StdinDockerSandbox.extractParentDir("/workspace/index.html"))
-                .isEqualTo("/workspace");
-        assertThat(StdinDockerSandbox.extractParentDir("/index.html"))
-                .isEqualTo("/");
+    void persistTarCommandAlwaysExcludesBuildArtifactsAndNodeModules() {
+        WorkspaceSpec wsSpec = new WorkspaceSpec();
+        wsSpec.setRoot("/workspace");
+
+        List<String> argv = StdinDockerSandbox.buildPersistTarCommand("cid-123", "/workspace", wsSpec);
+
+        assertThat(argv).startsWith("docker", "exec", "cid-123", "tar");
+        assertThat(argv).contains(
+                "--exclude=./node_modules",
+                "--exclude=node_modules",
+                "--exclude=./dist",
+                "--exclude=dist",
+                "--exclude=./.git",
+                "--exclude=.git",
+                "--exclude=./.pnpm-store",
+                "--exclude=.pnpm-store",
+                "--exclude=./.vite",
+                "--exclude=.vite");
+        assertThat(argv.subList(argv.size() - 5, argv.size()))
+                .containsExactly("-cf", "-", "-C", "/workspace", ".");
+    }
+
+    @Test
+    void boundedSnapshotStreamEnforcesSizeLimit() throws Exception {
+        byte[] okPayload = new byte[1024];
+        byte[] read = StdinDockerSandbox.readBoundedSnapshotStream(new ByteArrayInputStream(okPayload), 2048);
+        assertThat(read).hasSize(1024);
+
+        byte[] oversized = new byte[4096];
+        assertThatThrownBy(() -> StdinDockerSandbox.readBoundedSnapshotStream(
+                new ByteArrayInputStream(oversized), 1024))
+                .isInstanceOf(StdinDockerSandbox.SnapshotSizeExceededException.class)
+                .hasMessageContaining("1024");
+    }
+
+    @Test
+    void batchTarBuilderPacksMultipleFilesWithSafeRelativePaths() throws Exception {
+        DockerSandboxState state = new DockerSandboxState();
+        state.setWorkspaceRoot("/workspace");
+        WorkspaceSpec wsSpec = new WorkspaceSpec();
+        wsSpec.setRoot("/workspace");
+        state.setWorkspaceSpec(wsSpec);
+        StdinDockerSandbox sandbox = new StdinDockerSandbox(state);
+
+        byte[] tarBytes = sandbox.buildBatchTarBytes(List.of(
+                Map.entry("src/data/三角函数.ts", "export const title = '三角函数专题';".getBytes(StandardCharsets.UTF_8)),
+                Map.entry("/workspace/src/views/HomeView.vue", "<template><h1>主页</h1></template>".getBytes(StandardCharsets.UTF_8))));
+
+        Map<String, String> unpacked = new LinkedHashMap<>();
+        try (TarArchiveInputStream tis = new TarArchiveInputStream(new ByteArrayInputStream(tarBytes), StandardCharsets.UTF_8.name())) {
+            TarArchiveEntry entry;
+            while ((entry = tis.getNextEntry()) != null) {
+                unpacked.put(entry.getName(), new String(tis.readAllBytes(), StandardCharsets.UTF_8));
+            }
+        }
+
+        assertThat(unpacked)
+                .containsEntry("src/data/三角函数.ts", "export const title = '三角函数专题';")
+                .containsEntry("src/views/HomeView.vue", "<template><h1>主页</h1></template>");
+
+        assertThatThrownBy(() -> sandbox.buildBatchTarBytes(List.of(
+                Map.entry("../escape.txt", "boom".getBytes(StandardCharsets.UTF_8)))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("escapes workspace root");
     }
 }

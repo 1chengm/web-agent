@@ -102,13 +102,6 @@ public class WebBuilderServiceImpl implements WebBuilderService {
 
         try (UserSandboxLock.LockHandle ignoredLock = userSandboxLock.acquire(ctx.getUserId(), ctx::isStopRequested)) {
             return runInsideSandbox(ctx, instruction, title, distributedStore);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            log.warn("构建轮次被中断，siteId={}, turnId={}", ctx.getSiteId(), ctx.getTurnId());
-            emitFailedArtifact(ctx, title, "构建被中断（可能是工具执行超时或用户停止）");
-            return toJson(Map.of(
-                    "success", Boolean.FALSE,
-                    "error", "构建被中断（可能是工具执行超时或用户停止），请重试"));
         } catch (BusinessException be) {
             emitFailedArtifact(ctx, title, be.getMessage());
             if (be.getErrorCode() == ErrorCodeEnum.SITE_DIST_INVALID && !be.getDetails().isEmpty()) {
@@ -121,6 +114,14 @@ public class WebBuilderServiceImpl implements WebBuilderService {
                     "success", Boolean.FALSE,
                     "error", be.getMessage() != null ? be.getMessage() : "Build failed"));
         } catch (Exception e) {
+            if (isInterruptedFailure(e)) {
+                Thread.currentThread().interrupt();
+                log.warn("构建轮次被中断，siteId={}, turnId={}", ctx.getSiteId(), ctx.getTurnId());
+                emitFailedArtifact(ctx, title, "构建被中断（可能是工具执行超时或用户停止）");
+                return toJson(Map.of(
+                        "success", Boolean.FALSE,
+                        "error", "构建被中断（可能是工具执行超时或用户停止），请重试"));
+            }
             log.error("构建沙箱执行失败，siteId={}, turnId={}, error={}",
                     ctx.getSiteId(), ctx.getTurnId(), e.getMessage(), e);
             emitFailedArtifact(ctx, title, e.getMessage());
@@ -148,6 +149,7 @@ public class WebBuilderServiceImpl implements WebBuilderService {
         SandboxAcquireResult acquireResult = sandboxManager.acquire(sandboxContext, builderCtx);
         Sandbox sandbox = acquireResult.getSandbox();
         PinnedSandboxFilesystem pinnedFs = null;
+        boolean skipSnapshot = false;
 
         try {
             PinnedSandboxFilesystem.markSandboxAcquired(sandbox);
@@ -157,12 +159,23 @@ public class WebBuilderServiceImpl implements WebBuilderService {
             ctx.getEventMapper().emitStatus(EventSourceEnum.WEB_BUILDER, "正在初始化 Vue 项目模板与离线依赖…");
             templateInitializer.ensureInitialized(pinnedFs, builderCtx);
             if (ctx.isStopRequested()) {
+                skipSnapshot = true;
                 return toJson(Map.of("success", Boolean.FALSE, "error", "用户已停止构建"));
             }
 
-            return executeBuildAndStageInsideContainer(ctx, pinnedFs, builderCtx, instruction, title);
+            String outcome = executeBuildAndStageInsideContainer(ctx, pinnedFs, builderCtx, instruction, title);
+            if (ctx.isStopRequested()) {
+                skipSnapshot = true;
+            }
+            return outcome;
+        } catch (Throwable t) {
+            if (ctx.isStopRequested() || isInterruptedFailure(t)) {
+                skipSnapshot = true;
+            }
+            throw t;
         } finally {
-            releaseAndPersistSandbox(ctx, pinnedFs, sandbox, acquireResult, sandboxManager, sandboxContext, builderCtx);
+            releaseAndPersistSandbox(
+                    ctx, pinnedFs, sandbox, acquireResult, sandboxManager, sandboxContext, builderCtx, skipSnapshot);
         }
     }
 
@@ -382,45 +395,92 @@ public class WebBuilderServiceImpl implements WebBuilderService {
         return new ArchivedOutput(distResp.content(), srcBytes);
     }
 
-    private void releaseAndPersistSandbox(
+    void releaseAndPersistSandbox(
             TurnBuildContext ctx,
             PinnedSandboxFilesystem pinnedFs,
             Sandbox sandbox,
             SandboxAcquireResult acquireResult,
             SandboxManager sandboxManager,
             SandboxContext sandboxContext,
-            RuntimeContext builderCtx) {
-        if (pinnedFs != null) {
+            RuntimeContext builderCtx,
+            boolean skipSnapshot) {
+        // 暂存并清除当前线程中断标志，确保清理命令、docker stop/rm 与租约关闭不被立即 InterruptedException 跳过；
+        // 收尾完成后再恢复原中断标志，不吞掉上层中断语义。
+        boolean wasInterrupted = Thread.interrupted();
+        boolean effectiveSkipSnapshot = skipSnapshot || wasInterrupted;
+        try {
+            if (!effectiveSkipSnapshot && pinnedFs != null) {
+                try {
+                    // 清理 node_modules 与 dist，确保快照体积始终小于 1MB
+                    pinnedFs.execute(builderCtx,
+                            "rm -rf /workspace/node_modules /workspace/dist /tmp/dist.tar.gz /tmp/src.tar.gz",
+                            CLEANUP_TIMEOUT_SECONDS);
+                } catch (Exception e) {
+                    log.warn("快照前清理工作区失败，siteId={}, error={}", ctx.getSiteId(), e.getMessage());
+                }
+            }
+            if (pinnedFs != null) {
+                pinnedFs.clearSandboxIfCurrent(sandbox);
+            }
+            if (acquireResult != null && acquireResult.isSelfManaged()) {
+                PinnedSandboxFilesystem.markSandboxReleased(sandbox);
+            }
+
+            if (effectiveSkipSnapshot) {
+                log.warn("构建因超时/中断/停止结束，跳过工作区快照持久化，直接销毁沙箱容器：siteId={}, turnId={}",
+                        ctx.getSiteId(), ctx.getTurnId());
+                if (acquireResult != null && acquireResult.isSelfManaged() && sandbox != null) {
+                    try {
+                        sandbox.shutdown();
+                    } catch (Exception e) {
+                        log.warn("销毁中断沙箱容器失败，siteId={}, error={}", ctx.getSiteId(), e.getMessage());
+                    }
+                }
+            } else {
+                try {
+                    sandboxManager.release(acquireResult);
+                } catch (Exception e) {
+                    log.warn("释放沙箱容器失败，siteId={}, error={}", ctx.getSiteId(), e.getMessage());
+                }
+                try {
+                    sandboxManager.persistState(acquireResult, sandboxContext, builderCtx);
+                } catch (Exception e) {
+                    log.warn("持久化沙箱快照状态失败，siteId={}, error={}", ctx.getSiteId(), e.getMessage());
+                }
+            }
+
             try {
-                // 清理 node_modules 与 dist，确保快照体积始终小于 1MB
-                pinnedFs.execute(builderCtx,
-                        "rm -rf /workspace/node_modules /workspace/dist /tmp/dist.tar.gz /tmp/src.tar.gz",
-                        CLEANUP_TIMEOUT_SECONDS);
+                if (acquireResult != null && acquireResult.getLease() != null) {
+                    acquireResult.getLease().close();
+                }
             } catch (Exception e) {
-                log.warn("快照前清理工作区失败，siteId={}, error={}", ctx.getSiteId(), e.getMessage());
+                log.warn("关闭沙箱租约失败，siteId={}, error={}", ctx.getSiteId(), e.getMessage());
             }
-            pinnedFs.clearSandboxIfCurrent(sandbox);
-        }
-        if (acquireResult.isSelfManaged()) {
-            PinnedSandboxFilesystem.markSandboxReleased(sandbox);
-        }
-        try {
-            sandboxManager.release(acquireResult);
-        } catch (Exception e) {
-            log.warn("释放沙箱容器失败，siteId={}, error={}", ctx.getSiteId(), e.getMessage());
-        }
-        try {
-            sandboxManager.persistState(acquireResult, sandboxContext, builderCtx);
-        } catch (Exception e) {
-            log.warn("持久化沙箱快照状态失败，siteId={}, error={}", ctx.getSiteId(), e.getMessage());
-        }
-        try {
-            if (acquireResult.getLease() != null) {
-                acquireResult.getLease().close();
+        } finally {
+            if (wasInterrupted) {
+                Thread.currentThread().interrupt();
             }
-        } catch (Exception e) {
-            log.warn("关闭沙箱租约失败，siteId={}, error={}", ctx.getSiteId(), e.getMessage());
         }
+    }
+
+    /**
+     * 判断异常链是否包含 {@link InterruptedException}（覆盖 Reactor {@code Exceptions.propagate} 包装场景）
+     * 或当前线程已被置中断标志。
+     */
+    static boolean isInterruptedFailure(Throwable throwable) {
+        if (Thread.currentThread().isInterrupted()) {
+            return true;
+        }
+        Throwable cur = throwable;
+        int depth = 0;
+        while (cur != null && depth < 16) {
+            if (cur instanceof InterruptedException) {
+                return true;
+            }
+            cur = cur.getCause();
+            depth++;
+        }
+        return false;
     }
 
     private RuntimeContext buildRuntimeContext(TurnBuildContext ctx, SandboxContext sandboxContext) {
