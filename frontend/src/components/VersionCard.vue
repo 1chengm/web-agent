@@ -108,34 +108,32 @@ function handleClick(): void {
     :data-testid="cardTestId"
     :disabled="isDisabled"
     :title="block.previewUrl || undefined"
-    class="group flex w-full items-center justify-between gap-3 rounded-[10px] border px-3.5 py-2.5 text-left transition-colors disabled:cursor-not-allowed"
-    :class="isFailed ? 'wa-alert-error' : 'wa-elevated'"
+    class="group flex w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition disabled:cursor-not-allowed"
+    :class="
+      isFailed
+        ? 'border-red-500/30 bg-red-500/5'
+        : 'wa-elevated hover:border-slate-300 hover:shadow-2xs dark:hover:border-slate-600'
+    "
     :style="
       isActivePreview
-        ? 'border-color: var(--wa-text-primary)'
-        : !isFailed
-          ? 'border-color: var(--wa-border-strong)'
-          : undefined
+        ? 'border-color: color-mix(in oklab, var(--wa-brand) 38%, transparent)'
+        : undefined
     "
     @click="handleClick"
   >
     <div class="flex min-w-0 items-center gap-3">
       <div
-        class="flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-md"
+        class="flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-lg"
         :class="
           isFailed
-            ? ''
-            : isGenerating || isPptOutline || isPptPaused || isPpt
-              ? 'wa-chip-ppt'
-              : 'wa-subtle'
+            ? 'bg-red-500/12 text-red-500'
+            : isGenerating || isPptOutline || isPptPaused
+              ? 'bg-amber-500/12 text-amber-600 dark:text-amber-400'
+              : isPpt
+                ? 'bg-teal-500/12 text-teal-700 dark:text-teal-300'
+                : 'wa-subtle'
         "
-        :style="
-          isFailed
-            ? 'background-color: var(--wa-error-soft); color: var(--wa-error-text)'
-            : !isGenerating && !isPptOutline && !isPptPaused && !isPpt
-              ? 'color: var(--wa-text-primary)'
-              : undefined
-        "
+        :style="!isFailed && !isGenerating && !isPpt ? 'color: var(--wa-text-secondary)' : undefined"
       >
         <Loader2 v-if="isGenerating" class="h-4 w-4 animate-spin" aria-hidden="true" />
         <XCircle v-else-if="isFailed" class="h-4 w-4" aria-hidden="true" />
@@ -160,19 +158,19 @@ function handleClick(): void {
           <template v-if="isPpt">
             <span
               v-if="isPptOutline"
-              class="wa-chip-ppt px-2 py-0.5 text-[11px] font-medium"
+              class="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300"
             >
               大纲待确认
             </span>
             <span
               v-else-if="isPptPaused"
-              class="wa-chip-ppt px-2 py-0.5 text-[11px] font-medium"
+              class="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300"
             >
               已暂停
             </span>
             <span
               v-else-if="pptSlideCountBadge"
-              class="wa-num rounded-md px-1.5 py-0.5 text-[11px] font-medium wa-subtle"
+              class="rounded px-1.5 py-0.5 font-mono text-[11px] font-medium wa-subtle"
               style="color: var(--wa-text-secondary)"
             >
               {{ pptSlideCountBadge }}
@@ -182,14 +180,14 @@ function handleClick(): void {
           <template v-else>
             <span
               v-if="block.version != null"
-              class="wa-num rounded-md px-1.5 py-0.5 text-[11px] font-medium wa-subtle"
+              class="rounded px-1.5 py-0.5 font-mono text-[11px] font-medium wa-subtle"
               style="color: var(--wa-text-secondary)"
             >
               v{{ block.version }}
             </span>
             <span
               v-if="isActivePreview"
-              class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium"
+              class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
               style="background-color: var(--wa-brand-soft); color: var(--wa-brand-text)"
             >
               <span class="h-1.5 w-1.5 rounded-full" style="background-color: var(--wa-brand)" aria-hidden="true" />
@@ -197,7 +195,8 @@ function handleClick(): void {
             </span>
             <span
               v-if="isPublished"
-              class="wa-chip-green inline-flex items-center gap-0.5 px-2 py-0.5 text-[11px] font-medium"
+              class="inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[11px] font-medium"
+              style="background-color: var(--wa-emerald-soft); color: var(--wa-emerald-text)"
             >
               <CheckCircle2 class="h-3 w-3" aria-hidden="true" />
               已发布
@@ -208,15 +207,15 @@ function handleClick(): void {
         <p class="mt-0.5 truncate text-xs" style="color: var(--wa-text-muted)">
           <template v-if="isPpt">
             <template v-if="isPptOutline">点击在右侧大纲编辑器查看、微调并确认生成全部页面</template>
-            <template v-else-if="isPptPaused">已保留已完成页面，点击打开画布继续生成剩余页面</template>
+            <template v-else-if="isPptPaused">已保留已完成页面 · 点击打开画布继续生成剩余页面</template>
             <template v-else-if="isGenerating">{{ pptProgressText }}</template>
             <template v-else-if="isFailed">生成失败：{{ block.meta?.errorMsg ?? block.meta?.error ?? '请重试' }}</template>
-            <template v-else>原生可编辑演示文稿，点击打开画布预览、微调或下载 .pptx</template>
+            <template v-else>原生可编辑演示文稿 · 点击打开画布预览、微调或下载 .pptx</template>
           </template>
           <template v-else>
             <template v-if="isGenerating">正在构建并打包可预览版本…</template>
             <template v-else-if="isFailed">构建失败：{{ block.meta?.error ?? '请查看构建日志' }}</template>
-            <template v-else>Vue 3 应用，点击切换画布预览与源码</template>
+            <template v-else>Vue 3 应用 · 点击切换画布预览与源码</template>
           </template>
         </p>
       </div>

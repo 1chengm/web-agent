@@ -11,11 +11,11 @@ const { isDark, toggleTheme } = useTheme();
     data-testid="theme-toggle-btn"
     :aria-label="isDark ? '切换到浅色模式' : '切换到深色模式'"
     :aria-pressed="isDark"
-    class="wa-key inline-flex min-h-8 min-w-8 items-center justify-center px-2 py-1.5 text-xs font-medium whitespace-nowrap"
+    class="inline-flex min-h-8 min-w-8 items-center justify-center rounded-lg border px-2 py-1.5 text-xs font-medium transition hover:shadow-2xs wa-surface"
     @click="toggleTheme"
   >
-    <Sun v-if="isDark" class="h-4 w-4" style="color: var(--wa-brand)" aria-hidden="true" />
-    <Moon v-else class="h-4 w-4" style="color: var(--wa-text-secondary)" aria-hidden="true" />
+    <Sun v-if="isDark" class="h-4 w-4 text-amber-400" aria-hidden="true" />
+    <Moon v-else class="h-4 w-4 text-slate-600" aria-hidden="true" />
     <span class="visually-hidden">
       {{ isDark ? '切换到浅色模式' : '切换到深色模式' }}
     </span>

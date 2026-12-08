@@ -288,9 +288,9 @@ function isMemoryTool(block: ToolCallBlock): boolean {
     data-testid="execution-chain"
     class="wa-details group/chain mb-1 min-w-0 max-w-full"
   >
-    <!-- Furrow-Harmonized Reasoning & Execution Chain Header -->
+    <!-- DeepSeek-Style Clean Main-Agent Chain Header -->
     <summary
-      class="inline-flex max-w-full select-none items-center gap-2 rounded-md px-1.5 py-1 text-[13px] font-medium transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.05]"
+      class="inline-flex max-w-full select-none items-center gap-2 rounded-lg px-1.5 py-1 text-[13px] font-medium transition hover:bg-black/[0.04] dark:hover:bg-white/[0.05]"
       style="color: var(--wa-text-secondary)"
     >
       <Loader2
@@ -301,12 +301,12 @@ function isMemoryTool(block: ToolCallBlock): boolean {
       />
       <Sparkles
         v-else
-        class="h-3.5 w-3.5 shrink-0"
-        style="color: var(--wa-text-muted)"
+        class="h-4 w-4 shrink-0"
+        style="color: var(--wa-brand)"
         aria-hidden="true"
       />
 
-      <span class="wa-num truncate" style="color: var(--wa-text-primary)">
+      <span class="truncate" style="color: var(--wa-text-primary)">
         {{ headerTitle }}
       </span>
 

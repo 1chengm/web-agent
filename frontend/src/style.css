@@ -1,133 +1,68 @@
-/* Hallmark · shape: app screen · genre: modern-minimal · theme: Furrow (by request) · redesign: restyle · modes: light+dark
- * paper: oklch(98.2% 0.006 85) · accent: oklch(70% 0.19 40) · display: Red Hat Display · body: Red Hat Text · hero: kept · nav: kept · footer: kept · signature: warm manila stationery workspace with moulded 6px keys, 14px drafting composer, and 8px cutting-mat artifact canvas
- * axes: light-warm/grotesk-sans/warm · posture: committed · contrast: pass · fold: pass · v2.0.0 */
-/* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 · weakest: R, softened main canvas lightness from 96% to 98.2% for long-form reading comfort while keeping Furrow manila sidebar and moulded keys */
 @import "tailwindcss";
 
 :root {
-  /* Typography tokens (shared with Furrow auth flow) */
-  --wa-font-display: "Red Hat Display", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", ui-sans-serif, sans-serif;
-  --wa-font-body: "Red Hat Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", ui-sans-serif, sans-serif;
-  --wa-font-mono: "Red Hat Mono", "Cascadia Code", ui-monospace, monospace;
+  /* Raw light & dark palette primitives (DeepSeek-inspired clean aesthetic) */
+  --wa-canvas-light: #ffffff;
+  --wa-canvas-dark: #14161b;
+  --wa-sidebar-light: #f9fafb;
+  --wa-sidebar-dark: #1a1d24;
+  --wa-surface-light: #ffffff;
+  --wa-surface-dark: #1c2028;
+  --wa-elevated-light: #ffffff;
+  --wa-elevated-dark: #20242e;
+  --wa-subtle-light: #f3f4f6;
+  --wa-subtle-dark: #262b36;
+  --wa-hover-light: #eef1f6;
+  --wa-hover-dark: #2c3240;
 
-  /* Motion & Shape tokens */
-  --wa-dur-micro: 120ms;
-  --wa-dur-short: 180ms;
-  --wa-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-  --wa-radius-key: 6px;
-  --wa-radius-card: 10px;
-  --wa-radius-entry: 14px;
+  --wa-border-light: rgba(15, 23, 42, 0.08);
+  --wa-border-dark: rgba(148, 163, 184, 0.14);
+  --wa-border-strong-light: rgba(15, 23, 42, 0.18);
+  --wa-border-strong-dark: rgba(148, 163, 184, 0.28);
+  --wa-composer-focus-light: rgba(15, 23, 42, 0.34);
+  --wa-composer-focus-dark: rgba(203, 213, 225, 0.42);
 
-  /* Raw light & dark palette primitives (Furrow Warm Manila Stationery System) */
-  --wa-canvas-light: oklch(98.2% 0.006 85);
-  --wa-canvas-dark: oklch(15.5% 0.008 65);
-  --wa-sidebar-light: oklch(95.6% 0.011 85);
-  --wa-sidebar-dark: oklch(13.8% 0.007 65);
-  --wa-surface-light: oklch(99.5% 0.005 85);
-  --wa-surface-dark: oklch(19% 0.009 65);
-  --wa-elevated-light: oklch(99.5% 0.005 85);
-  --wa-elevated-dark: oklch(20.5% 0.009 65);
-  --wa-subtle-light: oklch(93.4% 0.012 85);
-  --wa-subtle-dark: oklch(23% 0.010 65);
-  --wa-hover-light: oklch(91.5% 0.015 85);
-  --wa-hover-dark: oklch(26.5% 0.010 65);
+  --wa-text-primary-light: #111827;
+  --wa-text-primary-dark: #f1f5f9;
+  --wa-text-secondary-light: #4b5563;
+  --wa-text-secondary-dark: #a1acc0;
+  --wa-text-muted-light: #6b7280;
+  --wa-text-muted-dark: #7d899f;
 
-  --wa-border-light: oklch(87.5% 0.013 85);
-  --wa-border-dark: oklch(28.5% 0.010 65);
-  --wa-border-strong-light: oklch(75% 0.014 75);
-  --wa-border-strong-dark: oklch(38% 0.012 65);
-  --wa-composer-focus-light: oklch(24% 0.008 60);
-  --wa-composer-focus-dark: oklch(72% 0.165 42);
+  --wa-brand-light: #4d6bfe;
+  --wa-brand-dark: #5c7cfa;
+  --wa-brand-fg-light: #ffffff;
+  --wa-brand-fg-dark: #ffffff;
+  --wa-brand-soft-light: #eef4ff;
+  --wa-brand-soft-dark: rgba(92, 124, 250, 0.18);
+  --wa-brand-text-light: #2b4de6;
+  --wa-brand-text-dark: #93b0ff;
 
-  --wa-text-primary-light: oklch(18% 0.006 60);
-  --wa-text-primary-dark: oklch(93.5% 0.008 82);
-  --wa-text-secondary-light: oklch(31% 0.009 60);
-  --wa-text-secondary-dark: oklch(78% 0.010 80);
-  --wa-text-muted-light: oklch(46% 0.012 60);
-  --wa-text-muted-dark: oklch(62% 0.012 75);
+  --wa-user-bubble-light: #eff6ff;
+  --wa-user-bubble-dark: #252d3e;
 
-  /* Furrow Tangerine signal (always paired with near-black ink) */
-  --wa-brand-light: oklch(70% 0.19 40);
-  --wa-brand-dark: oklch(72% 0.165 42);
-  --wa-brand-fg-light: oklch(18% 0.006 60);
-  --wa-brand-fg-dark: oklch(15.5% 0.008 65);
-  --wa-brand-soft-light: oklch(92.5% 0.038 55);
-  --wa-brand-soft-dark: oklch(26% 0.042 45);
-  --wa-brand-text-light: oklch(34% 0.085 40);
-  --wa-brand-text-dark: oklch(82% 0.11 52);
+  --wa-rail-light: #e2e8f0;
+  --wa-rail-dark: #2f3748;
 
-  /* Warm manila user bubble & execution rail */
-  --wa-user-bubble-light: oklch(93.8% 0.013 85);
-  --wa-user-bubble-dark: oklch(22.5% 0.012 68);
-  --wa-rail-light: oklch(84% 0.014 82);
-  --wa-rail-dark: oklch(31% 0.011 68);
+  --wa-emerald-soft-light: rgba(16, 185, 129, 0.1);
+  --wa-emerald-soft-dark: rgba(16, 185, 129, 0.16);
+  --wa-emerald-text-light: #047857;
+  --wa-emerald-text-dark: #34d399;
 
-  /* Furrow Grass Green (ready / published / in-date status) */
-  --wa-emerald-soft-light: oklch(92% 0.04 150);
-  --wa-emerald-soft-dark: oklch(24% 0.04 150);
-  --wa-emerald-text-light: oklch(32% 0.085 150);
-  --wa-emerald-text-dark: oklch(78% 0.095 150);
+  --wa-indigo-soft-light: rgba(77, 107, 254, 0.1);
+  --wa-indigo-soft-dark: rgba(92, 124, 250, 0.18);
+  --wa-indigo-text-light: #2b4de6;
+  --wa-indigo-text-dark: #93b0ff;
 
-  /* Secondary ink-soft & PPT sienna semantic chips */
-  --wa-indigo-soft-light: oklch(93% 0.014 85);
-  --wa-indigo-soft-dark: oklch(24% 0.012 65);
-  --wa-indigo-text-light: oklch(24% 0.008 60);
-  --wa-indigo-text-dark: oklch(86% 0.010 80);
+  --wa-focus-light: #4d6bfe;
+  --wa-focus-dark: #748ffc;
 
-  --wa-ppt-soft-light: oklch(92.5% 0.042 52);
-  --wa-ppt-soft-dark: oklch(26% 0.046 42);
-  --wa-ppt-text-light: oklch(36% 0.095 40);
-  --wa-ppt-text-dark: oklch(82% 0.105 50);
-
-  --wa-error-soft-light: oklch(94.5% 0.032 27);
-  --wa-error-soft-dark: oklch(24% 0.05 25);
-  --wa-error-text-light: oklch(40% 0.165 27);
-  --wa-error-text-dark: oklch(80% 0.125 25);
-  --wa-error-border-light: oklch(74% 0.11 27);
-  --wa-error-border-dark: oklch(45% 0.11 25);
-
-  --wa-focus-light: oklch(60% 0.19 40);
-  --wa-focus-dark: oklch(74% 0.165 42);
-
-  /* Pixel ε welcome emblem (warm burnt terracotta + ochre dot) */
-  --wa-emblem-light: oklch(54% 0.145 36);
-  --wa-emblem-dark: oklch(72% 0.135 40);
-  --wa-emblem-dot-light: oklch(75% 0.145 80);
-  --wa-emblem-dot-dark: oklch(80% 0.13 82);
-
-  --wa-grid-light: oklch(91% 0.012 85);
-  --wa-grid-dark: oklch(20.5% 0.009 65);
-  --wa-sheet-light: oklch(99.3% 0.004 85);
-  --wa-sheet-dark: oklch(21.5% 0.009 65);
-
-  --wa-scrollbar-thumb-light: oklch(80% 0.012 85);
-  --wa-scrollbar-thumb-dark: oklch(36% 0.010 65);
+  --wa-scrollbar-thumb-light: #c8d0dc;
+  --wa-scrollbar-thumb-dark: #4b5568;
   --wa-scrollbar-track-light: transparent;
   --wa-scrollbar-track-dark: transparent;
 
-  --wa-selection-light: oklch(70% 0.19 40 / 0.22);
-  --wa-selection-dark: oklch(72% 0.165 42 / 0.28);
-  --wa-backdrop-light: oklch(18% 0.006 60 / 0.38);
-  --wa-backdrop-dark: oklch(10% 0.006 60 / 0.62);
-
-  --wa-code-bg: oklch(16% 0.010 245);
-  --wa-code-ink: oklch(92% 0.008 240);
-  --wa-code-accent: oklch(72% 0.14 42);
-  --wa-code-thumb: oklch(42% 0.015 245);
-
-  --wa-shadow-composer-light:
-    0 1px 2px oklch(18% 0.006 60 / 0.07),
-    0 10px 24px -16px oklch(18% 0.006 60 / 0.24);
-  --wa-shadow-composer-focus-light:
-    0 1px 2px oklch(18% 0.006 60 / 0.10),
-    0 14px 28px -16px oklch(18% 0.006 60 / 0.30);
-  --wa-shadow-key-light: inset 0 1px 0 oklch(99.5% 0.005 85), 0 1px 1px oklch(87.5% 0.013 85);
-  --wa-shadow-key-primary-light:
-    inset 0 1px 0 oklch(99.5% 0.005 85 / 0.34),
-    inset 0 -1px 0 oklch(18% 0.006 60 / 0.12);
-  --wa-shadow-skip-light: 0 8px 20px -6px oklch(18% 0.006 60 / 0.25);
-
-  /* Active baseline fallback (Light) */
+  /* Baseline fallback before @supports (color: light-dark(...)) */
   --wa-bg-canvas: var(--wa-canvas-light);
   --wa-bg-sidebar: var(--wa-sidebar-light);
   --wa-bg-surface: var(--wa-surface-light);
@@ -150,25 +85,9 @@
   --wa-emerald-text: var(--wa-emerald-text-light);
   --wa-indigo-soft: var(--wa-indigo-soft-light);
   --wa-indigo-text: var(--wa-indigo-text-light);
-  --wa-ppt-soft: var(--wa-ppt-soft-light);
-  --wa-ppt-text: var(--wa-ppt-text-light);
-  --wa-error-soft: var(--wa-error-soft-light);
-  --wa-error-text: var(--wa-error-text-light);
-  --wa-error-border: var(--wa-error-border-light);
   --wa-focus-ring: var(--wa-focus-light);
-  --wa-emblem: var(--wa-emblem-light);
-  --wa-emblem-dot: var(--wa-emblem-dot-light);
-  --wa-grid: var(--wa-grid-light);
-  --wa-sheet: var(--wa-sheet-light);
   --wa-scrollbar-thumb: var(--wa-scrollbar-thumb-light);
   --wa-scrollbar-track: var(--wa-scrollbar-track-light);
-  --wa-selection: var(--wa-selection-light);
-  --wa-backdrop: var(--wa-backdrop-light);
-  --wa-shadow-composer: var(--wa-shadow-composer-light);
-  --wa-shadow-composer-focus: var(--wa-shadow-composer-focus-light);
-  --wa-shadow-key: var(--wa-shadow-key-light);
-  --wa-shadow-key-primary: var(--wa-shadow-key-primary-light);
-  --wa-shadow-skip: var(--wa-shadow-skip-light);
 
   @media (prefers-color-scheme: dark) {
     --wa-bg-canvas: var(--wa-canvas-dark);
@@ -193,24 +112,9 @@
     --wa-emerald-text: var(--wa-emerald-text-dark);
     --wa-indigo-soft: var(--wa-indigo-soft-dark);
     --wa-indigo-text: var(--wa-indigo-text-dark);
-    --wa-ppt-soft: var(--wa-ppt-soft-dark);
-    --wa-ppt-text: var(--wa-ppt-text-dark);
-    --wa-error-soft: var(--wa-error-soft-dark);
-    --wa-error-text: var(--wa-error-text-dark);
-    --wa-error-border: var(--wa-error-border-dark);
     --wa-focus-ring: var(--wa-focus-dark);
-    --wa-emblem: var(--wa-emblem-dark);
-    --wa-emblem-dot: var(--wa-emblem-dot-dark);
-    --wa-grid: var(--wa-grid-dark);
-    --wa-sheet: var(--wa-sheet-dark);
     --wa-scrollbar-thumb: var(--wa-scrollbar-thumb-dark);
     --wa-scrollbar-track: var(--wa-scrollbar-track-dark);
-    --wa-selection: var(--wa-selection-dark);
-    --wa-backdrop: var(--wa-backdrop-dark);
-    --wa-shadow-composer: none;
-    --wa-shadow-composer-focus: none;
-    --wa-shadow-key: none;
-    --wa-shadow-skip: none;
   }
 
   @supports (color: light-dark(white, black)) {
@@ -236,20 +140,9 @@
     --wa-emerald-text: light-dark(var(--wa-emerald-text-light), var(--wa-emerald-text-dark));
     --wa-indigo-soft: light-dark(var(--wa-indigo-soft-light), var(--wa-indigo-soft-dark));
     --wa-indigo-text: light-dark(var(--wa-indigo-text-light), var(--wa-indigo-text-dark));
-    --wa-ppt-soft: light-dark(var(--wa-ppt-soft-light), var(--wa-ppt-soft-dark));
-    --wa-ppt-text: light-dark(var(--wa-ppt-text-light), var(--wa-ppt-text-dark));
-    --wa-error-soft: light-dark(var(--wa-error-soft-light), var(--wa-error-soft-dark));
-    --wa-error-text: light-dark(var(--wa-error-text-light), var(--wa-error-text-dark));
-    --wa-error-border: light-dark(var(--wa-error-border-light), var(--wa-error-border-dark));
     --wa-focus-ring: light-dark(var(--wa-focus-light), var(--wa-focus-dark));
-    --wa-emblem: light-dark(var(--wa-emblem-light), var(--wa-emblem-dark));
-    --wa-emblem-dot: light-dark(var(--wa-emblem-dot-light), var(--wa-emblem-dot-dark));
-    --wa-grid: light-dark(var(--wa-grid-light), var(--wa-grid-dark));
-    --wa-sheet: light-dark(var(--wa-sheet-light), var(--wa-sheet-dark));
     --wa-scrollbar-thumb: light-dark(var(--wa-scrollbar-thumb-light), var(--wa-scrollbar-thumb-dark));
     --wa-scrollbar-track: light-dark(var(--wa-scrollbar-track-light), var(--wa-scrollbar-track-dark));
-    --wa-selection: light-dark(var(--wa-selection-light), var(--wa-selection-dark));
-    --wa-backdrop: light-dark(var(--wa-backdrop-light), var(--wa-backdrop-dark));
   }
 
   /* Viewport-wide native UI theming + <meta name="color-scheme"> override reflection */
@@ -260,19 +153,11 @@
   &:has(> head > meta[name="color-scheme"][content="dark"]),
   &[data-color-scheme="dark"] {
     color-scheme: dark;
-    --wa-shadow-composer: none;
-    --wa-shadow-composer-focus: none;
-    --wa-shadow-key: none;
-    --wa-shadow-skip: none;
   }
 
   &:has(> head > meta[name="color-scheme"][content="light"]),
   &[data-color-scheme="light"] {
     color-scheme: light;
-    --wa-shadow-composer: var(--wa-shadow-composer-light);
-    --wa-shadow-composer-focus: var(--wa-shadow-composer-focus-light);
-    --wa-shadow-key: var(--wa-shadow-key-light);
-    --wa-shadow-skip: var(--wa-shadow-skip-light);
   }
 }
 
@@ -293,11 +178,7 @@
 
 @layer base {
   html,
-  body {
-    height: 100%;
-    overflow-x: clip;
-  }
-
+  body,
   #app {
     height: 100%;
   }
@@ -305,14 +186,22 @@
   .wa-app-body {
     background-color: var(--wa-bg-canvas);
     color: var(--wa-text-primary);
-    font-family: var(--wa-font-body);
-    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    font-family:
+      'Inter',
+      'SF Pro Display',
+      -apple-system,
+      BlinkMacSystemFont,
+      'Segoe UI',
+      'PingFang SC',
+      'Hiragino Sans GB',
+      'Microsoft YaHei',
+      sans-serif;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
     -webkit-font-smoothing: antialiased;
-    caret-color: var(--wa-text-primary);
   }
 
   ::selection {
-    background-color: var(--wa-selection);
+    background-color: rgba(77, 107, 254, 0.22);
     color: var(--wa-text-primary);
   }
 }
@@ -325,90 +214,22 @@
 
 :where(button:not(:disabled)) {
   transition:
-    background-color var(--wa-dur-micro) var(--wa-ease-out),
-    border-color var(--wa-dur-micro) var(--wa-ease-out),
-    color var(--wa-dur-micro) var(--wa-ease-out),
-    box-shadow var(--wa-dur-micro) var(--wa-ease-out),
-    opacity var(--wa-dur-micro) var(--wa-ease-out),
-    transform var(--wa-dur-micro) var(--wa-ease-out);
+    background-color 150ms ease-out,
+    border-color 150ms ease-out,
+    color 150ms ease-out,
+    box-shadow 150ms ease-out,
+    opacity 150ms ease-out,
+    scale 120ms ease-out;
 }
 
 button:not(:disabled):active {
-  transform: translateY(1px);
+  scale: 0.98;
 }
 
 @media (prefers-reduced-motion: reduce) {
   button:not(:disabled):active {
-    transform: none;
+    scale: none;
   }
-}
-
-/* Furrow-harmonized workspace typography & tactile keys */
-.wa-font-display {
-  font-family: var(--wa-font-display);
-  letter-spacing: -0.025em;
-}
-
-.wa-num {
-  font-family: var(--wa-font-mono);
-  font-variant-numeric: tabular-nums;
-}
-
-.wa-key {
-  border-radius: var(--wa-radius-key);
-  border: 1px solid var(--wa-border-strong);
-  background-color: var(--wa-bg-surface);
-  color: var(--wa-text-primary);
-  box-shadow: var(--wa-shadow-key);
-}
-
-.wa-key:hover:not(:disabled) {
-  border-color: var(--wa-text-muted);
-  background-color: var(--wa-sheet);
-}
-
-.wa-key-primary {
-  border-radius: var(--wa-radius-key);
-  border: 1px solid color-mix(in oklab, var(--wa-brand) 78%, var(--wa-text-primary));
-  background-color: var(--wa-brand);
-  color: var(--wa-brand-fg);
-  box-shadow: var(--wa-shadow-key-primary);
-}
-
-.wa-key-primary:hover:not(:disabled) {
-  background-color: color-mix(in oklab, var(--wa-brand) 92%, var(--wa-text-primary));
-}
-
-/* 8px cutting-mat grid backdrop for right-hand artifact preview canvases */
-.wa-drafting-mat {
-  background:
-    linear-gradient(var(--wa-grid) 1px, transparent 1px) 0 0 / 8px 8px,
-    linear-gradient(90deg, var(--wa-grid) 1px, transparent 1px) 0 0 / 8px 8px,
-    var(--wa-bg-sidebar);
-}
-
-/* Ruled dividers & stationery chips */
-.wa-ruled {
-  border-top: 1px solid var(--wa-text-primary);
-}
-
-.wa-chip-green {
-  border-radius: var(--wa-radius-key);
-  background-color: var(--wa-emerald-soft);
-  color: var(--wa-emerald-text);
-}
-
-.wa-chip-ppt {
-  border-radius: var(--wa-radius-key);
-  background-color: var(--wa-ppt-soft);
-  color: var(--wa-ppt-text);
-}
-
-.wa-alert-error {
-  border-radius: var(--wa-radius-card);
-  border: 1px solid var(--wa-error-border);
-  background-color: var(--wa-error-soft);
-  color: var(--wa-error-text);
 }
 
 /* Visually hidden utility (accessible to screen readers, visible when focused as skip link) */
@@ -426,16 +247,16 @@ button:not(:disabled):active {
 
 .skip-link:focus-visible {
   position: fixed;
-  top: 12px;
-  left: 12px;
+  top: 0.75rem;
+  left: 0.75rem;
   z-index: 100;
-  border-radius: var(--wa-radius-key);
+  border-radius: 0.625rem;
   background-color: var(--wa-brand);
   color: var(--wa-brand-fg);
-  padding: 8px 16px;
+  padding: 0.5rem 0.875rem;
   font-size: 0.8125rem;
   font-weight: 600;
-  box-shadow: var(--wa-shadow-skip);
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.25);
 }
 
 /* Progressive auto-growing composer textarea */
@@ -454,7 +275,7 @@ button:not(:disabled):active {
   }
 }
 
-/* Native <details>/<summary> disclosure styling */
+/* Native <details>/<summary> disclosure styling (searchable via Find in page) */
 .wa-details > summary {
   list-style: none;
   cursor: pointer;
@@ -465,7 +286,7 @@ button:not(:disabled):active {
 }
 
 .wa-details > summary .wa-chevron {
-  transition: transform var(--wa-dur-short) var(--wa-ease-out);
+  transition: transform 160ms ease-out;
 }
 
 .wa-details[open] > summary .wa-chevron {
@@ -486,7 +307,7 @@ button:not(:disabled):active {
 @media (hover: hover) {
   .wa-msg-hover-actions {
     opacity: 0;
-    transition: opacity var(--wa-dur-micro) var(--wa-ease-out);
+    transition: opacity 150ms ease-out;
   }
 
   .wa-msg-group:hover .wa-msg-hover-actions,
@@ -501,7 +322,7 @@ button:not(:disabled):active {
 /* Native popover action menu with @supports-gated CSS Anchor Positioning */
 .wa-action-menu-popover {
   padding: 0;
-  border-radius: var(--wa-radius-card);
+  border-radius: 0.75rem;
   min-inline-size: 9.5rem;
 }
 
@@ -510,7 +331,7 @@ button:not(:disabled):active {
     position-area: block-end span-inline-end;
     position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
     inset: auto;
-    margin: 4px 0 0 0;
+    margin: 0.25rem 0 0 0;
   }
 }
 
@@ -528,14 +349,14 @@ button:not(:disabled):active {
       opacity: 0;
       translate: 0 -0.25rem;
       transition: opacity, translate, display, overlay;
-      transition-duration: var(--wa-dur-micro);
+      transition-duration: 0.14s;
       transition-behavior: allow-discrete;
     }
 
     .wa-action-menu-popover:popover-open {
       opacity: 1;
       translate: 0 0;
-      transition-duration: var(--wa-dur-micro);
+      transition-duration: 0.1s;
 
       @starting-style {
         opacity: 0;
@@ -545,13 +366,13 @@ button:not(:disabled):active {
   }
 }
 
-/* Component-specific forced dark code surface */
+/* Component-specific forced dark code surface (re-specifies inherited <color> tokens) */
 .wa-code-surface {
   color-scheme: dark;
-  background-color: var(--wa-code-bg);
-  color: var(--wa-code-ink);
-  accent-color: var(--wa-code-accent);
-  scrollbar-color: var(--wa-code-thumb) var(--wa-code-bg);
+  background-color: #0d1117;
+  color: #e6edf3;
+  accent-color: #60a5fa;
+  scrollbar-color: #475569 #0d1117;
 }
 
 /* Semantic theme surfaces & borders */
@@ -584,19 +405,17 @@ button:not(:disabled):active {
 }
 
 .wa-glass-header {
-  background-color: color-mix(in oklab, var(--wa-bg-canvas) 92%, transparent);
-  backdrop-filter: blur(10px);
+  background-color: color-mix(in oklab, var(--wa-bg-canvas) 88%, transparent);
+  backdrop-filter: blur(12px);
   border-color: var(--wa-border);
 }
 
 .wa-composer-card {
   background-color: var(--wa-bg-elevated);
-  color: var(--wa-text-primary);
   border-color: var(--wa-border-strong);
-  box-shadow: var(--wa-shadow-composer);
-  transition:
-    border-color var(--wa-dur-micro) var(--wa-ease-out),
-    box-shadow var(--wa-dur-micro) var(--wa-ease-out);
+  box-shadow:
+    0 2px 10px -2px rgba(15, 23, 42, 0.06),
+    0 1px 3px rgba(15, 23, 42, 0.04);
 }
 
 .wa-composer-card textarea:focus,
@@ -610,7 +429,9 @@ button:not(:disabled):active {
 
 .wa-composer-card:focus-within {
   border-color: var(--wa-composer-focus-border);
-  box-shadow: var(--wa-shadow-composer-focus);
+  box-shadow:
+    0 4px 18px -4px rgba(15, 23, 42, 0.1),
+    0 1px 3px rgba(15, 23, 42, 0.06);
 }
 
 /* Declarative entry animations via @starting-style */
@@ -619,14 +440,14 @@ button:not(:disabled):active {
     opacity: 1;
     translate: 0 0;
     transition:
-      opacity var(--wa-dur-short) var(--wa-ease-out),
-      translate var(--wa-dur-short) var(--wa-ease-out);
+      opacity 180ms ease-out,
+      translate 200ms cubic-bezier(0.16, 1, 0.3, 1);
   }
 
   @starting-style {
     .wa-enter {
       opacity: 0;
-      translate: 0 4px;
+      translate: 0 5px;
     }
   }
 
@@ -637,10 +458,10 @@ button:not(:disabled):active {
     translate: 0 0;
     transform-origin: top right;
     transition:
-      opacity var(--wa-dur-micro) var(--wa-ease-out),
-      scale var(--wa-dur-micro) var(--wa-ease-out),
-      translate var(--wa-dur-micro) var(--wa-ease-out),
-      display var(--wa-dur-micro);
+      opacity 140ms ease-out,
+      scale 160ms cubic-bezier(0.16, 1, 0.3, 1),
+      translate 160ms ease-out,
+      display 140ms;
     transition-behavior: allow-discrete;
   }
 
@@ -664,7 +485,8 @@ dialog:modal {
 }
 
 dialog::backdrop {
-  background-color: var(--wa-backdrop);
+  background-color: rgba(15, 23, 42, 0.42);
+  backdrop-filter: blur(2px);
   overflow: hidden;
   overscroll-behavior: contain;
 }
@@ -683,5 +505,56 @@ dialog::backdrop {
   ::-webkit-scrollbar-thumb {
     background: var(--wa-scrollbar-thumb);
     border-radius: 9999px;
+  }
+}
+
+/* Epsilon (Ε / ε) Editorial Auth Stage & Staggered Motion */
+.wa-epsilon-stage {
+  background-color: var(--wa-bg-canvas);
+  background-image:
+    radial-gradient(circle at 12% 16%, rgba(13, 110, 118, 0.11), transparent 44%),
+    radial-gradient(circle at 86% 18%, rgba(234, 176, 40, 0.11), transparent 38%),
+    radial-gradient(circle at 22% 86%, rgba(181, 62, 36, 0.08), transparent 42%),
+    radial-gradient(circle at 82% 84%, rgba(24, 49, 83, 0.09), transparent 44%);
+}
+
+.wa-epsilon-grid {
+  background-image:
+    linear-gradient(to right, color-mix(in oklab, var(--wa-border-strong) 45%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in oklab, var(--wa-border-strong) 45%, transparent) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: radial-gradient(ellipse 75% 70% at 38% 48%, black 15%, transparent 82%);
+}
+
+.wa-epsilon-serif {
+  font-family: 'Georgia', 'Noto Serif SC', 'Songti SC', 'STSong', serif;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes wa-epsilon-rise {
+    from {
+      opacity: 0;
+      transform: translateY(12px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .wa-stagger-1 {
+    animation: wa-epsilon-rise 460ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .wa-stagger-2 {
+    animation: wa-epsilon-rise 520ms cubic-bezier(0.16, 1, 0.3, 1) 80ms both;
+  }
+
+  .wa-stagger-3 {
+    animation: wa-epsilon-rise 560ms cubic-bezier(0.16, 1, 0.3, 1) 160ms both;
+  }
+
+  .wa-stagger-4 {
+    animation: wa-epsilon-rise 580ms cubic-bezier(0.16, 1, 0.3, 1) 240ms both;
   }
 }

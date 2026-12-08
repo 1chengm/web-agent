@@ -502,12 +502,12 @@ function channelBadgeMeta(conv: Conversation): { label: string; className: strin
     aria-label="会话导航侧边栏"
     class="flex h-full w-68 shrink-0 flex-col border-r wa-sidebar-bg"
   >
-    <!-- Furrow Stationery Brand + Search + Collapse Header -->
+    <!-- DeepSeek-style Clean Brand + Search + Collapse Header -->
     <div class="flex h-14 items-center justify-between px-4">
       <div class="flex items-center gap-2.5">
-        <BrandLogo size-class="h-7 w-7 rounded-md" />
+        <BrandLogo size-class="h-8.5 w-8.5 rounded-xl" />
         <span
-          class="wa-font-display text-[17px] font-semibold"
+          class="text-[19px] font-bold tracking-tight"
           style="color: var(--wa-text-primary)"
         >
           Epsilon
@@ -542,8 +542,7 @@ function channelBadgeMeta(conv: Conversation): { label: string; className: strin
     <!-- Inline Search Input (toggled on demand) -->
     <div v-if="searchOpen" class="wa-sidebar-search px-3 pb-2 wa-enter">
       <div
-        class="flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs transition-colors wa-surface"
-        style="border-color: var(--wa-border-strong)"
+        class="flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs transition wa-surface focus-within:border-slate-400/50 dark:focus-within:border-slate-500/50"
       >
         <Search class="h-3.5 w-3.5 shrink-0" style="color: var(--wa-text-muted)" aria-hidden="true" />
         <label for="sidebar-conv-search" class="visually-hidden">搜索历史会话</label>
@@ -570,15 +569,16 @@ function channelBadgeMeta(conv: Conversation): { label: string; className: strin
       </div>
     </div>
 
-    <!-- Single Clean Full-Width New Chat Moulded Key -->
+    <!-- Single Clean Full-Width New Chat Pill (mode chosen inside chat composer) -->
     <div class="px-3 pt-1 pb-2.5">
       <button
         type="button"
         data-testid="new-chat-btn"
-        class="wa-key flex min-h-9.5 w-full items-center justify-center gap-1.5 px-3.5 py-2 text-[13px] font-medium"
+        class="flex min-h-9.5 w-full items-center justify-center gap-1.5 rounded-full border px-3.5 py-2 text-[13px] font-medium shadow-2xs transition hover:border-blue-500/35 hover:shadow-xs wa-elevated"
+        style="color: var(--wa-text-primary)"
         @click="emit('new-draft', 'chat')"
       >
-        <MessageSquarePlus class="h-4 w-4" style="color: var(--wa-text-primary)" aria-hidden="true" />
+        <MessageSquarePlus class="h-4 w-4" style="color: var(--wa-brand)" aria-hidden="true" />
         <span>开启新对话</span>
       </button>
     </div>
@@ -626,7 +626,7 @@ function channelBadgeMeta(conv: Conversation): { label: string; className: strin
             <li
               v-for="conv in group.items"
               :key="conv.id"
-              class="wa-msg-group group/row relative flex items-center rounded-md transition-colors"
+              class="wa-msg-group group/row relative flex items-center rounded-xl transition"
               :class="
                 conv.id === conversationStore.activeConversationId
                   ? ''
@@ -634,38 +634,36 @@ function channelBadgeMeta(conv: Conversation): { label: string; className: strin
               "
               :style="
                 conv.id === conversationStore.activeConversationId
-                  ? 'background-color: var(--wa-bg-hover)'
+                  ? 'background-color: var(--wa-brand-soft)'
                   : undefined
               "
             >
-              <span
-                v-if="conv.id === conversationStore.activeConversationId"
-                aria-hidden="true"
-                class="absolute top-1.5 bottom-1.5 left-0 w-0.5 rounded-full"
-                style="background-color: var(--wa-brand)"
-              />
               <button
                 type="button"
                 :data-testid="`conv-item-${conv.id}`"
                 :aria-current="
                   conv.id === conversationStore.activeConversationId ? 'page' : undefined
                 "
-                class="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md py-2 pr-1 pl-2.5 text-left text-[13px]"
+                class="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-xl py-2 pr-1 pl-2.5 text-left text-[13px]"
                 :class="
-                  conv.id === conversationStore.activeConversationId ? 'font-semibold' : ''
+                  conv.id === conversationStore.activeConversationId ? 'font-medium' : ''
                 "
-                style="color: var(--wa-text-primary)"
+                :style="
+                  conv.id === conversationStore.activeConversationId
+                    ? 'color: var(--wa-brand-text)'
+                    : 'color: var(--wa-text-primary)'
+                "
                 @click="emit('select-conversation', conv.id)"
               >
                 <component
                   :is="modeIcon(conv.mode)"
                   class="h-3.5 w-3.5 shrink-0"
-                  :style="
+                  :class="
                     conv.mode === 'web_app'
-                      ? 'color: var(--wa-emerald-text)'
+                      ? 'text-emerald-500'
                       : conv.mode === 'ppt'
-                        ? 'color: var(--wa-ppt-text)'
-                        : 'color: var(--wa-text-muted)'
+                        ? 'text-amber-500'
+                        : 'opacity-65'
                   "
                   aria-hidden="true"
                 />
@@ -781,8 +779,8 @@ function channelBadgeMeta(conv: Conversation): { label: string; className: strin
           @click="emit('open-profile')"
         >
           <span
-            class="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-md text-xs font-semibold"
-            style="background-color: var(--wa-text-primary); color: var(--wa-bg-surface)"
+            class="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full text-xs font-bold text-white"
+            style="background-color: var(--wa-brand)"
             aria-hidden="true"
           >
             <img
@@ -828,7 +826,7 @@ function channelBadgeMeta(conv: Conversation): { label: string; className: strin
       data-testid="delete-conv-dialog"
       aria-labelledby="delete-conv-title"
       closedby="any"
-      class="m-auto w-[min(92vw,24rem)] rounded-xl border p-0 wa-elevated"
+      class="m-auto w-[min(92vw,24rem)] rounded-2xl border p-0 shadow-2xl wa-elevated"
       @close="handleDialogClose"
       @pointerdown="handleDialogPointerDown"
       @pointerup="handleDialogPointerUp"

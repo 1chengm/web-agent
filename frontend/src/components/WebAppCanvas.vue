@@ -507,11 +507,12 @@ async function handleRollback(version: number): Promise<void> {
           :disabled="!canInspect || inspectorUnavailable"
           :aria-pressed="selectionStore.inspectMode && canInspect"
           :title="inspectDisabledTooltip"
-          class="wa-key inline-flex min-h-8 items-center gap-1 px-2.5 py-1.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-45"
+          class="inline-flex min-h-8 items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition hover:shadow-2xs disabled:cursor-not-allowed disabled:opacity-45"
+          :class="selectionStore.inspectMode && canInspect ? '' : 'wa-surface'"
           :style="
             selectionStore.inspectMode && canInspect
-              ? 'background-color: var(--wa-brand-soft); border-color: var(--wa-brand-text); color: var(--wa-brand-text)'
-              : undefined
+              ? 'background-color: var(--wa-brand-soft); border-color: color-mix(in oklab, var(--wa-brand) 48%, transparent); color: var(--wa-brand-text)'
+              : 'color: var(--wa-text-primary)'
           "
           @click="selectionStore.toggleInspectMode()"
         >
@@ -527,7 +528,8 @@ async function handleRollback(version: number): Promise<void> {
           aria-label="下载 Vue 项目源码压缩包"
           title="下载当前版本 Vue 项目源码 (.zip)"
           :disabled="siteStore.downloadingSource"
-          class="wa-key inline-flex min-h-8 items-center gap-1 px-2.5 py-1.5 text-xs font-medium disabled:opacity-50"
+          class="inline-flex min-h-8 items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition hover:shadow-2xs disabled:opacity-50 wa-surface"
+          style="color: var(--wa-text-primary)"
           @click="siteStore.downloadSourceZip()"
         >
           <Loader2
@@ -535,7 +537,7 @@ async function handleRollback(version: number): Promise<void> {
             class="h-3.5 w-3.5 animate-spin"
             aria-hidden="true"
           />
-          <Download v-else class="h-3.5 w-3.5" style="color: var(--wa-text-secondary)" aria-hidden="true" />
+          <Download v-else class="h-3.5 w-3.5" style="color: var(--wa-brand)" aria-hidden="true" />
           <span>下载源码</span>
         </button>
 
@@ -545,9 +547,10 @@ async function handleRollback(version: number): Promise<void> {
           :href="siteStore.resolvedPublishUrl"
           target="_blank"
           rel="noopener noreferrer"
-          class="wa-key inline-flex min-h-8 items-center gap-1 px-2.5 py-1.5 text-xs font-medium"
+          class="inline-flex min-h-8 items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition hover:shadow-2xs wa-surface"
+          style="color: var(--wa-text-primary)"
         >
-          <ExternalLink class="h-3.5 w-3.5" style="color: var(--wa-text-secondary)" aria-hidden="true" />
+          <ExternalLink class="h-3.5 w-3.5 text-sky-500" aria-hidden="true" />
           <span>访问线上</span>
         </a>
 
@@ -565,7 +568,8 @@ async function handleRollback(version: number): Promise<void> {
             aria-haspopup="menu"
             :aria-expanded="rollbackMenuOpen"
             :disabled="siteStore.rollingBack || siteStore.publishing"
-            class="wa-key inline-flex min-h-8 items-center gap-1 px-2.5 py-1.5 text-xs font-medium disabled:opacity-50"
+            class="inline-flex min-h-8 items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition hover:shadow-2xs disabled:opacity-50 wa-surface"
+            style="color: var(--wa-text-primary)"
             @click="toggleRollbackMenu"
             @keydown.down.prevent="openRollbackMenuByKeyboard"
           >
@@ -625,7 +629,7 @@ async function handleRollback(version: number): Promise<void> {
           </div>
         </div>
 
-        <!-- Publish Button (Furrow primary moulded tangerine key) -->
+        <!-- Publish Button -->
         <button
           type="button"
           data-testid="publish-btn"
@@ -634,7 +638,7 @@ async function handleRollback(version: number): Promise<void> {
             siteStore.rollingBack ||
             siteStore.activePreviewVersion == null
           "
-          class="wa-key-primary inline-flex min-h-8 items-center gap-1.5 px-3 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+          class="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
           @click="siteStore.publishVersion()"
         >
           <Loader2
@@ -650,7 +654,7 @@ async function handleRollback(version: number): Promise<void> {
           type="button"
           data-testid="close-canvas-btn"
           aria-label="收起画布"
-          class="inline-flex min-h-8 min-w-8 items-center justify-center rounded-md p-1.5 transition-opacity hover:opacity-80"
+          class="inline-flex min-h-8 min-w-8 items-center justify-center rounded-lg p-1.5 transition hover:opacity-80"
           style="color: var(--wa-text-muted)"
           @click="siteStore.toggleCanvas(false)"
         >
@@ -667,7 +671,7 @@ async function handleRollback(version: number): Promise<void> {
         <div
           role="tablist"
           aria-label="画布视图切换"
-          class="flex items-center gap-0.5 rounded-md border p-0.5 wa-subtle"
+          class="flex items-center gap-1 rounded-xl border p-0.5 wa-surface"
           @keydown="handleTablistKeydown"
         >
           <button
@@ -675,15 +679,15 @@ async function handleRollback(version: number): Promise<void> {
             role="tab"
             :aria-selected="siteStore.activeTab === 'preview'"
             data-testid="tab-preview"
-            class="inline-flex min-h-7 items-center gap-1.5 rounded px-3 py-1 text-xs font-medium transition-colors"
+            class="inline-flex min-h-7 items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold transition"
             :class="
               siteStore.activeTab === 'preview'
-                ? 'font-semibold wa-surface'
+                ? 'shadow-2xs'
                 : 'opacity-75 hover:opacity-100'
             "
             :style="
               siteStore.activeTab === 'preview'
-                ? 'color: var(--wa-text-primary); box-shadow: var(--wa-shadow-key)'
+                ? 'background-color: var(--wa-brand); color: var(--wa-brand-fg)'
                 : 'color: var(--wa-text-secondary)'
             "
             @click="siteStore.setActiveTab('preview')"
@@ -697,15 +701,15 @@ async function handleRollback(version: number): Promise<void> {
             role="tab"
             :aria-selected="siteStore.activeTab === 'code'"
             data-testid="tab-code"
-            class="inline-flex min-h-7 items-center gap-1.5 rounded px-3 py-1 text-xs font-medium transition-colors"
+            class="inline-flex min-h-7 items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold transition"
             :class="
               siteStore.activeTab === 'code'
-                ? 'font-semibold wa-surface'
+                ? 'shadow-2xs'
                 : 'opacity-75 hover:opacity-100'
             "
             :style="
               siteStore.activeTab === 'code'
-                ? 'color: var(--wa-text-primary); box-shadow: var(--wa-shadow-key)'
+                ? 'background-color: var(--wa-brand); color: var(--wa-brand-fg)'
                 : 'color: var(--wa-text-secondary)'
             "
             @click="siteStore.setActiveTab('code')"
@@ -870,15 +874,12 @@ async function handleRollback(version: number): Promise<void> {
       </button>
     </div>
 
-    <!-- Body: Preview Iframe (on Furrow 8px drafting mat) or CodeViewer -->
-    <div
-      class="relative min-h-0 flex-1 overflow-auto"
-      :class="siteStore.activeTab === 'preview' ? 'wa-drafting-mat' : 'wa-canvas-bg'"
-    >
+    <!-- Body: Preview Iframe or CodeViewer -->
+    <div class="relative min-h-0 flex-1 overflow-auto wa-canvas-bg">
       <template v-if="siteStore.activeTab === 'preview'">
         <div
           v-if="siteStore.activePreviewUrl"
-          class="transition-opacity duration-200"
+          class="transition-all duration-200"
           :class="viewportFrameClass"
           :style="previewViewport !== 'desktop' ? 'border-color: var(--wa-border-strong)' : undefined"
         >

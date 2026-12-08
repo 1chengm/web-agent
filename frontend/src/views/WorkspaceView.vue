@@ -33,10 +33,6 @@ const profileInitialTab = ref<'profile' | 'security' | 'memory'>('profile');
 const profileNotice = ref<string | null>(null);
 const composerRef = ref<InstanceType<typeof Composer> | null>(null);
 
-const headerTitle = computed(
-  () => conversationStore.activeConversation?.title || '新对话',
-);
-
 const isAnyCanvasOpen = computed(
   () => siteStore.isCanvasOpen || pptStore.isCanvasOpen,
 );
@@ -246,8 +242,7 @@ function handleUsePrompt(prompt: string): void {
     <!-- Left Sidebar (drawer on small viewports, fixed rail on md+) -->
     <div
       v-if="sidebarOpen"
-      class="fixed inset-0 z-40 md:hidden"
-      style="background-color: var(--wa-backdrop)"
+      class="fixed inset-0 z-40 bg-slate-950/35 backdrop-blur-[1px] md:hidden"
       aria-hidden="true"
       @click="sidebarOpen = false"
     />
@@ -280,13 +275,13 @@ function handleUsePrompt(prompt: string): void {
     <!-- Main Workspace Area -->
     <div class="flex min-w-0 flex-1 flex-col overflow-hidden">
       <!-- Compact Single-Row Top Bar -->
-      <header class="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-3 sm:gap-3 sm:px-4 wa-glass-header">
+      <header class="flex h-12 shrink-0 items-center justify-between gap-2 px-3 sm:gap-3 sm:px-4 wa-glass-header">
         <div class="flex min-w-0 flex-1 items-center gap-2.5">
           <button
             v-if="!sidebarOpen"
             type="button"
             aria-label="展开侧边栏"
-            class="inline-flex min-h-8 min-w-8 shrink-0 items-center justify-center rounded-md p-1.5 transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.06]"
+            class="inline-flex min-h-8 min-w-8 shrink-0 items-center justify-center rounded-lg p-1.5 transition hover:bg-black/[0.05] dark:hover:bg-white/[0.06]"
             style="color: var(--wa-text-secondary)"
             @click="sidebarOpen = true"
           >
@@ -296,15 +291,16 @@ function handleUsePrompt(prompt: string): void {
           <h1
             id="workspace-heading"
             tabindex="-1"
-            class="wa-font-display min-w-0 break-words truncate text-[15px] font-semibold outline-none"
-            style="color: var(--wa-text-primary); overflow-wrap: break-word"
+            class="min-w-0 truncate text-[14.5px] font-semibold tracking-tight outline-none"
+            style="color: var(--wa-text-primary)"
           >
-            {{ headerTitle }}
+            {{ conversationStore.activeConversation?.title || '新对话' }}
           </h1>
 
           <span
             v-if="conversationStore.activeConversation && conversationStore.isWebAppMode"
-            class="wa-chip-green hidden shrink-0 items-center gap-1 whitespace-nowrap px-2 py-0.5 text-[11px] font-medium xl:inline-flex"
+            class="hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium xl:inline-flex"
+            style="background-color: var(--wa-emerald-soft); color: var(--wa-emerald-text)"
           >
             <AppWindow class="h-3 w-3" aria-hidden="true" />
             <span>Web 应用构建</span>
@@ -313,25 +309,26 @@ function handleUsePrompt(prompt: string): void {
           <span
             v-else-if="conversationStore.activeConversation && conversationStore.isPptMode"
             data-testid="header-ppt-badge"
-            class="wa-chip-ppt hidden shrink-0 items-center gap-1 whitespace-nowrap px-2 py-0.5 text-[11px] font-medium xl:inline-flex"
+            class="hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300 xl:inline-flex"
           >
             <Presentation class="h-3 w-3" aria-hidden="true" />
             <span>PPT 生成</span>
           </span>
         </div>
 
-        <div class="flex shrink-0 items-center gap-2">
+        <div class="flex shrink-0 items-center gap-1.5">
           <button
             v-if="canShowCanvasToggle"
             type="button"
             data-testid="toggle-canvas-btn"
             :aria-pressed="isAnyCanvasOpen"
-            class="wa-key inline-flex min-h-8 shrink-0 items-center gap-1.5 whitespace-nowrap px-3 py-1 text-xs font-medium"
+            class="inline-flex min-h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-medium transition hover:shadow-2xs wa-surface"
+            style="color: var(--wa-text-primary)"
             @click="toggleActiveCanvas"
           >
             <PanelRight
               class="h-3.5 w-3.5 shrink-0"
-              :style="conversationStore.isPptMode ? 'color: var(--wa-ppt-text)' : 'color: var(--wa-emerald-text)'"
+              :class="conversationStore.isPptMode ? 'text-amber-500' : 'text-emerald-500'"
               aria-hidden="true"
             />
             <span>{{ isAnyCanvasOpen ? '隐藏画布' : '预览画布' }}</span>
@@ -346,7 +343,7 @@ function handleUsePrompt(prompt: string): void {
         <!-- Left/Center Chat Column -->
         <div
           data-testid="chat-pane"
-          class="flex min-h-0 min-w-0 flex-col overflow-hidden transition-opacity duration-200 wa-canvas-bg"
+          class="flex min-h-0 min-w-0 flex-col overflow-hidden transition-all duration-200 wa-canvas-bg"
           :class="[
             isAnyCanvasOpen
               ? 'hidden lg:flex lg:w-[44%] lg:min-w-[380px] lg:max-w-[580px] lg:border-r'

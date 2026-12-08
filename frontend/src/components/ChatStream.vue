@@ -106,12 +106,6 @@ const lastInheritedMessageId = computed<number | null>(() => {
   return null;
 });
 
-const welcomeTitle = computed(() => {
-  if (conversationStore.currentMode === 'web_app') return '今天想构建什么网页应用？';
-  if (conversationStore.currentMode === 'ppt') return '今天想制作什么演示文稿？';
-  return '你好，我能帮什么忙吗？';
-});
-
 const starterPrompts = computed(() => {
   if (conversationStore.currentMode === 'web_app') {
     return [
@@ -434,7 +428,7 @@ watch(
             data-testid="welcome-pixel-epsilon"
             class="h-10 w-auto shrink-0"
           >
-            <g style="fill: var(--wa-emblem)">
+            <g class="fill-[#163160] dark:fill-[#7FA7F8]">
               <rect x="4" y="0" width="12" height="1" />
               <rect x="3" y="1" width="14" height="1" />
               <rect x="2" y="2" width="16" height="1" />
@@ -463,14 +457,20 @@ watch(
               <rect x="13" y="23" width="7" height="1" />
               <rect x="0" y="24" width="20" height="4" />
             </g>
-            <!-- Signature warm ochre pixel accent -->
-            <rect x="18" y="19" width="2" height="2" style="fill: var(--wa-emblem-dot)" />
+            <!-- Signature gold pixel accent -->
+            <rect x="18" y="19" width="2" height="2" fill="#F2C91D" />
           </svg>
           <h2
-            class="wa-font-display min-w-0 break-words text-2xl font-semibold sm:text-[28px]"
-            style="color: var(--wa-text-primary); overflow-wrap: break-word"
+            class="text-xl font-semibold tracking-tight sm:text-[26px]"
+            style="color: var(--wa-text-primary)"
           >
-            {{ welcomeTitle }}
+            {{
+              conversationStore.currentMode === 'web_app'
+                ? '今天想构建什么网页应用？'
+                : conversationStore.currentMode === 'ppt'
+                  ? '今天想制作什么演示文稿？'
+                  : '你好，我能帮什么忙吗？'
+            }}
           </h2>
         </div>
 
@@ -490,22 +490,20 @@ watch(
 
         <div
           v-if="!props.centeredEmpty"
-          class="wa-ruled mt-8 w-full max-w-xl divide-y"
-          style="border-bottom: 1px solid var(--wa-border)"
+          class="mt-8 grid w-full max-w-xl gap-2.5"
         >
           <button
             v-for="item in starterPrompts"
             :key="item.text"
             type="button"
-            class="group flex w-full items-center justify-between gap-3 px-2 py-3 text-left text-[13.5px] transition-colors hover:bg-black/[0.03] dark:hover:bg-white/[0.04]"
-            style="border-color: var(--wa-border)"
+            class="group flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-left text-[13.5px] transition hover:border-blue-500/35 hover:shadow-xs wa-elevated"
             @click="emit('use-prompt', item.text)"
           >
             <span class="min-w-0 font-normal" style="color: var(--wa-text-primary)">
               {{ item.text }}
             </span>
             <span
-              class="shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium wa-subtle"
+              class="shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium wa-subtle"
               style="color: var(--wa-text-muted)"
             >
               {{ item.tag }}
@@ -599,8 +597,8 @@ watch(
             </div>
 
             <div
-              class="min-w-0 max-w-[90%] sm:max-w-[85%] rounded-xl border px-3.5 py-2.5 sm:px-4 sm:py-3 text-[14.5px] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]"
-              style="background-color: var(--wa-user-bubble); border-color: var(--wa-border); color: var(--wa-text-primary)"
+              class="min-w-0 max-w-[90%] sm:max-w-[85%] rounded-2xl px-3.5 py-2.5 sm:px-4 sm:py-3 text-[14.5px] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]"
+              style="background-color: var(--wa-user-bubble); color: var(--wa-text-primary)"
             >
               <!-- Read-only Uploaded Attachment Chips attached to this user turn -->
               <div
@@ -692,7 +690,7 @@ watch(
                   "
                   :style="
                     copyState[`user-${msg.id}`] === 'failed'
-                      ? 'color: var(--wa-error-text)'
+                      ? 'color: #ef4444'
                       : 'color: var(--wa-text-muted)'
                   "
                 >
@@ -767,7 +765,7 @@ watch(
                   "
                   :style="
                     copyState[`assistant-${msg.id}`] === 'failed'
-                      ? 'color: var(--wa-error-text)'
+                      ? 'color: #ef4444'
                       : 'color: var(--wa-text-muted)'
                   "
                 >
