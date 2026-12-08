@@ -325,8 +325,8 @@ async function handleResumePaused(): Promise<void> {
     <div
       v-if="pptStore.savingSlide || pptStore.switchingTheme"
       role="status"
-      class="flex items-center gap-2 border-b bg-teal-500/10 px-4 py-2 text-xs text-teal-700 dark:text-teal-300"
-      style="border-color: var(--wa-border)"
+      class="flex items-center gap-2 border-b px-4 py-2 text-xs"
+      style="background-color: var(--wa-brand-soft); border-color: var(--wa-border); color: var(--wa-brand-text)"
     >
       <Loader2 class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
       <span>正在同步重渲染 .pptx…</span>
@@ -374,17 +374,17 @@ async function handleResumePaused(): Promise<void> {
       <!-- Loading State -->
       <div
         v-if="pptStore.loadingDeck && !pptStore.deck"
-        class="flex flex-1 flex-col items-center justify-center gap-2 text-xs"
+        class="wa-drafting-mat flex flex-1 flex-col items-center justify-center gap-2 text-xs"
         style="color: var(--wa-text-muted)"
       >
-        <Loader2 class="h-5 w-5 animate-spin text-teal-600" aria-hidden="true" />
+        <Loader2 class="h-5 w-5 animate-spin" style="color: var(--wa-text-primary)" aria-hidden="true" />
         <span>正在加载演示文稿工作台…</span>
       </div>
 
       <!-- Empty State -->
       <div
         v-else-if="!pptStore.deck"
-        class="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-xs"
+        class="wa-drafting-mat flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-xs"
         style="color: var(--wa-text-muted)"
       >
         <Presentation class="h-8 w-8 opacity-40" aria-hidden="true" />
@@ -410,21 +410,21 @@ async function handleResumePaused(): Promise<void> {
             :key="slide.pageIndex"
             type="button"
             :data-testid="`ppt-thumb-${slide.pageIndex}`"
-            class="group block w-full rounded-xl border p-1.5 text-left transition"
+            class="group block w-full rounded-[10px] border p-1.5 text-left transition-colors"
             :class="
               slide.pageIndex === pptStore.activeSlide?.pageIndex
-                ? 'ring-2 ring-teal-600/35 wa-elevated'
+                ? 'wa-elevated'
                 : 'opacity-85 hover:opacity-100 wa-surface'
             "
             :style="
               slide.pageIndex === pptStore.activeSlide?.pageIndex
-                ? 'border-color: #0D6E76'
+                ? 'border-color: var(--wa-brand); box-shadow: 0 0 0 1px var(--wa-brand)'
                 : undefined
             "
             @click="pptStore.selectPage(slide.pageIndex)"
           >
             <div class="mb-1 flex items-center justify-between gap-1 px-0.5">
-              <span class="font-mono text-[10px] font-semibold" style="color: var(--wa-text-secondary)">
+              <span class="wa-num text-[10px] font-semibold" style="color: var(--wa-text-secondary)">
                 P{{ slide.pageIndex }}
               </span>
               <span
@@ -450,13 +450,13 @@ async function handleResumePaused(): Promise<void> {
           </button>
         </aside>
 
-        <!-- Center 16:9 Main Stage -->
-        <div class="flex min-w-0 flex-1 flex-col overflow-auto p-5">
+        <!-- Center 16:9 Main Stage on Furrow 8px drafting mat -->
+        <div class="wa-drafting-mat flex min-w-0 flex-1 flex-col overflow-auto p-5">
           <div class="mx-auto flex w-full max-w-4xl flex-1 flex-col justify-center gap-4">
             <div
               v-if="pptStore.activeSlide"
-              class="overflow-hidden rounded-2xl border shadow-xl"
-              style="border-color: var(--wa-border-strong)"
+              class="overflow-hidden rounded-[12px] border"
+              style="border-color: var(--wa-text-primary); box-shadow: var(--wa-shadow-composer)"
             >
               <PptSlideRenderer
                 :slide="pptStore.activeSlide"

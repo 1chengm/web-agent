@@ -874,12 +874,15 @@ async function handleRollback(version: number): Promise<void> {
       </button>
     </div>
 
-    <!-- Body: Preview Iframe or CodeViewer -->
-    <div class="relative min-h-0 flex-1 overflow-auto wa-canvas-bg">
+    <!-- Body: Preview Iframe (on Furrow 8px drafting mat) or CodeViewer -->
+    <div
+      class="relative min-h-0 flex-1 overflow-auto"
+      :class="siteStore.activeTab === 'preview' ? 'wa-drafting-mat' : 'wa-canvas-bg'"
+    >
       <template v-if="siteStore.activeTab === 'preview'">
         <div
           v-if="siteStore.activePreviewUrl"
-          class="transition-all duration-200"
+          class="transition-opacity duration-200"
           :class="viewportFrameClass"
           :style="previewViewport !== 'desktop' ? 'border-color: var(--wa-border-strong)' : undefined"
         >

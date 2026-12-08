@@ -270,15 +270,15 @@ function handleEnter(event: KeyboardEvent): void {
         v-if="turnStore.errorMessage || uploadError"
         role="alert"
         data-testid="turn-error-banner"
-        class="flex items-center justify-between gap-2 rounded-2xl border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs text-red-600 dark:text-red-300 wa-enter"
+        class="wa-alert-error flex items-center justify-between gap-2 px-3.5 py-2 text-xs wa-enter"
       >
         <span class="flex items-center gap-1.5">
-          <AlertCircle class="h-3.5 w-3.5 shrink-0 text-red-500" aria-hidden="true" />
+          <AlertCircle class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>{{ uploadError || turnStore.errorMessage }}</span>
         </span>
         <button
           type="button"
-          class="rounded-md px-1.5 py-0.5 font-medium text-red-500 hover:bg-red-500/10"
+          class="rounded-md px-1.5 py-0.5 font-medium transition-opacity hover:opacity-75"
           @click="
             uploadError = null;
             turnStore.errorMessage = null;
@@ -288,7 +288,7 @@ function handleEnter(event: KeyboardEvent): void {
         </button>
       </div>
 
-      <!-- Capability Pills Row Above Composer (New Draft Only) -->
+      <!-- Capability Moulded Keys Row Above Composer (New Draft Only) -->
       <div
         v-if="!conversationStore.activeConversation"
         role="group"
@@ -299,11 +299,11 @@ function handleEnter(event: KeyboardEvent): void {
           type="button"
           data-testid="mode-capsule-web_app"
           :aria-pressed="isDraftWebApp"
-          class="inline-flex min-h-8 items-center gap-1.5 rounded-full border px-3.5 py-1 text-xs font-medium shadow-2xs transition"
+          class="wa-key inline-flex min-h-8 items-center gap-1.5 px-3 py-1 text-xs font-medium"
           :style="
             isDraftWebApp
-              ? 'background-color: var(--wa-brand-soft); border-color: color-mix(in oklab, var(--wa-brand) 45%, transparent); color: var(--wa-brand-text)'
-              : 'background-color: var(--wa-bg-elevated); border-color: var(--wa-border); color: var(--wa-text-secondary)'
+              ? 'background-color: var(--wa-emerald-soft); border-color: var(--wa-emerald-text); color: var(--wa-emerald-text)'
+              : undefined
           "
           @click="toggleDraftMode('web_app')"
         >
@@ -315,11 +315,11 @@ function handleEnter(event: KeyboardEvent): void {
           type="button"
           data-testid="mode-capsule-ppt"
           :aria-pressed="isDraftPpt"
-          class="inline-flex min-h-8 items-center gap-1.5 rounded-full border px-3.5 py-1 text-xs font-medium shadow-2xs transition"
+          class="wa-key inline-flex min-h-8 items-center gap-1.5 px-3 py-1 text-xs font-medium"
           :style="
             isDraftPpt
-              ? 'background-color: rgba(234, 176, 40, 0.14); border-color: rgba(217, 119, 6, 0.45); color: #b45309'
-              : 'background-color: var(--wa-bg-elevated); border-color: var(--wa-border); color: var(--wa-text-secondary)'
+              ? 'background-color: var(--wa-ppt-soft); border-color: var(--wa-ppt-text); color: var(--wa-ppt-text)'
+              : undefined
           "
           @click="toggleDraftMode('ppt')"
         >
@@ -333,7 +333,7 @@ function handleEnter(event: KeyboardEvent): void {
           aria-disabled="true"
           data-testid="mode-capsule-deep_research"
           title="即将上线"
-          class="inline-flex min-h-8 cursor-not-allowed items-center gap-1.5 rounded-full border px-3.5 py-1 text-xs font-medium opacity-55 wa-elevated"
+          class="wa-key inline-flex min-h-8 cursor-not-allowed items-center gap-1.5 px-3 py-1 text-xs font-medium opacity-50"
           style="color: var(--wa-text-muted)"
         >
           <Compass class="h-3.5 w-3.5" aria-hidden="true" />
@@ -341,9 +341,9 @@ function handleEnter(event: KeyboardEvent): void {
         </button>
       </div>
 
-      <!-- Floating Rounded-3xl Composer Card -->
+      <!-- Drafting Sheet Composer Card (14px Furrow entry radius) -->
       <form
-        class="wa-composer-card min-w-0 max-w-full rounded-3xl border px-3 pt-2.5 pb-2 sm:px-4 sm:pt-3 sm:pb-2.5 transition"
+        class="wa-composer-card min-w-0 max-w-full rounded-[14px] border px-3 pt-2.5 pb-2 sm:px-4 sm:pt-3 sm:pb-2.5"
         @submit.prevent="handleSubmit"
       >
         <!-- Visual Selection Context Chips (WebApp elements / PPT blocks) -->
@@ -374,8 +374,8 @@ function handleEnter(event: KeyboardEvent): void {
               @click="handleSelectionChipClick(item)"
             >
               <span
-                class="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 font-mono text-[10px] font-bold text-white"
-                style="background-color: var(--wa-brand)"
+                class="wa-num inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded px-1 text-[10px] font-bold"
+                style="background-color: var(--wa-text-primary); color: var(--wa-bg-surface)"
               >
                 #{{ idx + 1 }}
               </span>
@@ -486,10 +486,10 @@ function handleEnter(event: KeyboardEvent): void {
               data-testid="toggle-thinking-btn"
               :aria-pressed="turnStore.enableThinking"
               :title="turnStore.enableThinking ? '深度思考已开启（点击关闭）' : '点击开启深度思考'"
-              class="inline-flex min-h-7.5 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition"
+              class="inline-flex min-h-7.5 items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors"
               :style="
                 turnStore.enableThinking
-                  ? 'background-color: var(--wa-brand-soft); border-color: color-mix(in oklab, var(--wa-brand) 38%, transparent); color: var(--wa-brand-text)'
+                  ? 'background-color: var(--wa-brand-soft); border-color: color-mix(in oklab, var(--wa-brand) 45%, transparent); color: var(--wa-brand-text)'
                   : 'background-color: var(--wa-bg-surface); border-color: var(--wa-border); color: var(--wa-text-secondary)'
               "
               @click="turnStore.toggleThinking()"
@@ -507,10 +507,10 @@ function handleEnter(event: KeyboardEvent): void {
                   ? '智能联网搜索与网页抓取已开启（点击关闭）'
                   : '点击开启模型内置联网搜索与网页抓取'
               "
-              class="inline-flex min-h-7.5 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition"
+              class="inline-flex min-h-7.5 items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors"
               :style="
                 turnStore.enableWebSearch
-                  ? 'background-color: var(--wa-brand-soft); border-color: color-mix(in oklab, var(--wa-brand) 38%, transparent); color: var(--wa-brand-text)'
+                  ? 'background-color: var(--wa-brand-soft); border-color: color-mix(in oklab, var(--wa-brand) 45%, transparent); color: var(--wa-brand-text)'
                   : 'background-color: var(--wa-bg-surface); border-color: var(--wa-border); color: var(--wa-text-secondary)'
               "
               @click="turnStore.toggleWebSearch()"
@@ -524,8 +524,7 @@ function handleEnter(event: KeyboardEvent): void {
               type="button"
               data-testid="active-draft-mode-chip"
               aria-label="退出构建应用模式，返回普通对话"
-              class="inline-flex min-h-7.5 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition hover:opacity-85"
-              style="background-color: var(--wa-emerald-soft); color: var(--wa-emerald-text)"
+              class="wa-chip-green inline-flex min-h-7.5 items-center gap-1.5 px-2.5 py-1 text-xs font-medium transition-opacity hover:opacity-85"
               @click="conversationStore.selectedDraftMode = 'chat'"
             >
               <Hammer class="h-3.5 w-3.5" aria-hidden="true" />
@@ -538,7 +537,7 @@ function handleEnter(event: KeyboardEvent): void {
               type="button"
               data-testid="active-draft-mode-chip"
               aria-label="退出 PPT 生成模式，返回普通对话"
-              class="inline-flex min-h-7.5 items-center gap-1.5 rounded-full bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-700 transition hover:opacity-85 dark:text-amber-300"
+              class="wa-chip-ppt inline-flex min-h-7.5 items-center gap-1.5 px-2.5 py-1 text-xs font-medium transition-opacity hover:opacity-85"
               @click="conversationStore.selectedDraftMode = 'chat'"
             >
               <Presentation class="h-3.5 w-3.5" aria-hidden="true" />
@@ -549,8 +548,7 @@ function handleEnter(event: KeyboardEvent): void {
             <span
               v-else-if="conversationStore.activeConversation?.mode === 'web_app'"
               data-testid="locked-mode-badge"
-              class="inline-flex min-h-7.5 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium"
-              style="background-color: var(--wa-emerald-soft); color: var(--wa-emerald-text)"
+              class="wa-chip-green inline-flex min-h-7.5 items-center gap-1.5 px-2.5 py-1 text-xs font-medium"
             >
               <Hammer class="h-3.5 w-3.5" aria-hidden="true" />
               <span>构建应用</span>
@@ -559,7 +557,7 @@ function handleEnter(event: KeyboardEvent): void {
             <span
               v-else-if="conversationStore.activeConversation?.mode === 'ppt'"
               data-testid="locked-mode-badge"
-              class="inline-flex min-h-7.5 items-center gap-1.5 rounded-full bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-700 dark:text-amber-300"
+              class="wa-chip-ppt inline-flex min-h-7.5 items-center gap-1.5 px-2.5 py-1 text-xs font-medium"
             >
               <Presentation class="h-3.5 w-3.5" aria-hidden="true" />
               <span>PPT 生成</span>
@@ -601,8 +599,7 @@ function handleEnter(event: KeyboardEvent): void {
               data-testid="composer-send-btn"
               aria-label="发送"
               :disabled="!canSend"
-              class="flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-full shadow-xs transition disabled:cursor-not-allowed disabled:opacity-35"
-              style="background-color: var(--wa-brand); color: var(--wa-brand-fg)"
+              class="wa-key-primary flex h-8.5 w-8.5 shrink-0 items-center justify-center disabled:cursor-not-allowed disabled:opacity-35"
               @click.prevent="handleSubmit"
             >
               <ArrowUp class="h-4 w-4 stroke-[2.25]" aria-hidden="true" />
