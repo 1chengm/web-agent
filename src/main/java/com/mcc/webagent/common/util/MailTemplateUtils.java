@@ -9,7 +9,7 @@ import org.springframework.web.util.HtmlUtils;
 /**
  * 邮箱验证码美化模板渲染工具类。
  * 采用邮件客户端全兼容的内联样式与表格布局（兼容 QQ 邮箱、网易邮箱、Gmail、Apple Mail 与 Outlook），
- * 内置 Epsilon 品牌四色条、PNG 图标与官网域名入口。
+ * 与 Epsilon Furrow 暖纸墨线视觉系统保持一致。
  *
  * @author web-agent
  * @since 2026-12-05
@@ -40,8 +40,8 @@ public final class MailTemplateUtils {
         String textBody = String.format(
                 "您好，您正在 %s 进行「%s」操作，本次邮箱验证码为：%s，有效期 %d 分钟，仅限本次使用。%n"
                         + "为了您的账号安全，请勿向任何人泄露验证码。如非本人操作，请忽略此邮件。%n%n"
-                        + "%s 官网：%s",
-                brand, scene, code, minutes, brand, siteUrl);
+                        + "官方网站：%s",
+                brand, scene, code, minutes, siteUrl);
 
         String htmlBody = buildHtmlBody(brand, scene, code, minutes, siteUrl, displayDomain, logoUrl);
         return MailMessageDTO.builder()
@@ -73,98 +73,78 @@ public final class MailTemplateUtils {
                 + "<html lang=\"zh-CN\"><head><meta charset=\"UTF-8\">"
                 + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1.0\">"
                 + "<title>" + safeBrand + " 邮箱验证码</title></head>"
-                + "<body style=\"margin:0;padding:0;background-color:#F7F6F2;"
-                + "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;"
-                + "color:#1E293B;-webkit-font-smoothing:antialiased;\">"
+                + "<body style=\"margin:0;padding:0;background-color:#F4F1E8;"
+                + "font-family:'Red Hat Text',-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;"
+                + "color:#1C1A17;-webkit-font-smoothing:antialiased;\">"
                 + "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" "
-                + "style=\"background-color:#F7F6F2;padding:32px 16px;\">"
+                + "style=\"background-color:#F4F1E8;padding:32px 16px;\">"
                 + "<tr><td align=\"center\">"
 
-                // 主卡片容器
+                // Furrow 实体手账卡片容器（1px 近黑墨边 + 14px 圆角）
                 + "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" "
-                + "style=\"max-width:560px;background-color:#FFFFFF;border:1px solid #E5E7EB;"
-                + "border-radius:16px;overflow:hidden;\">"
+                + "style=\"max-width:540px;background-color:#FEFDFB;border:1px solid #1C1A17;"
+                + "border-radius:14px;overflow:hidden;\">"
 
-                // Epsilon 四色标志条
-                + "<tr><td>"
-                + "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\">"
-                + "<tr>"
-                + "<td width=\"25%\" height=\"4\" style=\"background-color:#183153;font-size:0;line-height:0;\">&nbsp;</td>"
-                + "<td width=\"25%\" height=\"4\" style=\"background-color:#0D6E76;font-size:0;line-height:0;\">&nbsp;</td>"
-                + "<td width=\"25%\" height=\"4\" style=\"background-color:#EAB028;font-size:0;line-height:0;\">&nbsp;</td>"
-                + "<td width=\"25%\" height=\"4\" style=\"background-color:#B53E24;font-size:0;line-height:0;\">&nbsp;</td>"
-                + "</tr></table>"
-                + "</td></tr>"
-
-                // 头部：Epsilon 图标 + 品牌名 + 场景胶囊
-                + "<tr><td style=\"padding:28px 32px 20px 32px;border-bottom:1px solid #F1F5F9;\">"
+                // 近黑墨色顶栏（仅展示 Epsilon 品牌标识与简介，无重复场景胶囊）
+                + "<tr><td style=\"background-color:#1C1A17;padding:24px 32px;border-bottom:3px solid #F06423;\">"
                 + "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"><tr>"
-                + "<td valign=\"middle\">"
-                + "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"><tr>"
-                + "<td valign=\"middle\" style=\"padding-right:12px;\">"
+                + "<td valign=\"middle\" width=\"52\" style=\"padding-right:12px;\">"
                 + "<a href=\"" + safeSiteUrl + "\" target=\"_blank\" rel=\"noopener noreferrer\" "
                 + "style=\"text-decoration:none;display:inline-block;\">"
-                + "<img src=\"" + safeLogoUrl + "\" width=\"44\" height=\"44\" alt=\"ε\" "
-                + "style=\"display:block;width:44px;height:44px;border-radius:11px;"
-                + "border:1px solid #E2E8F0;background-color:#F7F6F2;color:#0D6E76;"
-                + "font-size:22px;font-weight:700;text-align:center;line-height:44px;\">"
+                + "<img src=\"" + safeLogoUrl + "\" width=\"40\" height=\"40\" alt=\"ε\" "
+                + "style=\"display:block;width:40px;height:40px;border-radius:8px;"
+                + "border:1px solid #3A3631;background-color:#F4F1E8;color:#1C1A17;"
+                + "font-size:20px;font-weight:700;text-align:center;line-height:40px;\">"
                 + "</a></td>"
                 + "<td valign=\"middle\">"
                 + "<a href=\"" + safeSiteUrl + "\" target=\"_blank\" rel=\"noopener noreferrer\" "
-                + "style=\"text-decoration:none;color:#183153;font-size:19px;font-weight:700;letter-spacing:-0.2px;\">"
+                + "style=\"text-decoration:none;color:#FEFDFB;font-size:19px;font-weight:600;letter-spacing:-0.3px;\">"
                 + safeBrand + "</a>"
-                + "<div style=\"margin-top:2px;font-size:12px;color:#64748B;\">创意对话、网页与演示文稿工作台</div>"
-                + "</td>"
-                + "</tr></table>"
-                + "</td>"
-                + "<td align=\"right\" valign=\"middle\">"
-                + "<span style=\"display:inline-block;padding:5px 12px;border-radius:999px;"
-                + "background-color:#E6F4F4;color:#0D6E76;font-size:12px;font-weight:600;white-space:nowrap;\">"
-                + safeScene + "</span>"
+                + "<div style=\"margin-top:3px;font-size:12px;color:#B5AFA6;\">创意对话、网页与演示文稿工作台</div>"
                 + "</td>"
                 + "</tr></table>"
                 + "</td></tr>"
 
-                // 主体说明 + 验证码高亮框
-                + "<tr><td style=\"padding:28px 32px 24px 32px;\">"
-                + "<p style=\"margin:0 0 18px 0;font-size:15px;line-height:1.7;color:#334155;\">"
-                + "您好，您正在 <strong style=\"color:#183153;\">" + safeBrand + "</strong> 进行"
-                + "<strong style=\"color:#0D6E76;\">「" + safeScene + "」</strong>操作，请使用下方验证码完成身份验证："
+                // 主体说明 + Furrow 暖纸验证码框
+                + "<tr><td style=\"padding:28px 32px 24px 32px;background-color:#FEFDFB;\">"
+                + "<p style=\"margin:0 0 20px 0;font-size:15px;line-height:1.7;color:#3B3732;\">"
+                + "您好，您正在 <strong style=\"color:#1C1A17;\">" + safeBrand + "</strong> 进行"
+                + "<strong style=\"color:#1C1A17;\">「" + safeScene + "」</strong>操作，请使用下方验证码完成身份验证："
                 + "</p>"
 
-                // 验证码卡片
+                // 暖牛皮纸验证码卡片
                 + "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" "
-                + "style=\"background-color:#F7F6F2;border:1px solid #D5E4E5;border-radius:12px;\">"
+                + "style=\"background-color:#F4F1E8;border:1px solid #D9D4C8;border-radius:10px;\">"
                 + "<tr><td align=\"center\" style=\"padding:24px 20px 20px 20px;\">"
-                + "<div style=\"font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;"
+                + "<div style=\"font-family:'Red Hat Mono','SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;"
                 + "font-size:36px;font-weight:700;letter-spacing:10px;padding-left:10px;"
-                + "color:#183153;line-height:1.2;\">" + safeCode + "</div>"
-                + "<div style=\"margin-top:10px;font-size:12px;color:#64748B;\">"
-                + "验证码 <strong style=\"color:#0D6E76;\">" + minutes + " 分钟</strong>内有效 · 仅限本次使用"
+                + "color:#1C1A17;line-height:1.2;\">" + safeCode + "</div>"
+                + "<div style=\"margin-top:12px;\">"
+                + "<span style=\"display:inline-block;padding:4px 10px;border-radius:6px;"
+                + "background-color:#E3F0E6;color:#265C36;font-size:12px;font-weight:500;\">"
+                + "验证码 " + minutes + " 分钟内有效，仅限本次使用"
+                + "</span>"
                 + "</div>"
                 + "</td></tr></table>"
 
-                // 安全提示
+                // 安全提示（橘红竖线）
                 + "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" "
-                + "style=\"margin-top:20px;background-color:#F8FAFC;border-left:3px solid #0D6E76;border-radius:6px;\">"
-                + "<tr><td style=\"padding:12px 14px;font-size:13px;line-height:1.6;color:#475569;\">"
+                + "style=\"margin-top:20px;background-color:#F7F5EE;border-left:3px solid #F06423;border-radius:6px;\">"
+                + "<tr><td style=\"padding:12px 14px;font-size:13px;line-height:1.6;color:#5C574F;\">"
                 + "为了保护您的账号安全，请勿将此验证码泄露给任何人。如果这不是您本人的操作，请放心忽略本邮件。"
                 + "</td></tr></table>"
                 + "</td></tr>"
 
-                // 底部官网入口与版权声明
-                + "<tr><td style=\"padding:18px 32px 24px 32px;background-color:#FAFAF8;border-top:1px solid #F1F5F9;\">"
+                // 底部：仅保留官方网站链接与自动发送说明
+                + "<tr><td style=\"padding:18px 32px 22px 32px;background-color:#F4F1E8;border-top:1px solid #E2DDD1;\">"
                 + "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\">"
-                + "<tr><td style=\"font-size:13px;color:#475569;line-height:1.6;\">"
+                + "<tr><td style=\"font-size:13px;color:#5C574F;line-height:1.6;\">"
                 + "官方网站："
                 + "<a href=\"" + safeSiteUrl + "\" target=\"_blank\" rel=\"noopener noreferrer\" "
-                + "style=\"color:#0D6E76;font-weight:600;text-decoration:none;\">" + safeDomain + "</a>"
-                + "</td>"
-                + "<td align=\"right\" style=\"font-size:12px;\">"
-                + "<a href=\"" + safeSiteUrl + "\" target=\"_blank\" rel=\"noopener noreferrer\" "
-                + "style=\"color:#183153;text-decoration:none;font-weight:600;\">进入工作台 &rarr;</a>"
+                + "style=\"color:#1C1A17;font-weight:600;text-decoration:underline;text-underline-offset:3px;\">"
+                + safeDomain + "</a>"
                 + "</td></tr>"
-                + "<tr><td colspan=\"2\" style=\"padding-top:10px;font-size:11.5px;color:#94A3B8;line-height:1.5;\">"
+                + "<tr><td style=\"padding-top:8px;font-size:11.5px;color:#857E74;line-height:1.5;\">"
                 + "此邮件由 " + safeBrand + " 系统自动发送，请勿直接回复。"
                 + "</td></tr>"
                 + "</table>"

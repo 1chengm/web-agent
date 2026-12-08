@@ -434,7 +434,7 @@ watch(
             data-testid="welcome-pixel-epsilon"
             class="h-10 w-auto shrink-0"
           >
-            <g style="fill: var(--wa-text-primary)">
+            <g style="fill: var(--wa-emblem)">
               <rect x="4" y="0" width="12" height="1" />
               <rect x="3" y="1" width="14" height="1" />
               <rect x="2" y="2" width="16" height="1" />
@@ -463,8 +463,8 @@ watch(
               <rect x="13" y="23" width="7" height="1" />
               <rect x="0" y="24" width="20" height="4" />
             </g>
-            <!-- Signature Furrow tangerine pixel accent -->
-            <rect x="18" y="19" width="2" height="2" style="fill: var(--wa-brand)" />
+            <!-- Signature warm ochre pixel accent -->
+            <rect x="18" y="19" width="2" height="2" style="fill: var(--wa-emblem-dot)" />
           </svg>
           <h2
             class="wa-font-display min-w-0 break-words text-2xl font-semibold sm:text-[28px]"

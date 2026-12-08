@@ -89,6 +89,12 @@
   --wa-focus-light: oklch(60% 0.19 40);
   --wa-focus-dark: oklch(74% 0.165 42);
 
+  /* Pixel ε welcome emblem (warm burnt terracotta + ochre dot) */
+  --wa-emblem-light: oklch(54% 0.145 36);
+  --wa-emblem-dark: oklch(72% 0.135 40);
+  --wa-emblem-dot-light: oklch(75% 0.145 80);
+  --wa-emblem-dot-dark: oklch(80% 0.13 82);
+
   --wa-grid-light: oklch(91% 0.012 85);
   --wa-grid-dark: oklch(20.5% 0.009 65);
   --wa-sheet-light: oklch(99.3% 0.004 85);
@@ -150,6 +156,8 @@
   --wa-error-text: var(--wa-error-text-light);
   --wa-error-border: var(--wa-error-border-light);
   --wa-focus-ring: var(--wa-focus-light);
+  --wa-emblem: var(--wa-emblem-light);
+  --wa-emblem-dot: var(--wa-emblem-dot-light);
   --wa-grid: var(--wa-grid-light);
   --wa-sheet: var(--wa-sheet-light);
   --wa-scrollbar-thumb: var(--wa-scrollbar-thumb-light);
@@ -191,6 +199,8 @@
     --wa-error-text: var(--wa-error-text-dark);
     --wa-error-border: var(--wa-error-border-dark);
     --wa-focus-ring: var(--wa-focus-dark);
+    --wa-emblem: var(--wa-emblem-dark);
+    --wa-emblem-dot: var(--wa-emblem-dot-dark);
     --wa-grid: var(--wa-grid-dark);
     --wa-sheet: var(--wa-sheet-dark);
     --wa-scrollbar-thumb: var(--wa-scrollbar-thumb-dark);
@@ -232,6 +242,8 @@
     --wa-error-text: light-dark(var(--wa-error-text-light), var(--wa-error-text-dark));
     --wa-error-border: light-dark(var(--wa-error-border-light), var(--wa-error-border-dark));
     --wa-focus-ring: light-dark(var(--wa-focus-light), var(--wa-focus-dark));
+    --wa-emblem: light-dark(var(--wa-emblem-light), var(--wa-emblem-dark));
+    --wa-emblem-dot: light-dark(var(--wa-emblem-dot-light), var(--wa-emblem-dot-dark));
     --wa-grid: light-dark(var(--wa-grid-light), var(--wa-grid-dark));
     --wa-sheet: light-dark(var(--wa-sheet-light), var(--wa-sheet-dark));
     --wa-scrollbar-thumb: light-dark(var(--wa-scrollbar-thumb-light), var(--wa-scrollbar-thumb-dark));

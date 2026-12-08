@@ -189,12 +189,11 @@ async function handleResumePaused(): Promise<void> {
           :disabled="!canInspectPpt"
           :aria-pressed="selectionStore.inspectMode && canInspectPpt"
           title="开启后点击幻灯片中的任意内容块以精准修改"
-          class="inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition hover:shadow-2xs disabled:cursor-not-allowed disabled:opacity-50"
-          :class="selectionStore.inspectMode && canInspectPpt ? '' : 'wa-surface'"
+          class="wa-key inline-flex min-h-8 items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50"
           :style="
             selectionStore.inspectMode && canInspectPpt
-              ? 'background-color: var(--wa-brand-soft); border-color: color-mix(in oklab, var(--wa-brand) 48%, transparent); color: var(--wa-brand-text)'
-              : 'color: var(--wa-text-primary)'
+              ? 'background-color: var(--wa-brand-soft); border-color: var(--wa-brand-text); color: var(--wa-brand-text)'
+              : undefined
           "
           @click="selectionStore.toggleInspectMode()"
         >
@@ -208,12 +207,11 @@ async function handleResumePaused(): Promise<void> {
             type="button"
             data-testid="ppt-theme-trigger"
             :disabled="pptStore.switchingTheme || pptStore.deck.status === 'RUNNING'"
-            class="inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition hover:shadow-2xs disabled:opacity-50 wa-surface"
-            style="color: var(--wa-text-primary)"
+            class="wa-key inline-flex min-h-8 items-center gap-1.5 px-2.5 py-1 text-xs font-medium disabled:opacity-50"
             @click="themeMenuOpen = !themeMenuOpen"
           >
             <Loader2 v-if="pptStore.switchingTheme" class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-            <Palette v-else class="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" aria-hidden="true" />
+            <Palette v-else class="h-3.5 w-3.5" style="color: var(--wa-text-secondary)" aria-hidden="true" />
             <span>{{ pptStore.activeTheme.name }}</span>
             <ChevronDown class="h-3 w-3 opacity-65" aria-hidden="true" />
           </button>
@@ -262,23 +260,22 @@ async function handleResumePaused(): Promise<void> {
           type="button"
           data-testid="ppt-resume-btn"
           :disabled="turnStore.isRunning"
-          class="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1 text-xs font-semibold text-white shadow-xs transition hover:bg-amber-700 disabled:opacity-50"
+          class="wa-key-primary inline-flex min-h-8 items-center gap-1.5 px-3 py-1 text-xs font-semibold disabled:opacity-50"
           @click="handleResumePaused"
         >
           <Play class="h-3.5 w-3.5 fill-current" aria-hidden="true" />
           <span>继续生成</span>
         </button>
 
-        <!-- Download .pptx Button (aligned with WebAppCanvas download-source-btn style) -->
+        <!-- Download .pptx Button -->
         <a
           v-if="pptStore.resolvedDownloadUrl"
           data-testid="ppt-download-link"
           :href="pptStore.resolvedDownloadUrl"
           download
-          class="inline-flex min-h-8 items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition hover:shadow-2xs wa-surface"
-          style="color: var(--wa-text-primary)"
+          class="wa-key inline-flex min-h-8 items-center gap-1 px-2.5 py-1.5 text-xs font-medium"
         >
-          <Download class="h-3.5 w-3.5" style="color: var(--wa-brand)" aria-hidden="true" />
+          <Download class="h-3.5 w-3.5" style="color: var(--wa-text-secondary)" aria-hidden="true" />
           <span>下载 PPT</span>
         </a>
 
