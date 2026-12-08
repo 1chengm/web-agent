@@ -9,14 +9,15 @@ import {
   Eye,
   EyeOff,
   Loader2,
-  ShieldCheck,
 } from 'lucide-vue-next';
 import * as authApi from '@/api/auth';
 import { ApiError } from '@/api/client';
 import BrandLogo from '@/components/BrandLogo.vue';
+import FurrowCanvas from '@/components/FurrowCanvas.vue';
 import IcpFooter from '@/components/IcpFooter.vue';
 import ThemeToggle from '@/components/ThemeToggle.vue';
 import { useEmailCountdown } from '@/composables/useEmailCountdown';
+import '@/styles/furrow-auth.css';
 import { isValidEmail, isValidEmailCode } from '@/utils/auth';
 
 const router = useRouter();
@@ -108,112 +109,118 @@ async function handleSubmit(): Promise<void> {
 </script>
 
 <template>
-  <main class="wa-epsilon-stage relative flex min-h-screen flex-col overflow-hidden px-4 pt-10 pb-4 sm:px-6 lg:px-10">
-    <div class="wa-epsilon-grid pointer-events-none absolute inset-0 opacity-60" aria-hidden="true" />
-
-    <div class="fixed top-4 right-4 z-20 flex items-center gap-2">
-      <ThemeToggle />
-    </div>
-
-    <div class="relative z-10 mx-auto flex w-full max-w-md flex-1 items-center">
-      <div class="wa-stagger-1 w-full">
-        <div class="relative overflow-hidden rounded-3xl border p-7 shadow-xl shadow-slate-900/[0.06] sm:p-8 wa-elevated">
-          <!-- Four-tone Epsilon Signature Bar -->
-          <div class="absolute top-0 right-0 left-0 flex h-1" aria-hidden="true">
-            <span class="flex-1 bg-[#183153]" />
-            <span class="flex-1 bg-[#0D6E76]" />
-            <span class="flex-1 bg-[#EAB028]" />
-            <span class="flex-1 bg-[#B53E24]" />
-          </div>
-
-          <div class="mb-6 flex items-center gap-3.5 pt-1">
-            <BrandLogo size-class="h-11 w-11 rounded-2xl shadow-md" />
-            <div>
-              <h1 class="text-xl font-bold tracking-tight" style="color: var(--wa-text-primary)">
-                重置登录密码
-              </h1>
-              <p class="mt-0.5 flex items-center gap-1 text-xs sm:text-sm" style="color: var(--wa-text-secondary)">
-                <ShieldCheck class="h-3.5 w-3.5 text-[#0D6E76]" aria-hidden="true" />
-                <span>通过注册邮箱验证码安全找回账号</span>
-              </p>
-            </div>
-          </div>
-
-          <div
-            v-if="codeSentNotice && !errorMessage"
-            role="status"
-            data-testid="forgot-code-sent-banner"
-            class="mb-4 flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-sm text-emerald-700 dark:text-emerald-300 wa-enter"
+  <div class="furrow-page relative flex min-h-dvh flex-col">
+    <header class="furrow-topbar relative z-20 shrink-0">
+      <div class="mx-auto flex h-14 w-full max-w-6xl items-center justify-between gap-4 px-5 sm:px-8">
+        <div class="flex items-center gap-2.5">
+          <BrandLogo size-class="h-7 w-7 rounded-md" />
+          <span
+            class="text-base font-semibold tracking-tight"
+            style="font-family: var(--fr-font-display); color: var(--fr-ink)"
           >
-            <CheckCircle2 class="h-4 w-4 shrink-0 text-emerald-500" aria-hidden="true" />
-            <span>{{ codeSentNotice }}</span>
-          </div>
+            Epsilon
+          </span>
+        </div>
 
-          <div
-            v-if="errorMessage"
-            id="forgot-error-alert"
-            role="alert"
-            class="mb-4 flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-sm text-red-600 dark:text-red-300 wa-enter"
-          >
-            <AlertCircle class="h-4 w-4 shrink-0 text-red-500" aria-hidden="true" />
-            <span>{{ errorMessage }}</span>
-          </div>
+        <div class="flex items-center gap-3">
+          <ThemeToggle />
+        </div>
+      </div>
+    </header>
 
-          <form class="space-y-4" novalidate @submit.prevent="handleSubmit">
-            <div>
-              <label
-                for="forgot-email"
-                class="mb-1.5 block text-sm font-medium"
-                style="color: var(--wa-text-primary)"
-              >
-                注册邮箱
-              </label>
-              <input
-                id="forgot-email"
-                v-model="email"
-                data-testid="forgot-email-input"
-                name="email"
-                type="email"
-                autocomplete="email"
-                spellcheck="false"
-                autocorrect="off"
-                autocapitalize="none"
-                enterkeyhint="next"
-                aria-required="true"
-                placeholder="name@example.com"
-                class="w-full rounded-xl border px-3.5 py-2.5 text-sm transition focus:border-[#0D6E76] wa-surface"
-              />
+    <main class="relative flex flex-1 flex-col justify-between overflow-x-clip">
+      <FurrowCanvas variant="centered" />
+
+      <div class="relative z-10 mx-auto flex w-full max-w-[440px] flex-1 items-center px-5 py-10">
+        <div class="furrow-entry w-full">
+          <div class="furrow-entry-head">
+            <div class="mb-3 flex items-center justify-between gap-2 text-xs">
+              <span class="inline-flex items-center gap-2 font-medium opacity-90">
+                <svg viewBox="0 0 10 10" class="h-2.5 w-2.5 shrink-0" aria-hidden="true">
+                  <polygon points="5,1 9.5,9 0.5,9" style="fill: var(--fr-accent)" />
+                </svg>
+                <span>安全找回</span>
+              </span>
+              <span class="furrow-num opacity-70">ε / RESET</span>
             </div>
 
-            <div>
-              <label
-                for="forgot-code"
-                class="mb-1.5 block text-sm font-medium"
-                style="color: var(--wa-text-primary)"
-              >
-                邮箱验证码
-              </label>
-              <div class="flex items-center gap-2">
+            <h1 class="text-[26px] leading-tight font-semibold tracking-tight" style="font-family: var(--fr-font-display)">
+              重置登录密码
+            </h1>
+            <p class="mt-1 text-xs opacity-75">
+              通过注册邮箱验证码安全找回你的账号
+            </p>
+          </div>
+
+          <div class="furrow-notebook-well p-6">
+            <div
+              v-if="codeSentNotice && !errorMessage"
+              role="status"
+              data-testid="forgot-code-sent-banner"
+              class="furrow-alert-success mb-4 flex items-center gap-2 px-3 py-2.5 text-sm wa-enter"
+            >
+              <CheckCircle2 class="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{{ codeSentNotice }}</span>
+            </div>
+
+            <div
+              v-if="errorMessage"
+              id="forgot-error-alert"
+              role="alert"
+              class="furrow-alert-error mb-4 flex items-center gap-2 px-3 py-2.5 text-sm wa-enter"
+            >
+              <AlertCircle class="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{{ errorMessage }}</span>
+            </div>
+
+            <form class="space-y-3" novalidate @submit.prevent="handleSubmit">
+              <div class="furrow-field">
+                <label for="forgot-email" class="furrow-field-label">
+                  注册邮箱
+                </label>
                 <input
-                  id="forgot-code"
-                  v-model="code"
-                  data-testid="forgot-code-input"
-                  name="code"
-                  type="text"
-                  inputmode="numeric"
-                  autocomplete="one-time-code"
-                  maxlength="6"
+                  id="forgot-email"
+                  v-model="email"
+                  data-testid="forgot-email-input"
+                  name="email"
+                  type="email"
+                  autocomplete="email"
+                  spellcheck="false"
+                  autocorrect="off"
+                  autocapitalize="none"
                   enterkeyhint="next"
                   aria-required="true"
-                  placeholder="6 位数字验证码"
-                  class="min-w-0 flex-1 rounded-xl border px-3.5 py-2.5 text-sm tracking-widest transition focus:border-[#0D6E76] wa-surface"
+                  placeholder="name@example.com"
+                  class="furrow-field-input"
                 />
+              </div>
+
+              <div class="flex items-stretch gap-2">
+                <div class="furrow-field min-w-0 flex-1">
+                  <label for="forgot-code" class="furrow-field-label">
+                    邮箱验证码
+                  </label>
+                  <input
+                    id="forgot-code"
+                    v-model="code"
+                    data-testid="forgot-code-input"
+                    name="code"
+                    type="text"
+                    inputmode="numeric"
+                    autocomplete="one-time-code"
+                    maxlength="6"
+                    enterkeyhint="next"
+                    aria-required="true"
+                    placeholder="6 位数字"
+                    class="furrow-field-input furrow-field-input--code"
+                  />
+                </div>
                 <button
                   type="button"
                   data-testid="forgot-send-code-btn"
                   :disabled="sendingCode || countdown.isCountingDown.value"
-                  class="inline-flex min-h-10.5 shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition hover:border-[#0D6E76] disabled:cursor-not-allowed disabled:opacity-55 wa-surface"
-                  style="color: var(--wa-text-primary)"
+                  class="furrow-btn shrink-0 px-3.5"
+                  style="min-height: 54px"
                   @click="handleSendCode"
                 >
                   <Loader2 v-if="sendingCode" class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -222,114 +229,109 @@ async function handleSubmit(): Promise<void> {
                       countdown.isCountingDown.value
                         ? `${countdown.remainingSeconds.value}s 后重发`
                         : sendingCode
-                          ? '发送中...'
+                          ? '发送中'
                           : '获取验证码'
                     }}
                   </span>
                 </button>
               </div>
-            </div>
 
-            <div>
-              <label
-                for="forgot-password"
-                class="mb-1.5 block text-sm font-medium"
-                style="color: var(--wa-text-primary)"
-              >
-                新密码
-              </label>
-              <p id="forgot-password-hint" class="mb-1.5 flex items-center gap-1.5 text-xs" style="color: var(--wa-text-muted)">
-                <Check
-                  v-if="passwordChecks.minLen"
-                  class="h-3.5 w-3.5 text-emerald-500"
-                  aria-hidden="true"
-                />
-                <span>至少包含 6 个字符</span>
-              </p>
-              <div class="relative flex items-center">
-                <input
-                  id="forgot-password"
-                  v-model="newPassword"
-                  data-testid="forgot-password-input"
-                  name="newPassword"
-                  :type="showPassword ? 'text' : 'password'"
-                  autocomplete="new-password"
-                  enterkeyhint="next"
-                  aria-required="true"
-                  aria-describedby="forgot-password-hint"
-                  placeholder="请输入新密码"
-                  class="w-full rounded-xl border py-2.5 pr-10 pl-3.5 text-sm transition focus:border-[#0D6E76] wa-surface"
-                />
-                <button
-                  type="button"
-                  :aria-label="showPassword ? '隐藏密码' : '显示密码'"
-                  :aria-pressed="showPassword"
-                  class="absolute right-2 inline-flex h-7 w-7 items-center justify-center rounded-lg transition hover:opacity-80"
-                  style="color: var(--wa-text-muted)"
-                  @click="showPassword = !showPassword"
+              <div>
+                <div class="furrow-field">
+                  <label for="forgot-password" class="furrow-field-label">
+                    新密码
+                  </label>
+                  <input
+                    id="forgot-password"
+                    v-model="newPassword"
+                    data-testid="forgot-password-input"
+                    name="newPassword"
+                    :type="showPassword ? 'text' : 'password'"
+                    autocomplete="new-password"
+                    enterkeyhint="next"
+                    aria-required="true"
+                    aria-describedby="forgot-password-hint"
+                    placeholder="请输入新密码"
+                    class="furrow-field-input pr-11"
+                  />
+                  <button
+                    type="button"
+                    :aria-label="showPassword ? '隐藏密码' : '显示密码'"
+                    :aria-pressed="showPassword"
+                    class="absolute right-2 bottom-2.5 inline-flex h-8 w-8 items-center justify-center rounded-md transition-opacity hover:opacity-75"
+                    style="color: var(--fr-muted)"
+                    @click="showPassword = !showPassword"
+                  >
+                    <EyeOff v-if="showPassword" class="h-4 w-4" aria-hidden="true" />
+                    <Eye v-else class="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+                <p
+                  id="forgot-password-hint"
+                  class="mt-1 flex min-h-4 items-center gap-1.5 text-xs"
+                  style="color: var(--fr-muted)"
                 >
-                  <EyeOff v-if="showPassword" class="h-4 w-4" aria-hidden="true" />
-                  <Eye v-else class="h-4 w-4" aria-hidden="true" />
-                </button>
+                  <Check
+                    v-if="passwordChecks.minLen"
+                    class="h-3.5 w-3.5"
+                    style="color: var(--fr-green)"
+                    aria-hidden="true"
+                  />
+                  <span>至少包含 6 个字符</span>
+                </p>
               </div>
-            </div>
 
-            <div>
-              <div class="mb-1.5 flex items-center justify-between">
-                <label
-                  for="forgot-confirm"
-                  class="block text-sm font-medium"
-                  style="color: var(--wa-text-primary)"
-                >
+              <div class="furrow-field">
+                <label for="forgot-confirm" class="furrow-field-label">
                   确认新密码
                 </label>
+                <input
+                  id="forgot-confirm"
+                  v-model="confirmPassword"
+                  data-testid="forgot-confirm-input"
+                  name="confirmPassword"
+                  :type="showPassword ? 'text' : 'password'"
+                  autocomplete="new-password"
+                  enterkeyhint="done"
+                  aria-required="true"
+                  placeholder="再次输入新密码"
+                  class="furrow-field-input"
+                />
                 <span
                   v-if="passwordChecks.matched"
-                  class="inline-flex items-center gap-1 text-xs font-medium text-emerald-500"
+                  class="furrow-chip-green absolute right-2.5 bottom-3"
                 >
-                  <Check class="h-3.5 w-3.5" aria-hidden="true" />
-                  已匹配
+                  <Check class="h-3 w-3" aria-hidden="true" />
+                  <span>已匹配</span>
                 </span>
               </div>
-              <input
-                id="forgot-confirm"
-                v-model="confirmPassword"
-                data-testid="forgot-confirm-input"
-                name="confirmPassword"
-                :type="showPassword ? 'text' : 'password'"
-                autocomplete="new-password"
-                enterkeyhint="done"
-                aria-required="true"
-                placeholder="再次输入新密码"
-                class="w-full rounded-xl border px-3.5 py-2.5 text-sm transition focus:border-[#0D6E76] wa-surface"
-              />
-            </div>
 
-            <button
-              type="submit"
-              data-testid="forgot-submit-btn"
-              :disabled="submitting"
-              class="mt-2 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#183153] via-[#0D6E76] to-[#0D6E76] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              <Loader2 v-if="submitting" class="h-4 w-4 animate-spin" aria-hidden="true" />
-              <span>{{ submitting ? '正在重置...' : '确认重置密码' }}</span>
-            </button>
-          </form>
+              <button
+                type="submit"
+                data-testid="forgot-submit-btn"
+                :disabled="submitting"
+                class="furrow-btn furrow-btn--primary mt-2 w-full"
+              >
+                <Loader2 v-if="submitting" class="h-4 w-4 animate-spin" aria-hidden="true" />
+                <span>{{ submitting ? '正在重置' : '确认重置密码' }}</span>
+              </button>
+            </form>
 
-          <p class="mt-6 text-center text-sm" style="color: var(--wa-text-secondary)">
-            <RouterLink
-              to="/login"
-              class="inline-flex items-center gap-1 font-semibold underline-offset-4 hover:underline"
-              style="color: var(--wa-text-primary)"
-            >
-              <ArrowLeft class="h-3.5 w-3.5" aria-hidden="true" />
-              <span>返回登录</span>
-            </RouterLink>
-          </p>
+            <p class="mt-5 text-center text-sm" style="color: var(--fr-muted)">
+              <RouterLink
+                to="/login"
+                class="furrow-link inline-flex items-center gap-1.5 font-semibold underline-offset-4 hover:underline"
+                style="color: var(--fr-ink)"
+              >
+                <ArrowLeft class="h-3.5 w-3.5" aria-hidden="true" />
+                <span>返回登录</span>
+              </RouterLink>
+            </p>
+          </div>
         </div>
       </div>
-    </div>
 
-    <IcpFooter class="relative z-10 mt-6 shrink-0" />
-  </main>
+      <IcpFooter class="relative z-10 shrink-0 pb-3" />
+    </main>
+  </div>
 </template>

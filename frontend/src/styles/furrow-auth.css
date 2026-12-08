@@ -1,0 +1,489 @@
+/* Hallmark · shape: app screen · genre: modern-minimal · theme: Furrow (by request) · redesign: full · modes: light+dark
+ * paper: oklch(96% 0.011 85) · accent: oklch(70% 0.19 40) · display: Red Hat Display · body: Red Hat Text · hero: Stage (/login, /register) · nav: edge-aligned · footer: colophon · signature: procedural survey-contour canvas with ink-ringed notebook auth card and moulded 6px tangerine keys
+ * axes: light-warm/grotesk-sans/warm · posture: committed · contrast: pass · fold: pass · v2.0.0 */
+/* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 · weakest: R, kept survey lines subtle behind editorial copy so the ink-ringed notebook card and moulded tangerine key lead the screen */
+
+:root {
+  --fr-space-3xs: 2px;
+  --fr-space-2xs: 4px;
+  --fr-space-xs: 8px;
+  --fr-space-sm: 12px;
+  --fr-space-md: 16px;
+  --fr-space-lg: 24px;
+  --fr-space-xl: 40px;
+  --fr-space-2xl: 64px;
+
+  /* Light primitives (Furrow exact OKLCH) */
+  --fr-paper-light: oklch(96% 0.011 85);
+  --fr-paper-2-light: oklch(99.5% 0.005 85);
+  --fr-paper-3-light: oklch(92% 0.016 85);
+  --fr-ink-light: oklch(18% 0.006 60);
+  --fr-ink-2-light: oklch(28% 0.008 60);
+  --fr-muted-light: oklch(44% 0.012 60);
+  --fr-rule-light: oklch(88% 0.013 85);
+  --fr-accent-light: oklch(70% 0.19 40);
+  --fr-accent-hover-light: oklch(65.5% 0.195 39);
+  --fr-accent-ink-light: oklch(18% 0.006 60);
+  --fr-accent-soft-light: oklch(91% 0.05 50);
+  --fr-focus-light: oklch(60% 0.19 40);
+  --fr-green-light: oklch(48% 0.11 150);
+  --fr-green-soft-light: oklch(92% 0.04 150);
+  --fr-green-ink-light: oklch(30% 0.08 150);
+  --fr-error-light: oklch(50% 0.19 27);
+  --fr-error-soft-light: oklch(94.5% 0.032 27);
+  --fr-error-border-light: oklch(74% 0.11 27);
+  --fr-error-ink-light: oklch(38% 0.16 27);
+  --fr-contour-light: oklch(62% 0.07 58);
+  --fr-water-light: oklch(60% 0.05 232);
+  --fr-hedge-light: oklch(50% 0.1 150);
+  --fr-grid-light: oklch(90% 0.014 85);
+  --fr-grid-strong-light: oklch(85% 0.018 85);
+  --fr-sheet-light: oklch(99.3% 0.004 85);
+  --fr-qq: oklch(64% 0.15 225);
+
+  /* Dark primitives (Furrow warm-charcoal re-derivation) */
+  --fr-paper-dark: oklch(15.5% 0.008 65);
+  --fr-paper-2-dark: oklch(19% 0.009 65);
+  --fr-paper-3-dark: oklch(23% 0.010 65);
+  --fr-ink-dark: oklch(93.5% 0.008 82);
+  --fr-ink-2-dark: oklch(78% 0.010 80);
+  --fr-muted-dark: oklch(62% 0.012 75);
+  --fr-rule-dark: oklch(29% 0.010 65);
+  --fr-accent-dark: oklch(72% 0.165 42);
+  --fr-accent-hover-dark: oklch(76% 0.16 42);
+  --fr-accent-ink-dark: oklch(15.5% 0.008 65);
+  --fr-accent-soft-dark: oklch(27% 0.05 42);
+  --fr-focus-dark: oklch(74% 0.165 42);
+  --fr-green-dark: oklch(68% 0.105 150);
+  --fr-green-soft-dark: oklch(24% 0.04 150);
+  --fr-green-ink-dark: oklch(80% 0.095 150);
+  --fr-error-dark: oklch(68% 0.165 25);
+  --fr-error-soft-dark: oklch(24% 0.05 25);
+  --fr-error-border-dark: oklch(45% 0.11 25);
+  --fr-error-ink-dark: oklch(80% 0.125 25);
+  --fr-contour-dark: oklch(38% 0.032 62);
+  --fr-water-dark: oklch(48% 0.045 232);
+  --fr-hedge-dark: oklch(48% 0.06 150);
+  --fr-grid-dark: oklch(24% 0.009 65);
+  --fr-grid-strong-dark: oklch(30% 0.011 65);
+  --fr-sheet-dark: oklch(21.5% 0.009 65);
+
+  /* Active semantic tokens (default Light) */
+  --fr-paper: var(--fr-paper-light);
+  --fr-paper-2: var(--fr-paper-2-light);
+  --fr-paper-3: var(--fr-paper-3-light);
+  --fr-ink: var(--fr-ink-light);
+  --fr-ink-2: var(--fr-ink-2-light);
+  --fr-muted: var(--fr-muted-light);
+  --fr-rule: var(--fr-rule-light);
+  --fr-accent: var(--fr-accent-light);
+  --fr-accent-hover: var(--fr-accent-hover-light);
+  --fr-accent-ink: var(--fr-accent-ink-light);
+  --fr-accent-soft: var(--fr-accent-soft-light);
+  --fr-focus: var(--fr-focus-light);
+  --fr-green: var(--fr-green-light);
+  --fr-green-soft: var(--fr-green-soft-light);
+  --fr-green-ink: var(--fr-green-ink-light);
+  --fr-error: var(--fr-error-light);
+  --fr-error-soft: var(--fr-error-soft-light);
+  --fr-error-border: var(--fr-error-border-light);
+  --fr-error-ink: var(--fr-error-ink-light);
+  --fr-contour: var(--fr-contour-light);
+  --fr-water: var(--fr-water-light);
+  --fr-hedge: var(--fr-hedge-light);
+  --fr-grid: var(--fr-grid-light);
+  --fr-grid-strong: var(--fr-grid-strong-light);
+  --fr-sheet: var(--fr-sheet-light);
+
+  --fr-font-display: "Red Hat Display", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", ui-sans-serif, sans-serif;
+  --fr-font-body: "Red Hat Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", ui-sans-serif, sans-serif;
+  --fr-font-mono: "Red Hat Mono", ui-monospace, monospace;
+
+  --fr-radius-card: 10px;
+  --fr-radius-entry: 14px;
+  --fr-radius-pill: 6px;
+  --fr-rule-hair: 1px;
+  --fr-tracking-display: -0.035em;
+  --fr-display-weight: 600;
+
+  --fr-dur-micro: 120ms;
+  --fr-dur-short: 220ms;
+  --fr-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  --fr-shadow-card-light: 0 1px 2px oklch(18% 0.006 60 / 0.08), 0 14px 28px -16px oklch(18% 0.006 60 / 0.28);
+  --fr-shadow-lift-light: 0 1px 1px oklch(18% 0.006 60 / 0.1), 0 2px 4px -1px oklch(18% 0.006 60 / 0.1), 0 24px 44px -20px oklch(18% 0.006 60 / 0.42);
+  --fr-shadow-card: var(--fr-shadow-card-light);
+  --fr-shadow-lift: var(--fr-shadow-lift-light);
+  --fr-shadow-key-top: inset 0 1px 0 var(--fr-sheet);
+  --fr-shadow-key-base: 0 1px 1px var(--fr-rule);
+  --fr-shadow-key-primary:
+    inset 0 1px 0 color-mix(in oklab, var(--fr-sheet) 34%, transparent),
+    inset 0 -1px 0 color-mix(in oklab, var(--fr-ink) 12%, transparent);
+  --fr-entry-ring: 0 0 0 1px var(--fr-ink), var(--fr-shadow-lift);
+  --fr-head-bg: var(--fr-ink-light);
+  --fr-head-fg: var(--fr-paper-2-light);
+  --fr-tab-border: var(--fr-ink);
+}
+
+:root[data-color-scheme="dark"] {
+  --fr-paper: var(--fr-paper-dark);
+  --fr-paper-2: var(--fr-paper-2-dark);
+  --fr-paper-3: var(--fr-paper-3-dark);
+  --fr-ink: var(--fr-ink-dark);
+  --fr-ink-2: var(--fr-ink-2-dark);
+  --fr-muted: var(--fr-muted-dark);
+  --fr-rule: var(--fr-rule-dark);
+  --fr-accent: var(--fr-accent-dark);
+  --fr-accent-hover: var(--fr-accent-hover-dark);
+  --fr-accent-ink: var(--fr-accent-ink-dark);
+  --fr-accent-soft: var(--fr-accent-soft-dark);
+  --fr-focus: var(--fr-focus-dark);
+  --fr-green: var(--fr-green-dark);
+  --fr-green-soft: var(--fr-green-soft-dark);
+  --fr-green-ink: var(--fr-green-ink-dark);
+  --fr-error: var(--fr-error-dark);
+  --fr-error-soft: var(--fr-error-soft-dark);
+  --fr-error-border: var(--fr-error-border-dark);
+  --fr-error-ink: var(--fr-error-ink-dark);
+  --fr-contour: var(--fr-contour-dark);
+  --fr-water: var(--fr-water-dark);
+  --fr-hedge: var(--fr-hedge-dark);
+  --fr-grid: var(--fr-grid-dark);
+  --fr-grid-strong: var(--fr-grid-strong-dark);
+  --fr-sheet: var(--fr-sheet-dark);
+  --fr-shadow-card: none;
+  --fr-shadow-lift: 0 0 0 1px var(--fr-rule);
+  --fr-shadow-key-top: inset 0 1px 0 color-mix(in oklab, var(--fr-ink) 8%, transparent);
+  --fr-shadow-key-base: none;
+  --fr-entry-ring: 0 0 0 1px var(--fr-rule);
+  --fr-head-bg: var(--fr-paper-3-dark);
+  --fr-head-fg: var(--fr-ink-dark);
+  --fr-tab-border: var(--fr-rule);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-color-scheme="light"]) {
+    --fr-paper: var(--fr-paper-dark);
+    --fr-paper-2: var(--fr-paper-2-dark);
+    --fr-paper-3: var(--fr-paper-3-dark);
+    --fr-ink: var(--fr-ink-dark);
+    --fr-ink-2: var(--fr-ink-2-dark);
+    --fr-muted: var(--fr-muted-dark);
+    --fr-rule: var(--fr-rule-dark);
+    --fr-accent: var(--fr-accent-dark);
+    --fr-accent-hover: var(--fr-accent-hover-dark);
+    --fr-accent-ink: var(--fr-accent-ink-dark);
+    --fr-accent-soft: var(--fr-accent-soft-dark);
+    --fr-focus: var(--fr-focus-dark);
+    --fr-green: var(--fr-green-dark);
+    --fr-green-soft: var(--fr-green-soft-dark);
+    --fr-green-ink: var(--fr-green-ink-dark);
+    --fr-error: var(--fr-error-dark);
+    --fr-error-soft: var(--fr-error-soft-dark);
+    --fr-error-border: var(--fr-error-border-dark);
+    --fr-error-ink: var(--fr-error-ink-dark);
+    --fr-contour: var(--fr-contour-dark);
+    --fr-water: var(--fr-water-dark);
+    --fr-hedge: var(--fr-hedge-dark);
+    --fr-grid: var(--fr-grid-dark);
+    --fr-grid-strong: var(--fr-grid-strong-dark);
+    --fr-sheet: var(--fr-sheet-dark);
+    --fr-shadow-card: none;
+    --fr-shadow-lift: 0 0 0 1px var(--fr-rule);
+    --fr-shadow-key-top: inset 0 1px 0 color-mix(in oklab, var(--fr-ink) 8%, transparent);
+    --fr-shadow-key-base: none;
+    --fr-entry-ring: 0 0 0 1px var(--fr-rule);
+    --fr-head-bg: var(--fr-paper-3-dark);
+    --fr-head-fg: var(--fr-ink-dark);
+    --fr-tab-border: var(--fr-rule);
+  }
+}
+
+.furrow-page {
+  --wa-text-muted: var(--fr-muted);
+  --wa-text-secondary: var(--fr-ink-2);
+  --wa-text-primary: var(--fr-ink);
+  --wa-bg-surface: var(--fr-paper-2);
+  --wa-border: var(--fr-rule);
+  --wa-focus-ring: var(--fr-focus);
+
+  background-color: var(--fr-paper);
+  color: var(--fr-ink);
+  font-family: var(--fr-font-body);
+  overflow-x: clip;
+  caret-color: var(--fr-ink);
+}
+
+.furrow-topbar {
+  background-color: color-mix(in oklab, var(--fr-paper) 92%, transparent);
+  border-bottom: var(--fr-rule-hair) solid var(--fr-rule);
+  color: var(--fr-ink);
+}
+
+.furrow-display {
+  font-family: var(--fr-font-display);
+  font-weight: var(--fr-display-weight);
+  letter-spacing: var(--fr-tracking-display);
+  line-height: 1.06;
+  color: var(--fr-ink);
+  overflow-wrap: break-word;
+  min-width: 0;
+  text-wrap: balance;
+}
+
+.furrow-lead {
+  color: var(--fr-muted);
+  line-height: 1.55;
+  max-width: 44ch;
+  text-wrap: pretty;
+}
+
+.furrow-num {
+  font-family: var(--fr-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.furrow-ruled {
+  border-top: var(--fr-rule-hair) solid var(--fr-ink);
+}
+
+.furrow-ruled-item {
+  border-bottom: var(--fr-rule-hair) solid var(--fr-rule);
+}
+
+/* Waterproof notebook entry card (1px ink ring + deep lift shadow) */
+.furrow-entry {
+  border-radius: var(--fr-radius-entry);
+  background-color: var(--fr-paper-2);
+  color: var(--fr-ink);
+  box-shadow: var(--fr-entry-ring);
+  overflow: hidden;
+}
+
+.furrow-entry-head {
+  background-color: var(--fr-head-bg);
+  color: var(--fr-head-fg);
+  padding: var(--fr-space-lg) var(--fr-space-lg) var(--fr-space-md);
+}
+
+/* 8px notebook grid well for card body */
+.furrow-notebook-well {
+  background:
+    linear-gradient(var(--fr-grid) 1px, transparent 1px) 0 0 / 8px 8px,
+    linear-gradient(90deg, var(--fr-grid) 1px, transparent 1px) 0 0 / 8px 8px,
+    var(--fr-paper-2);
+}
+
+/* Moulded 6px tactile keys */
+.furrow-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--fr-space-xs);
+  min-height: 48px;
+  padding: 0 var(--fr-space-lg);
+  border: var(--fr-rule-hair) solid var(--fr-rule);
+  border-radius: var(--fr-radius-pill);
+  font-family: var(--fr-font-body);
+  font-size: 0.875rem;
+  font-weight: 500;
+  white-space: nowrap;
+  background-color: var(--fr-paper-2);
+  color: var(--fr-ink);
+  box-shadow: var(--fr-shadow-key-top), var(--fr-shadow-key-base);
+  cursor: pointer;
+  transition:
+    background-color var(--fr-dur-micro) var(--fr-ease-out),
+    border-color var(--fr-dur-micro) var(--fr-ease-out),
+    transform var(--fr-dur-micro) var(--fr-ease-out),
+    opacity var(--fr-dur-micro) var(--fr-ease-out);
+}
+
+.furrow-btn:hover:not(:disabled) {
+  border-color: var(--fr-muted);
+  background-color: var(--fr-sheet);
+}
+
+.furrow-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.furrow-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.furrow-btn--compact {
+  min-height: 36px;
+  padding: 0 var(--fr-space-md);
+  font-size: 0.8125rem;
+}
+
+.furrow-btn--primary {
+  background-color: var(--fr-accent);
+  color: var(--fr-accent-ink);
+  font-weight: 600;
+  border-color: color-mix(in oklab, var(--fr-accent) 78%, var(--fr-ink));
+  box-shadow: var(--fr-shadow-key-primary);
+}
+
+.furrow-btn--primary:hover:not(:disabled) {
+  background-color: var(--fr-accent-hover);
+  border-color: color-mix(in oklab, var(--fr-accent-hover) 72%, var(--fr-ink));
+}
+
+.furrow-btn:focus-visible,
+.furrow-tab:focus-visible,
+.furrow-link:focus-visible {
+  outline: 2px solid var(--fr-focus);
+  outline-offset: 2px;
+}
+
+/* Segmented tabs inside notebook card */
+.furrow-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-bottom: var(--fr-rule-hair) solid var(--fr-tab-border);
+  background-color: var(--fr-paper-3);
+}
+
+.furrow-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--fr-space-xs);
+  min-height: 44px;
+  padding: 0 var(--fr-space-sm);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--fr-muted);
+  background-color: transparent;
+  border: 0;
+  cursor: pointer;
+  transition:
+    background-color var(--fr-dur-micro) var(--fr-ease-out),
+    color var(--fr-dur-micro) var(--fr-ease-out);
+}
+
+.furrow-tab + .furrow-tab {
+  border-left: var(--fr-rule-hair) solid var(--fr-rule);
+}
+
+.furrow-tab[aria-selected="true"] {
+  background-color: var(--fr-paper-2);
+  color: var(--fr-ink);
+  font-weight: 600;
+}
+
+/* Furrow 52px inset-label white field */
+.furrow-field {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: 52px;
+  background-color: var(--fr-paper-2);
+  border: var(--fr-rule-hair) solid var(--fr-muted);
+  border-radius: var(--fr-radius-pill);
+  transition: border-color var(--fr-dur-micro) var(--fr-ease-out);
+}
+
+.furrow-field:focus-within {
+  outline: 2px solid var(--fr-focus);
+  outline-offset: 1px;
+  border-color: var(--fr-ink);
+}
+
+.furrow-field-label {
+  position: absolute;
+  left: var(--fr-space-sm);
+  top: var(--fr-space-xs);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--fr-muted);
+  pointer-events: none;
+}
+
+.furrow-field-input {
+  width: 100%;
+  min-height: 52px;
+  padding: var(--fr-space-lg) var(--fr-space-sm) var(--fr-space-xs);
+  background-color: transparent;
+  color: var(--fr-ink);
+  font-size: 0.9375rem;
+  font-weight: 500;
+  line-height: 1.3;
+  border: 0;
+  border-radius: var(--fr-radius-pill);
+  outline: none;
+}
+
+.furrow-field-input:focus-visible {
+  outline: none;
+}
+
+.furrow-field-input::placeholder {
+  color: color-mix(in oklab, var(--fr-muted) 65%, transparent);
+  font-weight: 400;
+}
+
+.furrow-field-input--code {
+  font-family: var(--fr-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Status chips & alerts */
+.furrow-chip-green {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--fr-space-2xs);
+  border-radius: var(--fr-radius-pill);
+  padding: var(--fr-space-2xs) var(--fr-space-xs);
+  background-color: var(--fr-green-soft);
+  color: var(--fr-green-ink);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.furrow-alert-success {
+  border-radius: var(--fr-radius-pill);
+  border: var(--fr-rule-hair) solid color-mix(in oklab, var(--fr-green) 35%, transparent);
+  background-color: var(--fr-green-soft);
+  color: var(--fr-green-ink);
+}
+
+.furrow-alert-error {
+  border-radius: var(--fr-radius-pill);
+  border: var(--fr-rule-hair) solid var(--fr-error-border);
+  background-color: var(--fr-error-soft);
+  color: var(--fr-error-ink);
+}
+
+/* Ink callout tag over canvas */
+.furrow-pin-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--fr-space-xs);
+  border-radius: var(--fr-radius-pill);
+  padding: var(--fr-space-2xs) var(--fr-space-sm);
+  background-color: var(--fr-ink);
+  color: var(--fr-paper-2);
+  font-size: 0.75rem;
+  font-weight: 500;
+  white-space: nowrap;
+  box-shadow: var(--fr-shadow-card);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .furrow-btn,
+  .furrow-tab,
+  .furrow-field {
+    transition: none;
+  }
+
+  .furrow-btn:active:not(:disabled) {
+    transform: none;
+  }
+}

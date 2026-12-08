@@ -5,9 +5,11 @@ import { AlertCircle, ArrowLeft, Loader2 } from 'lucide-vue-next';
 import * as authApi from '@/api/auth';
 import { ApiError } from '@/api/client';
 import BrandLogo from '@/components/BrandLogo.vue';
+import FurrowCanvas from '@/components/FurrowCanvas.vue';
 import IcpFooter from '@/components/IcpFooter.vue';
 import ThemeToggle from '@/components/ThemeToggle.vue';
 import { useAuthStore } from '@/stores/auth';
+import '@/styles/furrow-auth.css';
 import { safeRedirect } from '@/utils/auth';
 
 const route = useRoute();
@@ -90,71 +92,86 @@ onMounted(async () => {
 </script>
 
 <template>
-  <main class="wa-epsilon-stage relative flex min-h-screen flex-col overflow-hidden px-4 pt-10 pb-4 sm:px-6">
-    <div class="wa-epsilon-grid pointer-events-none absolute inset-0 opacity-60" aria-hidden="true" />
-
-    <div class="fixed top-4 right-4 z-20 flex items-center gap-2">
-      <ThemeToggle />
-    </div>
-
-    <div class="relative z-10 mx-auto flex w-full max-w-md flex-1 items-center">
-      <div class="relative w-full overflow-hidden rounded-3xl border p-8 text-center shadow-xl shadow-slate-900/[0.06] wa-elevated">
-        <!-- Four-tone Epsilon Signature Bar -->
-        <div class="absolute top-0 right-0 left-0 flex h-1" aria-hidden="true">
-          <span class="flex-1 bg-[#183153]" />
-          <span class="flex-1 bg-[#0D6E76]" />
-          <span class="flex-1 bg-[#EAB028]" />
-          <span class="flex-1 bg-[#B53E24]" />
-        </div>
-
-        <div class="mx-auto mb-5 flex justify-center pt-1">
-          <BrandLogo size-class="h-12 w-12 rounded-2xl shadow-md" />
-        </div>
-
-        <div
-          v-if="processing"
-          data-testid="oauth-callback-loading"
-          role="status"
-          class="space-y-3 py-3"
-        >
-          <Loader2 class="mx-auto h-7 w-7 animate-spin text-[#0D6E76]" aria-hidden="true" />
-          <h1 class="text-lg font-bold tracking-tight" style="color: var(--wa-text-primary)">
-            正在完成 {{ providerLabel }} 授权
-          </h1>
-          <p class="text-xs leading-relaxed" style="color: var(--wa-text-secondary)">
-            请稍候，我们正在验证授权信息并同步你的工作台账号…
-          </p>
-        </div>
-
-        <div
-          v-else
-          data-testid="oauth-callback-error"
-          role="alert"
-          class="space-y-4 py-2"
-        >
-          <div class="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-red-500/10 text-red-500">
-            <AlertCircle class="h-6 w-6" aria-hidden="true" />
-          </div>
-          <div class="space-y-1.5">
-            <h1 class="text-lg font-bold tracking-tight" style="color: var(--wa-text-primary)">
-              {{ providerLabel }} 授权未完成
-            </h1>
-            <p class="text-sm leading-relaxed text-red-600 dark:text-red-300">
-              {{ errorMessage }}
-            </p>
-          </div>
-          <RouterLink
-            :to="fallbackPath"
-            data-testid="oauth-callback-back-link"
-            class="mt-2 inline-flex min-h-10.5 w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#183153] via-[#0D6E76] to-[#0D6E76] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:opacity-95"
+  <div class="furrow-page relative flex min-h-dvh flex-col">
+    <header class="furrow-topbar relative z-20 shrink-0">
+      <div class="mx-auto flex h-14 w-full max-w-6xl items-center justify-between gap-4 px-5 sm:px-8">
+        <div class="flex items-center gap-2.5">
+          <BrandLogo size-class="h-7 w-7 rounded-md" />
+          <span
+            class="text-base font-semibold tracking-tight"
+            style="font-family: var(--fr-font-display); color: var(--fr-ink)"
           >
-            <ArrowLeft class="h-4 w-4" aria-hidden="true" />
-            <span>{{ fallbackLabel }}</span>
-          </RouterLink>
+            Epsilon
+          </span>
+        </div>
+
+        <ThemeToggle />
+      </div>
+    </header>
+
+    <main class="relative flex flex-1 flex-col justify-between overflow-x-clip">
+      <FurrowCanvas variant="centered" />
+
+      <div class="relative z-10 mx-auto flex w-full max-w-[420px] flex-1 items-center px-5 py-10">
+        <div class="furrow-entry w-full">
+          <div class="furrow-entry-head">
+            <div class="mb-2 flex items-center justify-between gap-2 text-xs">
+              <span class="inline-flex items-center gap-2 font-medium opacity-90">
+                <svg viewBox="0 0 10 10" class="h-2 w-2 shrink-0" aria-hidden="true">
+                  <circle cx="5" cy="5" r="4" style="fill: var(--fr-accent)" />
+                </svg>
+                <span>第三方授权</span>
+              </span>
+              <span class="furrow-num opacity-70">ε / OAUTH</span>
+            </div>
+
+            <h1 class="text-xl leading-tight font-semibold tracking-tight" style="font-family: var(--fr-font-display)">
+              {{ processing ? `正在完成 ${providerLabel} 授权` : `${providerLabel} 授权未完成` }}
+            </h1>
+          </div>
+
+          <div class="furrow-notebook-well p-6 text-center">
+            <div
+              v-if="processing"
+              data-testid="oauth-callback-loading"
+              role="status"
+              class="space-y-3 py-4"
+            >
+              <Loader2
+                class="mx-auto h-7 w-7 animate-spin"
+                style="color: var(--fr-ink)"
+                aria-hidden="true"
+              />
+              <p class="text-sm leading-relaxed" style="color: var(--fr-muted)">
+                请稍候，正在验证授权信息并同步你的工作台账号…
+              </p>
+            </div>
+
+            <div
+              v-else
+              data-testid="oauth-callback-error"
+              role="alert"
+              class="space-y-4 py-2"
+            >
+              <div class="furrow-alert-error flex items-start gap-2 px-3.5 py-3 text-left text-sm">
+                <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{{ errorMessage }}</span>
+              </div>
+
+              <RouterLink
+                :to="fallbackPath"
+                data-testid="oauth-callback-back-link"
+                class="furrow-btn furrow-btn--primary w-full"
+              >
+                <ArrowLeft class="h-4 w-4" aria-hidden="true" />
+                <span>{{ fallbackLabel }}</span>
+              </RouterLink>
+            </div>
+          </div>
         </div>
       </div>
-    </div>
 
-    <IcpFooter class="relative z-10 mt-6 shrink-0" />
-  </main>
+      <IcpFooter class="relative z-10 shrink-0 pb-3" />
+    </main>
+  </div>
 </template>
