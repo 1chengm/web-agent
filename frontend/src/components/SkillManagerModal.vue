@@ -65,7 +65,7 @@ const formResources = ref<ResourceEntry[]>([]);
 const currentDetail = ref<SkillDetail | null>(null);
 
 const gitRepoUrl = ref('');
-const gitBranch = ref('main');
+const gitBranch = ref('');
 const gitSubPath = ref('');
 const gitOverwrite = ref(false);
 const importingGit = ref(false);
@@ -282,7 +282,7 @@ async function handleGitImport(): Promise<void> {
   try {
     const res = await importSkillsFromGit({
       repoUrl,
-      branch: gitBranch.value.trim() || 'main',
+      branch: gitBranch.value.trim() || undefined,
       subPath: gitSubPath.value.trim() || undefined,
       overwrite: gitOverwrite.value,
     });
@@ -666,16 +666,16 @@ function verdictBadgeClass(verdict?: string | null): string {
         <form class="mx-auto max-w-2xl space-y-4" @submit.prevent="handleGitImport">
           <div class="space-y-1">
             <h2 class="text-sm font-semibold" style="color: var(--wa-text-primary)">
-              从公开 HTTPS Git 仓库导入 Skill
+              从 Git 仓库或技能页面链接一键导入
             </h2>
             <p class="text-xs" style="color: var(--wa-text-muted)">
-              仅允许受控公开域名白名单（github.com / gitee.com / cnb.cool）。导入时将自动调用 AgentScope 安全扫描器：SAFE / CAUTION 自动入库，DANGEROUS 强制拦截并输出风险详情。
+              支持直接粘贴仓库地址、GitHub/Gitee/CNB 的目录或 SKILL.md 网页链接，以及 skills.sh 链接（白名单：github.com / gitee.com / cnb.cool / skills.sh）。导入时自动浅克隆并调用安全扫描器：SAFE / CAUTION 入库，DANGEROUS 硬拦截。
             </p>
           </div>
 
           <div class="space-y-1">
             <label for="git-repo-url" class="text-xs font-medium" style="color: var(--wa-text-secondary)">
-              仓库 HTTPS 地址
+              仓库或技能网页链接（HTTPS）
             </label>
             <input
               id="git-repo-url"
@@ -683,7 +683,7 @@ function verdictBadgeClass(verdict?: string | null): string {
               data-testid="skill-git-url"
               type="url"
               required
-              placeholder="https://github.com/agentscope-ai/skills.git"
+              placeholder="例如：https://github.com/vercel-labs/agent-browser 或 https://skills.sh/vercel-labs/agent-browser/agent-browser"
               class="w-full rounded-xl border px-3 py-2 text-xs outline-none wa-surface"
               style="border-color: var(--wa-border); color: var(--wa-text-primary)"
             />
@@ -692,24 +692,24 @@ function verdictBadgeClass(verdict?: string | null): string {
           <div class="grid gap-3 sm:grid-cols-2">
             <div class="space-y-1">
               <label for="git-branch" class="text-xs font-medium" style="color: var(--wa-text-secondary)">
-                分支名
+                分支名（可选，留空自动识别）
               </label>
               <input
                 id="git-branch"
                 v-model="gitBranch"
-                placeholder="main"
+                placeholder="留空自动识别默认分支或链接中分支"
                 class="w-full rounded-xl border px-3 py-2 text-xs outline-none wa-surface"
                 style="border-color: var(--wa-border); color: var(--wa-text-primary)"
               />
             </div>
             <div class="space-y-1">
               <label for="git-subpath" class="text-xs font-medium" style="color: var(--wa-text-secondary)">
-                子目录（可选）
+                子目录 / Skill 路径（可选，留空自动扫全仓）
               </label>
               <input
                 id="git-subpath"
                 v-model="gitSubPath"
-                placeholder="例如：skills/data"
+                placeholder="留空自动发现，也可填 skills/agent-browser 或 find-skills"
                 class="w-full rounded-xl border px-3 py-2 text-xs outline-none wa-surface"
                 style="border-color: var(--wa-border); color: var(--wa-text-primary)"
               />

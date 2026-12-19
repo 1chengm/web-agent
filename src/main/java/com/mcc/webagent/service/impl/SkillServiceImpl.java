@@ -165,7 +165,7 @@ public class SkillServiceImpl implements SkillService {
         Long operatorUserId = UserContextUtils.requireUserId();
         String branch = (request.getBranch() != null && !request.getBranch().isBlank())
                 ? request.getBranch().trim()
-                : "main";
+                : "";
         boolean overwrite = Boolean.TRUE.equals(request.getOverwrite());
 
         List<AgentSkill> fetched = skillRepositoryManager.fetchSkillsFromGit(request);

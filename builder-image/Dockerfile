@@ -1,8 +1,10 @@
 FROM node:20-bookworm-slim
 
+ENV npm_config_registry=https://registry.npmmirror.com
+
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      python3 python3-venv python3-pip git ca-certificates \
-      fonts-noto-cjk fontconfig \
+      python3 python3-venv python3-pip git curl ca-certificates \
+      chromium fonts-noto-cjk fonts-noto-color-emoji fontconfig \
  && rm -rf /var/lib/apt/lists/* \
  && python3 -m venv /opt/venv \
  && /opt/venv/bin/pip install --no-cache-dir --upgrade pip \
@@ -10,17 +12,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       pandas numpy matplotlib pillow seaborn \
       openpyxl python-docx pypdf reportlab markdown \
  && fc-cache -fv \
- && npm install -g pnpm@9 \
+ && npm install -g pnpm@9 agent-browser \
  && npm cache clean --force \
  && useradd -m -s /bin/bash agent \
  && mkdir -p /workspace /opt/vue-starter /opt/pnpm-store \
  && chown -R agent:agent /workspace /opt/vue-starter /opt/pnpm-store
 
-# Global env so USER agent inherits registry, shared offline store, and prebuilt Python venv
+# Global env so USER agent inherits registry, shared offline store, Python venv, and headless Chromium for agent-browser
 ENV PATH="/opt/venv/bin:${PATH}"
 ENV MPLCONFIGDIR="/tmp/matplotlib"
-ENV npm_config_registry=https://registry.npmmirror.com
 ENV npm_config_store_dir=/opt/pnpm-store
+ENV AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/chromium
+ENV AGENT_BROWSER_ARGS="--no-sandbox,--disable-dev-shm-usage"
+ENV AGENT_BROWSER_NO_VERSION_CHECK=1
 
 USER agent
 
