@@ -42,6 +42,36 @@ public class ModelFactory {
     }
 
     /**
+     * 按首选槽位获取流式模型，未配置时自动降级回退至 {@link ModelSlotEnum#CHAT}（全库唯一降级入口）。
+     */
+    public Model getModelOrFallback(ModelSlotEnum preferredSlot) {
+        return getModel(resolveEffectiveSlot(preferredSlot));
+    }
+
+    /**
+     * 解析实际生效的模型槽位：优先使用首选槽位，未配置时回退 {@link ModelSlotEnum#CHAT}。
+     */
+    public ModelSlotEnum resolveEffectiveSlot(ModelSlotEnum preferredSlot) {
+        ModelSlotEnum preferred = preferredSlot != null ? preferredSlot : ModelSlotEnum.CHAT;
+        return hasSlot(preferred) ? preferred : ModelSlotEnum.CHAT;
+    }
+
+    /**
+     * 按候选顺序解析首个可用槽位名（全部不可用时返回 {@code null}）。
+     */
+    public String resolveFirstAvailableSlot(String... candidates) {
+        if (candidates == null) {
+            return null;
+        }
+        for (String candidate : candidates) {
+            if (candidate != null && !candidate.isBlank() && hasSlot(candidate.trim())) {
+                return candidate.trim();
+            }
+        }
+        return null;
+    }
+
+    /**
      * 按动态槽位名获取或构建流式模型实例。
      *
      * @param slotName 槽位名称

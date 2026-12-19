@@ -67,4 +67,9 @@ public class InternalSubmitTurnParam {
      * 可选 IM 聊天窗口定位参数（供 IM 主干 {@code CHAT} 挂载只读任务观测工具，严禁跨窗口越权访问）。
      */
     private ChannelTaskWindowParam channelWindow;
+
+    /**
+     * 本轮随 IM 消息入站并已归档至 MinIO 的附件产物 ID 列表（可选）。
+     */
+    private java.util.List<Long> attachmentIds;
 }

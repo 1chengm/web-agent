@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import {
-  AppWindow,
   Compass,
   GitFork,
+  Layers,
   Loader2,
   LogOut,
   MessageSquare,
@@ -12,6 +12,7 @@ import {
   PanelLeftClose,
   Presentation,
   Search,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-vue-next';
@@ -29,6 +30,7 @@ const emit = defineEmits<{
   (e: 'logout'): void;
   (e: 'collapse'): void;
   (e: 'open-profile'): void;
+  (e: 'open-skill-manager'): void;
 }>();
 
 const authStore = useAuthStore();
@@ -79,6 +81,9 @@ let backdropPressedOutside = false;
 
 const userDisplayName = computed(() => getUserDisplayName(authStore.user));
 const userInitial = computed(() => getUserInitial(authStore.user));
+const isAdmin = computed(() =>
+  (authStore.user?.roles ?? []).some((r) => r.toUpperCase() === 'ADMIN'),
+);
 
 const isDeleting = computed(
   () =>
@@ -459,8 +464,8 @@ const groupedConversations = computed(() => {
 
 function modeIcon(mode: AgentMode) {
   switch (mode) {
-    case 'web_app':
-      return AppWindow;
+    case 'task':
+      return Layers;
     case 'ppt':
       return Presentation;
     case 'deep_research':
@@ -659,7 +664,7 @@ function channelBadgeMeta(conv: Conversation): { label: string; className: strin
                   :is="modeIcon(conv.mode)"
                   class="h-3.5 w-3.5 shrink-0"
                   :class="
-                    conv.mode === 'web_app'
+                    conv.mode === 'task'
                       ? 'text-emerald-500'
                       : conv.mode === 'ppt'
                         ? 'text-amber-500'
@@ -727,27 +732,29 @@ function channelBadgeMeta(conv: Conversation): { label: string; className: strin
         class="flex flex-col gap-0.5 p-1.5"
         @keydown="handleMenuKeydown"
       >
-        <button
-          type="button"
-          role="menuitem"
-          data-testid="menu-fork-conv-btn"
-          :disabled="conversationStore.forking"
-          class="flex min-h-8 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition hover:bg-black/[0.05] focus-visible:bg-black/[0.05] disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/[0.06] dark:focus-visible:bg-white/[0.06]"
-          style="color: var(--wa-text-primary)"
-          @click="handleForkFromMenu"
-        >
-          <span
-            class="inline-flex h-4 w-4 shrink-0 items-center justify-center"
-            style="color: var(--wa-text-secondary)"
-            aria-hidden="true"
+        <template v-if="menuTargetConv?.mode !== 'task'">
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="menu-fork-conv-btn"
+            :disabled="conversationStore.forking"
+            class="flex min-h-8 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition hover:bg-black/[0.05] focus-visible:bg-black/[0.05] disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/[0.06] dark:focus-visible:bg-white/[0.06]"
+            style="color: var(--wa-text-primary)"
+            @click="handleForkFromMenu"
           >
-            <Loader2 v-if="conversationStore.forking" class="h-3.5 w-3.5 animate-spin" />
-            <GitFork v-else class="h-3.5 w-3.5" />
-          </span>
-          <span>分叉会话</span>
-        </button>
+            <span
+              class="inline-flex h-4 w-4 shrink-0 items-center justify-center"
+              style="color: var(--wa-text-secondary)"
+              aria-hidden="true"
+            >
+              <Loader2 v-if="conversationStore.forking" class="h-3.5 w-3.5 animate-spin" />
+              <GitFork v-else class="h-3.5 w-3.5" />
+            </span>
+            <span>分叉会话</span>
+          </button>
 
-        <hr class="my-0.5 border-0 border-t" style="border-color: var(--wa-border)" />
+          <hr class="my-0.5 border-0 border-t" style="border-color: var(--wa-border)" />
+        </template>
 
         <button
           type="button"
@@ -804,6 +811,18 @@ function channelBadgeMeta(conv: Conversation): { label: string; className: strin
               {{ authStore.user.email }}
             </p>
           </div>
+        </button>
+
+        <button
+          v-if="isAdmin"
+          type="button"
+          data-testid="skill-manager-entry-btn"
+          aria-label="技能仓库管理"
+          title="技能仓库管理"
+          class="inline-flex min-h-8 min-w-8 items-center justify-center rounded-lg px-2 py-1 text-xs font-medium text-emerald-600 transition hover:bg-emerald-500/12 dark:text-emerald-400"
+          @click="emit('open-skill-manager')"
+        >
+          <Sparkles class="h-3.5 w-3.5" aria-hidden="true" />
         </button>
 
         <button

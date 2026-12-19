@@ -19,6 +19,12 @@ public interface ArtifactService {
     ArtifactUploadVO uploadAttachment(Long userId, Long conversationId, MultipartFile file);
 
     /**
+     * 将 IM 入站下载的二进制文件/图片归档至 MinIO 并写入 {@code artifact(kind=upload, status=READY)}。
+     */
+    ArtifactUploadVO uploadAttachmentBytes(
+            Long userId, Long conversationId, String filename, String contentType, byte[] bytes);
+
+    /**
      * 鉴权获取指定产物的内容视图（PPT 产物返回 {@code PptDeckVO}）。
      */
     Object getArtifactContent(Long userId, Long artifactId);
@@ -29,7 +35,7 @@ public interface ArtifactService {
     ArtifactDownloadDTO openDownload(Long userId, Long artifactId);
 
     /**
-     * 供已通过无状态 HMAC 验签的公开下载端点使用，严格仅放行 {@code status == READY && kind == ppt_file} 的 PPT 产物。
+     * 供已通过无状态 HMAC 验签的公开下载端点使用，放行 {@code status == READY} 的 {@code ppt_file} 与 {@code workspace_file} 产物。
      */
     ArtifactDownloadDTO openPublicSignedDownload(Long artifactId);
 }

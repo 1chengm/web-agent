@@ -4,12 +4,13 @@ import * as conversationApi from '@/api/conversation';
 import type { Conversation, ForkConversationRequest } from '@/types/conversation';
 import type { ChatMessage } from '@/types/message';
 import { useAuthStore } from './auth';
+import { useFileArtifactStore } from './fileArtifact';
 import { usePptStore } from './ppt';
 import { useSelectionStore } from './selection';
 import { useSiteStore } from './site';
 import { useTurnStore } from './turn';
 
-export type DraftMode = 'chat' | 'web_app' | 'ppt';
+export type DraftMode = 'chat' | 'task' | 'ppt';
 
 export const useConversationStore = defineStore('conversation', () => {
   const conversations = ref<Conversation[]>([]);
@@ -28,7 +29,7 @@ export const useConversationStore = defineStore('conversation', () => {
   const selectionNonce = computed(() => _selectionNonce.value);
 
   const currentMode = computed(() => activeConversation.value?.mode ?? selectedDraftMode.value);
-  const isWebAppMode = computed(() => currentMode.value === 'web_app');
+  const isTaskMode = computed(() => currentMode.value === 'task');
   const isPptMode = computed(() => currentMode.value === 'ppt');
 
   function upsertConversation(conv: Conversation): void {
@@ -66,6 +67,7 @@ export const useConversationStore = defineStore('conversation', () => {
     selectedDraftMode.value = mode;
     error.value = null;
     useSiteStore().resetCanvas();
+    useFileArtifactStore().resetCanvas();
     usePptStore().resetCanvas();
     useSelectionStore().reset();
   }
@@ -104,12 +106,25 @@ export const useConversationStore = defineStore('conversation', () => {
       hasMoreMessages.value = Boolean(msgPage.hasMore);
 
       const authStore = useAuthStore();
-      useSiteStore().hydrateFromConversation(
+      const siteStore = useSiteStore();
+      siteStore.hydrateFromConversation(
         detail.conversation,
         detail.latestArtifact,
         detail.site,
         authStore.user?.id ?? null,
       );
+      const fileArtifactStore = useFileArtifactStore();
+      if (detail.conversation.mode === 'task') {
+        fileArtifactStore.hydrateFromConversation(
+          detail.workspaceFiles,
+          !siteStore.isCanvasOpen,
+        );
+        if (siteStore.isCanvasOpen) {
+          fileArtifactStore.setPreferredTaskView('web_app');
+        }
+      } else {
+        fileArtifactStore.resetCanvas();
+      }
       if (detail.conversation.mode === 'ppt') {
         void usePptStore().hydrateFromConversation(detail.conversation);
       } else {
@@ -312,6 +327,8 @@ export const useConversationStore = defineStore('conversation', () => {
     loadingMoreMessages.value = false;
     forking.value = false;
     error.value = null;
+    useSiteStore().resetCanvas();
+    useFileArtifactStore().resetCanvas();
     usePptStore().resetCanvas();
     useSelectionStore().reset();
   }
@@ -331,7 +348,7 @@ export const useConversationStore = defineStore('conversation', () => {
     error,
     selectionNonce,
     currentMode,
-    isWebAppMode,
+    isTaskMode,
     isPptMode,
     loadConversations,
     startNewDraft,

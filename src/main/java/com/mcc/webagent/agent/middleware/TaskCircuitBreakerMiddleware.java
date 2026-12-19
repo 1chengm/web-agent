@@ -20,15 +20,15 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 /**
- * 构建沙箱死循环硬熔断中间件（仅挂载于 {@code web-builder} 子 Agent）：
+ * Task 沙箱死循环硬熔断中间件：
  * 当连续 {@value #MAX_CONSECUTIVE_IDENTICAL_ERRORS} 次出现同一工具且错误指纹完全相同的失败结果时，
- * 立即中断子 Agent 执行流并将错误信息交还外层主 Agent，避免 Token 与构建时长失控。
+ * 立即中断执行流，避免 Token 与沙箱时长失控。
  *
  * @author mcc
- * @since 2026-11-24
+ * @since 2026-12-19
  */
 @RequiredArgsConstructor
-public class BuilderCircuitBreakerMiddleware implements MiddlewareBase {
+public class TaskCircuitBreakerMiddleware implements MiddlewareBase {
 
     private static final int MAX_CONSECUTIVE_IDENTICAL_ERRORS = 5;
     private static final int FINGERPRINT_MAX_LEN = 160;
@@ -72,9 +72,9 @@ public class BuilderCircuitBreakerMiddleware implements MiddlewareBase {
                     : consecutiveErrorCount.updateAndGet(c -> 1);
             if (count >= MAX_CONSECUTIVE_IDENTICAL_ERRORS) {
                 if (mapper != null) {
-                    mapper.emitStatus(source, "检测到同类错误连续失败，已熔断当前构建循环");
+                    mapper.emitStatus(source, "检测到同类工具错误连续失败，已熔断当前任务循环");
                 }
-                throw new IllegalStateException("构建熔断触发，连续失败 " + count + " 次：" + fingerprint);
+                throw new IllegalStateException("任务循环熔断触发，连续失败 " + count + " 次：" + fingerprint);
             }
         }
     }

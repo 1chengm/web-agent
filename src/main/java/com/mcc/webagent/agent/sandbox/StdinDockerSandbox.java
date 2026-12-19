@@ -62,14 +62,42 @@ public class StdinDockerSandbox extends DockerSandbox {
     private static final int PERSIST_TAR_TIMEOUT_SECONDS = 120;
 
     /**
-     * 快照打包时强制排除的构建依赖与产物目录（同时提供带 {@code ./} 前缀与裸名，兼容不同 tar 匹配规则）。
+     * 快照打包时强制排除的构建依赖、Skill 缓存、Python 临时产物与用户上传目录
+     * （同时提供带 {@code ./} 前缀与裸名，兼容不同 tar 匹配规则）。
      */
-    static final List<String> SNAPSHOT_EXCLUDES = List.of(
+    public static final List<String> SNAPSHOT_EXCLUDES = List.of(
             "./node_modules", "node_modules",
             "./dist", "dist",
             "./.git", ".git",
             "./.pnpm-store", ".pnpm-store",
-            "./.vite", ".vite");
+            "./.vite", ".vite",
+            "./.skills-cache", ".skills-cache",
+            "./__pycache__", "__pycache__",
+            "./.venv", ".venv",
+            "./uploads", "uploads");
+
+    /**
+     * 拼装用于站点源码包（{@code src.tar.gz}）的 {@code tar --exclude} 参数串（复用 {@link #SNAPSHOT_EXCLUDES} 并追加 {@code .env*}）。
+     */
+    public static String buildSourcePackExcludeFlags() {
+        StringBuilder sb = new StringBuilder(256);
+        for (String pattern : SNAPSHOT_EXCLUDES) {
+            sb.append(" --exclude='").append(pattern).append('\'');
+        }
+        sb.append(" --exclude='./.env' --exclude='.env' --exclude='./.env.*' --exclude='.env.*'");
+        return sb.toString();
+    }
+
+    /**
+     * tar 条目可执行文件权限（0755，用于 Skill scripts/ 目录脚本）。
+     */
+    public static final int TAR_EXECUTABLE_MODE = 0755;
+
+    /**
+     * 带显式 POSIX 权限位的批量上传条目。
+     */
+    public record UploadEntry(String path, byte[] content, int mode) {
+    }
 
     /**
      * 文件写入（单文件或批量 tar）命令超时时间（秒）。
@@ -175,9 +203,27 @@ public class StdinDockerSandbox extends DockerSandbox {
         if (files == null || files.isEmpty()) {
             return;
         }
+        List<UploadEntry> entries = new ArrayList<>(files.size());
+        for (Map.Entry<String, byte[]> entry : files) {
+            if (entry == null) {
+                throw new IllegalArgumentException("File entry must not be null");
+            }
+            entries.add(new UploadEntry(entry.getKey(), entry.getValue(), TAR_FILE_MODE));
+        }
+        uploadFilesBatchWithModes(entries);
+    }
+
+    /**
+     * 将带显式 POSIX 权限位的多个文件打包为单个内存 POSIX tar 流并原子写入容器
+     * （例如 Skill {@code scripts/} 下脚本赋 {@code 0755}，普通文件赋 {@code 0644}）。
+     */
+    public void uploadFilesBatchWithModes(List<UploadEntry> files) throws Exception {
+        if (files == null || files.isEmpty()) {
+            return;
+        }
         String containerId = requireContainerId();
         String workspaceRoot = normalizePosixAbsolute(resolveWorkspaceRoot());
-        byte[] tarBytes = buildBatchTarBytes(files);
+        byte[] tarBytes = buildBatchTarBytesWithModes(files);
 
         ProcessResult res = runProcessWithStdin(
                 List.of("docker", "exec", "-i", containerId, "tar", "-xf", "-", "-C", workspaceRoot),
@@ -236,6 +282,20 @@ public class StdinDockerSandbox extends DockerSandbox {
      * 将待写入文件列表校验后打包为标准 POSIX tar 字节数组，条目路径均为相对于 {@code workspaceRoot} 的安全相对路径。
      */
     byte[] buildBatchTarBytes(List<Map.Entry<String, byte[]>> files) throws IOException {
+        List<UploadEntry> entries = new ArrayList<>(files.size());
+        for (Map.Entry<String, byte[]> entry : files) {
+            if (entry == null) {
+                throw new IllegalArgumentException("File entry must not be null");
+            }
+            entries.add(new UploadEntry(entry.getKey(), entry.getValue(), TAR_FILE_MODE));
+        }
+        return buildBatchTarBytesWithModes(entries);
+    }
+
+    /**
+     * 将待写入文件列表（含 POSIX mode）校验后打包为标准 POSIX tar 字节数组。
+     */
+    byte[] buildBatchTarBytesWithModes(List<UploadEntry> files) throws IOException {
         String workspaceRoot = normalizePosixAbsolute(resolveWorkspaceRoot());
         String prefix = "/".equals(workspaceRoot) ? "/" : workspaceRoot + "/";
 
@@ -243,20 +303,20 @@ public class StdinDockerSandbox extends DockerSandbox {
         try (TarArchiveOutputStream tar = new TarArchiveOutputStream(out, StandardCharsets.UTF_8.name())) {
             tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX);
             tar.setBigNumberMode(TarArchiveOutputStream.BIGNUMBER_POSIX);
-            for (Map.Entry<String, byte[]> entry : files) {
+            for (UploadEntry entry : files) {
                 if (entry == null) {
                     throw new IllegalArgumentException("File entry must not be null");
                 }
-                byte[] content = entry.getValue();
+                byte[] content = entry.content();
                 if (content == null) {
-                    throw new IllegalArgumentException("File content must not be null: " + entry.getKey());
+                    throw new IllegalArgumentException("File content must not be null: " + entry.path());
                 }
-                String containerPath = validateAndResolveUploadPath(entry.getKey());
+                String containerPath = validateAndResolveUploadPath(entry.path());
                 String relativePath = containerPath.substring(prefix.length());
 
                 TarArchiveEntry tarEntry = new TarArchiveEntry(relativePath);
                 tarEntry.setSize(content.length);
-                tarEntry.setMode(TAR_FILE_MODE);
+                tarEntry.setMode(entry.mode() > 0 ? entry.mode() : TAR_FILE_MODE);
                 tar.putArchiveEntry(tarEntry);
                 tar.write(content);
                 tar.closeArchiveEntry();

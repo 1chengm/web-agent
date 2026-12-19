@@ -149,7 +149,9 @@ class WebAgentApplicationTests {
 
     @Test
     void contextLoads() {
-        assertThat(properties.getModels().getSlots()).containsKeys("chat", "builder", "memory", "ppt", "router");
+        assertThat(properties.getModels().getSlots())
+                .containsKeys("chat", "task", "memory", "ppt", "router")
+                .doesNotContainKey("builder");
         assertThat(properties.getModels().getSlots().get("router").getModel()).isEqualTo("deepseek-v4.1-flash-1017");
         WebAgentProperties.ModelSlot chatSlot = properties.getModels().getSlots().get("chat");
         assertThat(chatSlot.getProvider()).isNotBlank();

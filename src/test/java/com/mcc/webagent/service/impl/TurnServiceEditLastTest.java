@@ -3,6 +3,7 @@ package com.mcc.webagent.service.impl;
 import com.mcc.webagent.agent.context.TurnExecutionContext;
 import com.mcc.webagent.agent.mode.AgentModeHandler;
 import com.mcc.webagent.agent.mode.AgentModeRegistry;
+import com.mcc.webagent.agent.mode.HarnessAgentExecutor;
 import com.mcc.webagent.agent.model.ModelFactory;
 import com.mcc.webagent.common.enums.AgentModeEnum;
 import com.mcc.webagent.common.enums.ChannelChatScopeEnum;
@@ -52,6 +53,7 @@ class TurnServiceEditLastTest {
     private ConversationService conversationService;
     private AgentModeRegistry modeRegistry;
     private AgentModeHandler chatHandler;
+    private HarnessAgentExecutor harnessAgentExecutor;
     private ModelFactory modelFactory;
     private TurnEventService turnEventService;
     private TurnPersistenceManager persistenceManager;
@@ -66,14 +68,17 @@ class TurnServiceEditLastTest {
         SiteService siteService = Mockito.mock(SiteService.class);
         modeRegistry = Mockito.mock(AgentModeRegistry.class);
         chatHandler = Mockito.mock(AgentModeHandler.class);
+        harnessAgentExecutor = Mockito.mock(HarnessAgentExecutor.class);
         modelFactory = Mockito.mock(ModelFactory.class);
         turnEventService = Mockito.mock(TurnEventService.class);
         persistenceManager = Mockito.mock(TurnPersistenceManager.class);
         agentStateManager = Mockito.mock(AgentStateManager.class);
         turnExecutor = Mockito.mock(ExecutorService.class);
 
+        when(chatHandler.mode()).thenReturn(AgentModeEnum.CHAT);
         when(modeRegistry.requireHandler(AgentModeEnum.CHAT)).thenReturn(chatHandler);
         when(modelFactory.hasSlot(ModelSlotEnum.CHAT)).thenReturn(true);
+        when(modelFactory.resolveEffectiveSlot(any())).thenCallRealMethod();
         when(modelFactory.getModelName(ModelSlotEnum.CHAT)).thenReturn("qwen-plus");
 
         turnService = new TurnServiceImpl(
@@ -81,6 +86,7 @@ class TurnServiceEditLastTest {
                 conversationService,
                 siteService,
                 modeRegistry,
+                harnessAgentExecutor,
                 modelFactory,
                 turnEventService,
                 persistenceManager,
@@ -128,7 +134,7 @@ class TurnServiceEditLastTest {
         assertThat(vo.getTurnId()).isEqualTo(6L);
         assertThat(vo.getStatus()).isEqualTo("RUNNING");
         verify(agentStateManager).rewindStateBeforeLastTurn("1", "chat-10", 4, remaining);
-        verify(chatHandler).evictStateCache("1", "chat-10");
+        verify(harnessAgentExecutor).evictStateCache(AgentModeEnum.CHAT, "1", "chat-10");
         verify(persistenceManager).rewindMessagesFrom(conv, 50L);
         verify(persistenceManager).insertUserMessage(eq(conv), eq(6L), eq("修改后的新提问"));
         verify(turnExecutor).submit(any(Runnable.class));
@@ -153,7 +159,7 @@ class TurnServiceEditLastTest {
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("仅支持编辑最后一条用户提问");
         verify(agentStateManager, never()).rewindStateBeforeLastTurn(anyString(), any(), any(), any());
-        verify(chatHandler, never()).evictStateCache(anyString(), any());
+        verify(harnessAgentExecutor, never()).evictStateCache(any(), anyString(), any());
     }
 
     @Test
@@ -218,7 +224,7 @@ class TurnServiceEditLastTest {
         turnService.editLastTurn(900L, req);
 
         verify(agentStateManager).rewindStateBeforeLastTurn("group:qq_bot:grp-88", "chat-20", 2, List.of());
-        verify(chatHandler).evictStateCache("group:qq_bot:grp-88", "chat-20");
+        verify(harnessAgentExecutor).evictStateCache(AgentModeEnum.CHAT, "group:qq_bot:grp-88", "chat-20");
 
         ArgumentCaptor<TurnExecutionContext> ctxCaptor = ArgumentCaptor.forClass(TurnExecutionContext.class);
         verify(chatHandler).execute(ctxCaptor.capture(), any());

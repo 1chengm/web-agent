@@ -3,6 +3,7 @@ package com.mcc.webagent.service.impl;
 import com.mcc.webagent.agent.event.TurnCompletionCallback;
 import com.mcc.webagent.agent.event.TurnCompletionResult;
 import com.mcc.webagent.agent.model.ModelFactory;
+import com.mcc.webagent.manager.SkillRepositoryManager;
 import com.mcc.webagent.channel.router.ChannelRouteDecision;
 import com.mcc.webagent.cache.CacheService;
 import com.mcc.webagent.channel.router.ChannelRouter;
@@ -30,6 +31,7 @@ import com.mcc.webagent.manager.TurnPersistenceManager;
 import com.mcc.webagent.manager.UserAccountManager;
 import com.mcc.webagent.model.dto.ArtifactDownloadDTO;
 import com.mcc.webagent.model.dto.ChannelBindConsumeResultDTO;
+import com.mcc.webagent.model.dto.ChannelInboundAttachmentDTO;
 import com.mcc.webagent.model.dto.ChannelInboundMessageDTO;
 import com.mcc.webagent.model.dto.ChannelOutboundReplyDTO;
 import com.mcc.webagent.model.dto.ConversationDTO;
@@ -52,6 +54,7 @@ import com.mcc.webagent.model.po.ChatMessagePO;
 import com.mcc.webagent.model.po.ChatTurnPO;
 import com.mcc.webagent.model.po.PptDeckPO;
 import com.mcc.webagent.model.po.UserPO;
+import com.mcc.webagent.model.vo.ArtifactUploadVO;
 import com.mcc.webagent.model.vo.PublishResultVO;
 import com.mcc.webagent.model.vo.SubmitTurnVO;
 import com.mcc.webagent.service.ArtifactService;
@@ -65,7 +68,7 @@ import com.mcc.webagent.strategy.channel.ChannelAdapterStrategy;
 import com.mcc.webagent.strategy.channel.delivery.ChannelDeliveryExecutor;
 import com.mcc.webagent.strategy.channel.delivery.ChatDeliveryStrategy;
 import com.mcc.webagent.strategy.channel.delivery.PptDeliveryStrategy;
-import com.mcc.webagent.strategy.channel.delivery.WebAppDeliveryStrategy;
+import com.mcc.webagent.strategy.channel.delivery.TaskDeliveryStrategy;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -135,7 +138,7 @@ class ChannelIngressServiceImplTest {
         properties.getChannel().setAllowUnboundGroupChat(true);
         properties.getChannel().setGroupHourlyChatLimit(60);
         properties.getChannel().setGroupHourlyPptLimit(5);
-        properties.getChannel().setGroupHourlyWebLimit(3);
+        properties.getChannel().setGroupHourlyTaskLimit(3);
         properties.getChannel().getRouter().setEnabled(true);
         properties.getChannel().getQqBot().setEnabled(true);
         properties.getChannel().getQqBot().setAppId("qq_app_1");
@@ -158,12 +161,15 @@ class ChannelIngressServiceImplTest {
         adapterExecutor = new ChannelAdapterExecutor(List.of(qqStrategy, feishuStrategy), properties);
         modelFactory = mock(ModelFactory.class);
         when(modelFactory.hasSlot(anyString())).thenReturn(false);
-        channelRouter = spy(new ChannelRouter(modelFactory, properties));
+        when(modelFactory.resolveFirstAvailableSlot(any(String[].class))).thenCallRealMethod();
+        SkillRepositoryManager skillRepositoryManager = mock(SkillRepositoryManager.class);
+        when(skillRepositoryManager.listEnabledSkills()).thenReturn(List.of());
+        channelRouter = spy(new ChannelRouter(modelFactory, properties, skillRepositoryManager));
 
         channelBindService = mock(ChannelBindService.class);
         channelBindingManager = mock(ChannelBindingManager.class);
         channelTaskManager = mock(ChannelTaskManager.class);
-        doCallRealMethod().when(channelTaskManager).recordMilestone(any(), any(), any(), any(), any(), any(), any());
+        doCallRealMethod().when(channelTaskManager).recordMilestone(any(), any());
         when(channelTaskManager.listRecentActiveTasks(any(), anyInt())).thenReturn(List.of());
         when(channelTaskManager.listRecentWindowEvents(any(), anyList(), anyInt())).thenReturn(List.of());
         when(channelTaskManager.insertTask(any())).thenAnswer(inv -> {
@@ -208,7 +214,7 @@ class ChannelIngressServiceImplTest {
         deliveryExecutor = new ChannelDeliveryExecutor(
                 List.of(
                         new ChatDeliveryStrategy(),
-                        new WebAppDeliveryStrategy(properties, channelTaskManager),
+                        new TaskDeliveryStrategy(properties, jwtUtils, artifactService, channelTaskManager),
                         new PptDeliveryStrategy(properties, jwtUtils, pptDeckManager, artifactService, channelTaskManager)),
                 channelTaskManager);
         taskCoordinator = new ChannelTaskCoordinator(
@@ -244,7 +250,8 @@ class ChannelIngressServiceImplTest {
                 conversationService,
                 turnService,
                 turnPersistenceManager,
-                cacheService);
+                cacheService,
+                artifactService);
     }
 
     // ==================== SuperAgent 双轨与单一真相源核心测试 ====================
@@ -305,7 +312,7 @@ class ChannelIngressServiceImplTest {
         ConversationDTO pptConv = groupConv(601L, AgentModeEnum.PPT, "group:qq_bot:grp9");
         when(conversationService.findOwnedConversation(GROUP_BOT_USER_ID, 601L)).thenReturn(pptConv);
         doReturn(ChannelRouteDecision.continueTask(1, "把咖啡 PPT 换个主题"))
-                .when(channelRouter).route(eq("把咖啡 PPT 换个主题"), any(), eq(true), anyList(), anyList(), anyList());
+                .when(channelRouter).route(argThat(p -> "把咖啡 PPT 换个主题".equals(p.getRawText()) && p.isAllowLlmRouter()));
         when(turnService.submitInternalTurn(any()))
                 .thenThrow(BusinessException.of(ErrorCodeEnum.TURN_ACTIVE_CONFLICT));
 
@@ -328,7 +335,7 @@ class ChannelIngressServiceImplTest {
         clearInvocations(turnService, qqStrategy, modelFactory);
         when(channelBindingManager.findActiveIdentityForGroup(any())).thenReturn(null);
         doReturn(new SubmitTurnVO(1002L, "RUNNING")).when(turnService).submitInternalTurn(any());
-        ChannelTaskPO webTask = taskPo(2, AgentModeEnum.WEB_APP, 602L, "咖啡报名页", ChannelTaskStatusEnum.PREVIEW, 20L);
+        ChannelTaskPO webTask = taskPo(2, AgentModeEnum.TASK, 602L, "咖啡报名页", ChannelTaskStatusEnum.PREVIEW, 20L);
         when(channelTaskManager.listRecentActiveTasks(any(), anyInt())).thenReturn(List.of(webTask, runningPptTask));
 
         ingressService.handleInbound(ChannelInboundMessageDTO.builder()
@@ -439,7 +446,7 @@ class ChannelIngressServiceImplTest {
 
         // 1. Router 判全新主题 START_PPT「四六级考试指导」→ 必须新建分支 602L 与新任务卡，绝不覆盖 #1
         doReturn(ChannelRouteDecision.of(ChannelRouteActionEnum.START_PPT, "再帮我做一份四六级考试指导 PPT"))
-                .when(channelRouter).route(eq("再帮我做一份四六级考试指导 PPT"), any(), eq(true), anyList(), anyList(), anyList());
+                .when(channelRouter).route(argThat(p -> "再帮我做一份四六级考试指导 PPT".equals(p.getRawText()) && p.isAllowLlmRouter()));
         ConversationDTO cetPptBranch = groupConv(602L, AgentModeEnum.PPT, "group:feishu:oc_grp1");
         when(conversationService.createChannelConversation(any())).thenReturn(cetPptBranch);
         when(turnPersistenceManager.findLatestMessageId(500L)).thenReturn(15L);
@@ -465,7 +472,7 @@ class ChannelIngressServiceImplTest {
         ChannelTaskPO cetTask = taskPo(2, AgentModeEnum.PPT, 602L, "四六级考试指导", ChannelTaskStatusEnum.RUNNING, 15L);
         when(channelTaskManager.listRecentActiveTasks(any(), anyInt())).thenReturn(List.of(cetTask, coffeeTask));
         doReturn(ChannelRouteDecision.continueTask(1, "把咖啡 PPT 加上最新定价"))
-                .when(channelRouter).route(eq("把咖啡 PPT 加上最新定价"), any(), eq(true), anyList(), anyList(), anyList());
+                .when(channelRouter).route(argThat(p -> "把咖啡 PPT 加上最新定价".equals(p.getRawText()) && p.isAllowLlmRouter()));
 
         ConversationDTO coffeeBranch = groupConv(601L, AgentModeEnum.PPT, "group:feishu:oc_grp1");
         when(conversationService.findOwnedConversation(GROUP_BOT_USER_ID, 601L)).thenReturn(coffeeBranch);
@@ -567,9 +574,9 @@ class ChannelIngressServiceImplTest {
                 ChannelTaskStatusEnum.READY.getCode().equals(u.getStatus())
                         && u.getPublicUrl() != null && u.getPublicUrl().contains("/api/artifacts/77/public-download/")));
 
-        // 4. Web v1 预览构建就绪 → 仅更新 channel_task 为 PREVIEW
+        // 4. Task 网页 v1 预览构建就绪 → 仅更新 channel_task 为 PREVIEW
         clearInvocations(turnService, channelTaskManager);
-        ConversationDTO webBranch = dmConv(702L, 18L, AgentModeEnum.WEB_APP);
+        ConversationDTO webBranch = dmConv(702L, 18L, AgentModeEnum.TASK);
         when(conversationService.createChannelConversation(any())).thenReturn(webBranch);
 
         ingressService.handleInbound(ChannelInboundMessageDTO.builder()
@@ -580,13 +587,13 @@ class ChannelIngressServiceImplTest {
                 .messageId("om_wbw1")
                 .externalChatId("oc_dm1")
                 .externalUserId("ou_alice")
-                .textContent("/web 咖啡品鉴报名页")
+                .textContent("/task 咖啡品鉴报名页")
                 .build());
 
         ArgumentCaptor<InternalSubmitTurnParam> webTurnCaptor = ArgumentCaptor.forClass(InternalSubmitTurnParam.class);
         verify(turnService).submitInternalTurn(webTurnCaptor.capture());
         webTurnCaptor.getValue().getCompletionCallback().onComplete(new TurnCompletionResult(
-                702L, 1003L, AgentModeEnum.WEB_APP, TurnStatusEnum.DONE, null,
+                702L, 1003L, AgentModeEnum.TASK, TurnStatusEnum.DONE, null,
                 "构建完成", 88L, 1, null, null));
 
         verify(channelTaskManager).updateTaskProgress(argThat(u ->
@@ -597,11 +604,11 @@ class ChannelIngressServiceImplTest {
         clearInvocations(turnService);
         ChannelTaskPO readyPpt = taskPo(1, AgentModeEnum.PPT, 701L, "年度复盘", ChannelTaskStatusEnum.READY, 0L);
         readyPpt.setPublicUrl("https://www.epsilon.beauty/api/artifacts/77/public-download/999/sig/deck-77.pptx");
-        ChannelTaskPO previewWeb = taskPo(2, AgentModeEnum.WEB_APP, 702L, "咖啡品鉴报名页", ChannelTaskStatusEnum.PREVIEW, 0L);
+        ChannelTaskPO previewWeb = taskPo(2, AgentModeEnum.TASK, 702L, "咖啡品鉴报名页", ChannelTaskStatusEnum.PREVIEW, 0L);
         previewWeb.setLatestSummary("预览版 v1 已就绪（尚未发布）");
         when(channelTaskManager.listRecentActiveTasks(any(), anyInt())).thenReturn(List.of(previewWeb, readyPpt));
         doReturn(ChannelRouteDecision.directChat("刚才做的 PPT 和网页进展如何？"))
-                .when(channelRouter).route(eq("刚才做的 PPT 和网页进展如何？"), any(), eq(true), anyList(), anyList(), anyList());
+                .when(channelRouter).route(argThat(p -> "刚才做的 PPT 和网页进展如何？".equals(p.getRawText()) && p.isAllowLlmRouter()));
 
         ingressService.handleInbound(ChannelInboundMessageDTO.builder()
                 .channelType(ChannelTypeEnum.FEISHU)
@@ -624,7 +631,7 @@ class ChannelIngressServiceImplTest {
         assertTrue(prefix.endsWith("\n</recent_channel_tasks>\n\n"));
         assertTrue(prefix.contains("#1 | PPT | 年度复盘 | READY"));
         assertTrue(prefix.contains("deck-77.pptx"));
-        assertTrue(prefix.contains("#2 | WEB_APP | 咖啡品鉴报名页 | PREVIEW"));
+        assertTrue(prefix.contains("#2 | TASK | 咖啡品鉴报名页 | PREVIEW"));
 
         // 6. 无活跃任务时，DM 主干 Chat 不附加空标签前缀（promptPrefix == null）
         clearInvocations(turnService);
@@ -660,7 +667,7 @@ class ChannelIngressServiceImplTest {
         when(conversationService.findOwnedConversation(18L, 500L)).thenReturn(trunkConv);
 
         ChannelTaskPO t1 = taskPo(1, AgentModeEnum.PPT, 601L, "咖啡品牌发布会", ChannelTaskStatusEnum.READY, 10L);
-        ChannelTaskPO t2 = taskPo(2, AgentModeEnum.WEB_APP, 602L, "咖啡品鉴报名页", ChannelTaskStatusEnum.PREVIEW, 11L);
+        ChannelTaskPO t2 = taskPo(2, AgentModeEnum.TASK, 602L, "咖啡品鉴报名页", ChannelTaskStatusEnum.PREVIEW, 11L);
         ChannelTaskPO t3 = taskPo(3, AgentModeEnum.PPT, 603L, "四六级考试指导", ChannelTaskStatusEnum.READY, 12L);
         when(channelTaskManager.listRecentActiveTasks(any(), anyInt())).thenReturn(List.of(t3, t2, t1));
 
@@ -681,7 +688,7 @@ class ChannelIngressServiceImplTest {
 
         // 2. /publish #2 精准点名发布 #2 并更新 channel_task
         clearInvocations(feishuStrategy);
-        ConversationDTO webConv2 = dmConv(602L, 18L, AgentModeEnum.WEB_APP);
+        ConversationDTO webConv2 = dmConv(602L, 18L, AgentModeEnum.TASK);
         when(conversationService.findOwnedConversation(18L, 602L)).thenReturn(webConv2);
         SiteDTO site2 = new SiteDTO();
         site2.setId(92L);
@@ -712,7 +719,7 @@ class ChannelIngressServiceImplTest {
         // 3. CLARIFY 120s JVM 缓存歧义反问与下一条 "#1" 自动续接原请求（零 Redis 读写）
         clearInvocations(feishuStrategy, channelRouter, turnService);
         doReturn(ChannelRouteDecision.clarify(List.of(1, 3), "请问你想修改哪一份 PPT？", ChannelRouteActionEnum.CONTINUE_TASK))
-                .when(channelRouter).route(eq("把刚才那份 PPT 换成深蓝科技主题"), any(), eq(true), anyList(), anyList(), anyList());
+                .when(channelRouter).route(argThat(p -> "把刚才那份 PPT 换成深蓝科技主题".equals(p.getRawText()) && p.isAllowLlmRouter()));
 
         ingressService.handleInbound(ChannelInboundMessageDTO.builder()
                 .channelType(ChannelTypeEnum.FEISHU)
@@ -745,7 +752,7 @@ class ChannelIngressServiceImplTest {
                 .textContent("#1")
                 .build());
 
-        verify(channelRouter, never()).route(anyString(), any(), anyBoolean(), anyList(), anyList(), anyList());
+        verify(channelRouter, never()).route(any());
         ArgumentCaptor<InternalSubmitTurnParam> followTurnCaptor = ArgumentCaptor.forClass(InternalSubmitTurnParam.class);
         verify(turnService).submitInternalTurn(followTurnCaptor.capture());
         assertEquals(601L, followTurnCaptor.getValue().getConversationId());
@@ -779,7 +786,7 @@ class ChannelIngressServiceImplTest {
                 .textContent("3")
                 .build());
 
-        verify(channelRouter, never()).route(anyString(), any(), anyBoolean(), anyList(), anyList(), anyList());
+        verify(channelRouter, never()).route(any());
         verify(turnService).submitInternalTurn(argThat(p ->
                 Long.valueOf(603L).equals(p.getConversationId())
                         && "把刚才那份 PPT 换成深蓝科技主题".equals(p.getContent())));
@@ -801,10 +808,10 @@ class ChannelIngressServiceImplTest {
 
         // 5. CLARIFY 携带 clarifyAction=PUBLISH_WEB_APP 时，回复 "#2" 直接触发发布而非续改
         clearInvocations(feishuStrategy, publishService, turnService, channelRouter);
-        ChannelTaskPO t4 = taskPo(4, AgentModeEnum.WEB_APP, 604L, "另一个站点", ChannelTaskStatusEnum.PREVIEW, 13L);
+        ChannelTaskPO t4 = taskPo(4, AgentModeEnum.TASK, 604L, "另一个站点", ChannelTaskStatusEnum.PREVIEW, 13L);
         when(channelTaskManager.listRecentActiveTasks(any(), anyInt())).thenReturn(List.of(t4, t2));
         doReturn(ChannelRouteDecision.clarify(List.of(2, 4), "请问你想发布哪一个网页？", ChannelRouteActionEnum.PUBLISH_WEB_APP))
-                .when(channelRouter).route(eq("把站弄上去"), any(), eq(true), anyList(), anyList(), anyList());
+                .when(channelRouter).route(argThat(p -> "把站弄上去".equals(p.getRawText()) && p.isAllowLlmRouter()));
 
         ingressService.handleInbound(ChannelInboundMessageDTO.builder()
                 .channelType(ChannelTypeEnum.FEISHU)
@@ -908,7 +915,7 @@ class ChannelIngressServiceImplTest {
         when(channelBindingManager.findActiveIdentity(any())).thenReturn(dmIdentity);
         when(channelBindingManager.findChatBinding(any())).thenReturn(null);
 
-        ChannelTaskPO webTask = taskPo(2, AgentModeEnum.WEB_APP, 602L, "咖啡品鉴报名页", ChannelTaskStatusEnum.PREVIEW, 0L);
+        ChannelTaskPO webTask = taskPo(2, AgentModeEnum.TASK, 602L, "咖啡品鉴报名页", ChannelTaskStatusEnum.PREVIEW, 0L);
         when(channelTaskManager.listRecentActiveTasks(any(), anyInt())).thenReturn(List.of(webTask));
 
         ingressService.handleInbound(ChannelInboundMessageDTO.builder()
@@ -971,7 +978,7 @@ class ChannelIngressServiceImplTest {
                 .externalChatId("oc_dm_disabled")
                 .externalGroupId("")
                 .externalUserId("ou_disabled")
-                .textContent("/web 绕过封禁建站")
+                .textContent("/task 绕过封禁建站")
                 .build();
 
         ingressService.handleInbound(inbound);
@@ -1192,8 +1199,8 @@ class ChannelIngressServiceImplTest {
     }
 
     @Test
-    void groupWebRequiresBindingAndSupportsBuildPublishAndDmWebPublish() {
-        // 1. 群聊未绑定用户发 /web → 拦截提示先 /bind
+    void groupTaskRequiresBindingAndSupportsBuildPublishAndDmWebPublish() {
+        // 1. 群聊未绑定用户发 /task → 拦截提示先 /bind
         when(channelBindingManager.findChatBinding(any())).thenReturn(null);
         when(channelBindingManager.findActiveIdentityForGroup(any())).thenReturn(null);
         ingressService.handleInbound(ChannelInboundMessageDTO.builder()
@@ -1205,18 +1212,18 @@ class ChannelIngressServiceImplTest {
                 .externalChatId("oc_grp1")
                 .externalGroupId("oc_grp1")
                 .externalUserId("ou_guest")
-                .textContent("/web 做一个咖啡店官网")
+                .textContent("/task 做一个咖啡店官网")
                 .build());
         verify(feishuStrategy).sendTextReply(argThat(r -> r.getText().contains("/bind")));
         verifyNoInteractions(turnService);
 
-        // 2. 群聊已绑定成员发 /web → 在 groupBotUserId 下构建分支，终态引导 /publish 且不下发 /c/{convId}
+        // 2. 群聊已绑定成员发 /task → 在 groupBotUserId 下构建分支，终态引导 /publish 且不下发 /c/{convId}
         clearInvocations(feishuStrategy);
         ChannelUserIdentityPO grpBound = new ChannelUserIdentityPO();
         grpBound.setUserId(18L);
         when(channelBindingManager.findActiveIdentityForGroup(any())).thenReturn(grpBound);
 
-        ConversationDTO grpWebConv = groupConv(807L, AgentModeEnum.WEB_APP, "group:feishu:oc_grp1");
+        ConversationDTO grpWebConv = groupConv(807L, AgentModeEnum.TASK, "group:feishu:oc_grp1");
         when(conversationService.createChannelConversation(any())).thenReturn(grpWebConv);
 
         ingressService.handleInbound(ChannelInboundMessageDTO.builder()
@@ -1228,18 +1235,18 @@ class ChannelIngressServiceImplTest {
                 .externalChatId("oc_grp1")
                 .externalGroupId("oc_grp1")
                 .externalUserId("ou_alice")
-                .textContent("/web 做一个咖啡店官网")
+                .textContent("/task 做一个咖啡店官网")
                 .build());
 
         verify(cacheService).hIncrement(
-                matches("^channel:group:limit:\\d{10}:feishu:oc_grp1$"), eq("web"), eq(1L), eq(Duration.ofHours(2)));
+                matches("^channel:group:limit:\\d{10}:feishu:oc_grp1$"), eq("task"), eq(1L), eq(Duration.ofHours(2)));
         ArgumentCaptor<InternalSubmitTurnParam> grpTurnCaptor = ArgumentCaptor.forClass(InternalSubmitTurnParam.class);
         verify(turnService).submitInternalTurn(grpTurnCaptor.capture());
         assertEquals(GROUP_BOT_USER_ID, grpTurnCaptor.getValue().getUserId());
         verify(feishuStrategy).sendTextReply(argThat(r -> r.getText().contains("已收到")));
 
         grpTurnCaptor.getValue().getCompletionCallback().onComplete(new TurnCompletionResult(
-                807L, 1001L, AgentModeEnum.WEB_APP, TurnStatusEnum.DONE, null,
+                807L, 1001L, AgentModeEnum.TASK, TurnStatusEnum.DONE, null,
                 "已为你构建极简风格咖啡店官网。", 77L, 1, null, null));
 
         ArgumentCaptor<ChannelOutboundReplyDTO> grpReplies = ArgumentCaptor.forClass(ChannelOutboundReplyDTO.class);
@@ -1248,9 +1255,9 @@ class ChannelIngressServiceImplTest {
         assertTrue(grpDoneReply.contains("/publish"));
         assertFalse(grpDoneReply.contains("/c/807"), "群聊建站不应下发会 403 的 /c/{convId}");
 
-        // 3. 群聊已绑定成员发 /publish → 查任务账本中最新的 WEB_APP 任务并发布
+        // 3. 群聊已绑定成员发 /publish → 查任务账本中最新的可发布 TASK 任务并发布
         clearInvocations(feishuStrategy);
-        ChannelTaskPO grpWebTask = taskPo(1, AgentModeEnum.WEB_APP, 807L, "做一个咖啡店官网", ChannelTaskStatusEnum.PREVIEW, 0L);
+        ChannelTaskPO grpWebTask = taskPo(1, AgentModeEnum.TASK, 807L, "做一个咖啡店官网", ChannelTaskStatusEnum.PREVIEW, 0L);
         when(channelTaskManager.listRecentActiveTasks(any(), anyInt())).thenReturn(List.of(grpWebTask));
         when(conversationService.findOwnedConversation(GROUP_BOT_USER_ID, 807L)).thenReturn(grpWebConv);
         SiteDTO grpSite = new SiteDTO();
@@ -1277,7 +1284,7 @@ class ChannelIngressServiceImplTest {
                 r.getText().contains("https://www.epsilon.beauty/sites/900/77/")
                         && !r.getText().contains("/c/807")));
 
-        // 4. DM 已绑定用户 /web 构建 + /publish #1 → 下发公开链接与 /c/808 工作台链接
+        // 4. DM 已绑定用户 /task 构建 + /publish #1 → 下发公开链接与 /c/808 工作台链接
         clearInvocations(feishuStrategy, turnService);
         ChannelUserIdentityPO dmIdentity = new ChannelUserIdentityPO();
         dmIdentity.setUserId(18L);
@@ -1285,7 +1292,7 @@ class ChannelIngressServiceImplTest {
         when(channelBindingManager.findChatBinding(any())).thenReturn(null);
         when(channelTaskManager.listRecentActiveTasks(any(), anyInt())).thenReturn(List.of());
 
-        ConversationDTO dmWebConv = dmConv(808L, 18L, AgentModeEnum.WEB_APP);
+        ConversationDTO dmWebConv = dmConv(808L, 18L, AgentModeEnum.TASK);
         when(conversationService.createChannelConversation(any())).thenReturn(dmWebConv);
 
         ingressService.handleInbound(ChannelInboundMessageDTO.builder()
@@ -1297,7 +1304,7 @@ class ChannelIngressServiceImplTest {
                 .externalChatId("oc_dm1")
                 .externalGroupId("")
                 .externalUserId("ou_alice")
-                .textContent("/web 做一个咖啡店官网")
+                .textContent("/task 做一个咖啡店官网")
                 .build());
 
         ArgumentCaptor<InternalSubmitTurnParam> turnCaptor = ArgumentCaptor.forClass(InternalSubmitTurnParam.class);
@@ -1305,7 +1312,7 @@ class ChannelIngressServiceImplTest {
         verify(feishuStrategy).sendTextReply(argThat(r -> r.getText().contains("已收到")));
 
         turnCaptor.getValue().getCompletionCallback().onComplete(new TurnCompletionResult(
-                808L, 1001L, AgentModeEnum.WEB_APP, TurnStatusEnum.DONE, null,
+                808L, 1001L, AgentModeEnum.TASK, TurnStatusEnum.DONE, null,
                 "已为你构建极简风格咖啡店官网。", 99L, 1, null, null));
 
         ArgumentCaptor<ChannelOutboundReplyDTO> replies = ArgumentCaptor.forClass(ChannelOutboundReplyDTO.class);
@@ -1316,7 +1323,7 @@ class ChannelIngressServiceImplTest {
         assertTrue(finalReply.contains("/publish"));
 
         clearInvocations(feishuStrategy);
-        ChannelTaskPO dmWebTask = taskPo(1, AgentModeEnum.WEB_APP, 808L, "做一个咖啡店官网", ChannelTaskStatusEnum.PREVIEW, 0L);
+        ChannelTaskPO dmWebTask = taskPo(1, AgentModeEnum.TASK, 808L, "做一个咖啡店官网", ChannelTaskStatusEnum.PREVIEW, 0L);
         when(channelTaskManager.listRecentActiveTasks(any(), anyInt())).thenReturn(List.of(dmWebTask));
         when(conversationService.findOwnedConversation(18L, 808L)).thenReturn(dmWebConv);
         SiteDTO dmSite = new SiteDTO();
@@ -1504,7 +1511,7 @@ class ChannelIngressServiceImplTest {
         assertEquals("ready", readyRes.pptStageInTurn());
 
         TurnCompletionResult webRes = TurnServiceImpl.extractCompletionResult(
-                1L, 5L, AgentModeEnum.WEB_APP, TurnStatusEnum.DONE, null,
+                1L, 5L, AgentModeEnum.TASK, TurnStatusEnum.DONE, null,
                 List.of(Map.of(
                         "type", "artifact",
                         "artifactId", 99L,
@@ -1515,6 +1522,19 @@ class ChannelIngressServiceImplTest {
                         "meta", Map.of("siteId", 55L))));
         assertEquals(55L, webRes.builtSiteIdInTurn());
         assertEquals(2, webRes.builtSiteVersionInTurn());
+
+        TurnCompletionResult fileRes = TurnServiceImpl.extractCompletionResult(
+                1L, 6L, AgentModeEnum.TASK, TurnStatusEnum.DONE, null,
+                List.of(Map.of(
+                        "type", "artifact",
+                        "artifactId", 188L,
+                        "kind", "workspace_file",
+                        "status", "ready",
+                        "title", "chart.png",
+                        "meta", Map.of("filename", "chart.png", "contentType", "image/png", "sizeBytes", 2048L))));
+        assertEquals(1, fileRes.publishedWorkspaceFilesInTurn().size());
+        assertEquals(188L, fileRes.publishedWorkspaceFilesInTurn().get(0).artifactId());
+        assertEquals("chart.png", fileRes.publishedWorkspaceFilesInTurn().get(0).filename());
 
         // 4. TurnPersistenceManager 自动标题不被 [发言人: ...] 前缀污染
         assertEquals("帮我做一份季度复盘",
@@ -1534,6 +1554,7 @@ class ChannelIngressServiceImplTest {
 
         when(modeRegistry.requireHandler(AgentModeEnum.CHAT)).thenReturn(chatHandler);
         when(modelFactory.hasSlot(com.mcc.webagent.common.enums.ModelSlotEnum.CHAT)).thenReturn(true);
+        when(modelFactory.resolveEffectiveSlot(any())).thenCallRealMethod();
         when(modelFactory.getModelName(com.mcc.webagent.common.enums.ModelSlotEnum.CHAT)).thenReturn("qwen-plus");
 
         ConversationDTO conv = groupConv(999L, AgentModeEnum.CHAT, "group:feishu:oc_1");
@@ -1571,6 +1592,7 @@ class ChannelIngressServiceImplTest {
                 conversationService,
                 mock(com.mcc.webagent.service.SiteService.class),
                 modeRegistry,
+                mock(com.mcc.webagent.agent.mode.HarnessAgentExecutor.class),
                 modelFactory,
                 turnEventService,
                 persistenceManager,
@@ -1695,7 +1717,7 @@ class ChannelIngressServiceImplTest {
 
         // 1. 关键阶段进度：PPT 任务处于 IMAGES 阶段展示「配图生成中」，WEB_APP 任务沿用 latest_summary
         ChannelTaskPO runningPpt = taskPo(1, AgentModeEnum.PPT, 801L, "春季发布会", ChannelTaskStatusEnum.RUNNING, 0L);
-        ChannelTaskPO runningWeb = taskPo(2, AgentModeEnum.WEB_APP, 802L, "咖啡报名页", ChannelTaskStatusEnum.RUNNING, 0L);
+        ChannelTaskPO runningWeb = taskPo(2, AgentModeEnum.TASK, 802L, "咖啡报名页", ChannelTaskStatusEnum.RUNNING, 0L);
         runningWeb.setLatestSummary("正在后台构建网页应用…");
         when(channelTaskManager.listRecentActiveTasks(any(), anyInt())).thenReturn(List.of(runningPpt, runningWeb));
 
@@ -1798,11 +1820,12 @@ class ChannelIngressServiceImplTest {
         AgentStateManager localAgentState = mock(AgentStateManager.class);
         java.util.concurrent.ExecutorService manualExecutor = mock(java.util.concurrent.ExecutorService.class);
 
-        when(modeRegistry.requireHandler(AgentModeEnum.WEB_APP)).thenReturn(webHandler);
+        when(modeRegistry.requireHandler(AgentModeEnum.TASK)).thenReturn(webHandler);
         when(localModelFactory.hasSlot(com.mcc.webagent.common.enums.ModelSlotEnum.CHAT)).thenReturn(true);
+        when(localModelFactory.resolveEffectiveSlot(any())).thenCallRealMethod();
         when(localModelFactory.getModelName(com.mcc.webagent.common.enums.ModelSlotEnum.CHAT)).thenReturn("qwen-plus");
 
-        ConversationDTO conv = dmConv(950L, 18L, AgentModeEnum.WEB_APP);
+        ConversationDTO conv = dmConv(950L, 18L, AgentModeEnum.TASK);
         when(conversationService.findOwnedConversation(18L, 950L)).thenReturn(conv);
         SiteDTO site = new SiteDTO();
         site.setId(66L);
@@ -1813,7 +1836,7 @@ class ChannelIngressServiceImplTest {
         turnPO.setConversationId(950L);
         turnPO.setUserId(18L);
         turnPO.setStatus(TurnStatusEnum.RUNNING.getCode());
-        when(localPersistence.insertRunningTurn(eq(950L), eq(18L), eq(AgentModeEnum.WEB_APP), anyString(), anyInt()))
+        when(localPersistence.insertRunningTurn(eq(950L), eq(18L), eq(AgentModeEnum.TASK), anyString(), anyInt()))
                 .thenReturn(turnPO);
         when(localPersistence.findOwnedTurnById(18L, 6001L)).thenReturn(turnPO);
         when(localTurnEventService.publish(eq(6001L), any(), any())).thenReturn(1);
@@ -1827,7 +1850,8 @@ class ChannelIngressServiceImplTest {
         java.util.concurrent.atomic.AtomicBoolean handleInterrupted = new java.util.concurrent.atomic.AtomicBoolean(false);
 
         TurnServiceImpl localTurnService = new TurnServiceImpl(
-                properties, conversationService, siteService, modeRegistry, localModelFactory,
+                properties, conversationService, siteService, modeRegistry,
+                mock(com.mcc.webagent.agent.mode.HarnessAgentExecutor.class), localModelFactory,
                 localTurnEventService, localPersistence, localAgentState, null, manualExecutor);
 
         doAnswer(inv -> {
@@ -1893,13 +1917,11 @@ class ChannelIngressServiceImplTest {
                 .thenReturn(List.of(evContinue));
 
         doReturn(ChannelRouteDecision.directChat("刚才让你改的第 7 页弄得怎么样了？"))
-                .when(channelRouter).route(
-                        eq("刚才让你改的第 7 页弄得怎么样了？"),
-                        eq(ChannelChatScopeEnum.DM),
-                        eq(true),
-                        anyList(),
-                        anyList(),
-                        eq(List.of(evContinue)));
+                .when(channelRouter).route(argThat(p ->
+                        "刚才让你改的第 7 页弄得怎么样了？".equals(p.getRawText())
+                                && p.getScope() == ChannelChatScopeEnum.DM
+                                && p.isAllowLlmRouter()
+                                && List.of(evContinue).equals(p.getRecentEvents())));
 
         ingressService.handleInbound(ChannelInboundMessageDTO.builder()
                 .channelType(ChannelTypeEnum.FEISHU)
@@ -1922,5 +1944,68 @@ class ChannelIngressServiceImplTest {
         assertTrue(prefix.contains("#1(PPT) 收到指令[AliceDM]：收到指令：把第 7 页配图重新生成"));
         assertNotNull(trunkCaptor.getValue().getChannelWindow(), "IM 主干 Chat 必须透传当前窗口以便 L2 inspect_channel_task 做隔离校验");
         assertEquals("feishu", trunkCaptor.getValue().getChannelWindow().getChannelType());
+    }
+
+    @Test
+    void dmInboundAttachmentUploadsToMinioAndBindsToTaskTurnWhileUnboundGroupFileIsRejected() {
+        // 1. 私聊已绑定用户发送 CSV 文件 → 下载入库 MinIO 并传入 Task 分支 attachmentIds
+        ChannelUserIdentityPO dmIdentity = new ChannelUserIdentityPO();
+        dmIdentity.setUserId(18L);
+        when(channelBindingManager.findActiveIdentity(any())).thenReturn(dmIdentity);
+        when(channelBindingManager.findChatBinding(any())).thenReturn(null);
+
+        byte[] csvBytes = "month,revenue\nJan,120\n".getBytes(StandardCharsets.UTF_8);
+        when(feishuStrategy.downloadInboundAttachment(any())).thenReturn(csvBytes);
+        when(artifactService.uploadAttachmentBytes(eq(18L), isNull(), eq("sales.csv"), eq("text/csv"), eq(csvBytes)))
+                .thenReturn(new ArtifactUploadVO(901L, "sales.csv", "text/csv", (long) csvBytes.length, "ready"));
+
+        ConversationDTO taskConv = dmConv(920L, 18L, AgentModeEnum.TASK);
+        when(conversationService.createChannelConversation(any())).thenReturn(taskConv);
+
+        ChannelInboundAttachmentDTO att = ChannelInboundAttachmentDTO.builder()
+                .filename("sales.csv")
+                .contentType("text/csv")
+                .resourceLocator("file_key_1")
+                .resourceType("file")
+                .sizeBytes((long) csvBytes.length)
+                .build();
+
+        ingressService.handleInbound(ChannelInboundMessageDTO.builder()
+                .channelType(ChannelTypeEnum.FEISHU)
+                .appId("cli_fs_1")
+                .chatScope(ChannelChatScopeEnum.DM)
+                .eventId("evt_dm_file_1")
+                .messageId("om_file_1")
+                .externalChatId("oc_dm1")
+                .externalUserId("ou_alice")
+                .textContent("/task 分析营收并画图")
+                .attachments(List.of(att))
+                .build());
+
+        ArgumentCaptor<InternalSubmitTurnParam> captor = ArgumentCaptor.forClass(InternalSubmitTurnParam.class);
+        verify(turnService).submitInternalTurn(captor.capture());
+        assertEquals(List.of(901L), captor.getValue().getAttachmentIds());
+        assertEquals(920L, captor.getValue().getConversationId());
+
+        // 2. 群聊未绑定用户发送文件 → 拦截并引导 /bind，不下载不建任务
+        clearInvocations(feishuStrategy, turnService, artifactService);
+        when(channelBindingManager.findActiveIdentityForGroup(any())).thenReturn(null);
+
+        ingressService.handleInbound(ChannelInboundMessageDTO.builder()
+                .channelType(ChannelTypeEnum.FEISHU)
+                .appId("cli_fs_1")
+                .chatScope(ChannelChatScopeEnum.GROUP)
+                .eventId("evt_grp_file_unbound")
+                .messageId("om_file_2")
+                .externalChatId("oc_grp1")
+                .externalGroupId("oc_grp1")
+                .externalUserId("ou_guest")
+                .textContent("帮我分析这个表格")
+                .attachments(List.of(att))
+                .build());
+
+        verify(feishuStrategy).sendTextReply(argThat(r -> r.getText().contains("/bind")));
+        verify(feishuStrategy, never()).downloadInboundAttachment(any());
+        verifyNoInteractions(turnService, artifactService);
     }
 }

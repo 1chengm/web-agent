@@ -25,17 +25,7 @@ describe('Dual-Canvas Visual Selection (WebAppCanvas, CodeViewer, PptCanvas, Com
     fetchMock.mockReset();
     fetchMock.mockImplementation((input) => {
       const url = String(input);
-      if (url.includes('/api/sites/15/files')) {
-        return Promise.resolve(
-          new Response(
-            JSON.stringify({
-              tree: [{ name: 'App.vue', path: 'src/App.vue', type: 'file' }],
-            }),
-            { status: 200, headers: { 'Content-Type': 'application/json' } },
-          ),
-        );
-      }
-      if (url.includes('/api/sites/15/file')) {
+      if (url.includes('/api/sites/15/files/content')) {
         return Promise.resolve(
           new Response(
             JSON.stringify({
@@ -46,7 +36,17 @@ describe('Dual-Canvas Visual Selection (WebAppCanvas, CodeViewer, PptCanvas, Com
           ),
         );
       }
-      if (url.endsWith('/api/ppt/themes')) {
+      if (url.includes('/api/sites/15/files')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              tree: [{ name: 'App.vue', path: 'src/App.vue', type: 'file' }],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+      }
+      if (url.endsWith('/api/ppt-decks/themes')) {
         return Promise.resolve(
           new Response(JSON.stringify({ code: 0, data: [] }), {
             status: 200,

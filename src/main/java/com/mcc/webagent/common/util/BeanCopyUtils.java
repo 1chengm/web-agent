@@ -2,6 +2,8 @@ package com.mcc.webagent.common.util;
 
 import org.springframework.beans.BeanUtils;
 
+import java.beans.PropertyDescriptor;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -55,5 +57,28 @@ public final class BeanCopyUtils {
             }
         }
         return result;
+    }
+
+    /**
+     * 判断指定 JavaBean 是否存在至少一个非 {@code null} 的可读属性（用于局部 patch 更新前防空 SET 子句）。
+     */
+    public static boolean hasNonNullProperty(Object bean) {
+        if (bean == null) {
+            return false;
+        }
+        for (PropertyDescriptor pd : BeanUtils.getPropertyDescriptors(bean.getClass())) {
+            Method readMethod = pd.getReadMethod();
+            if (readMethod == null || "class".equals(pd.getName())) {
+                continue;
+            }
+            try {
+                if (readMethod.invoke(bean) != null) {
+                    return true;
+                }
+            } catch (Exception ignored) {
+                // 忽略不可读属性
+            }
+        }
+        return false;
     }
 }

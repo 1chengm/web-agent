@@ -21,8 +21,23 @@ export interface Conversation {
   updatedAt?: string;
 }
 
+export interface WorkspaceFileArtifact {
+  artifactId: number;
+  title?: string | null;
+  filename: string;
+  sourcePath?: string | null;
+  contentType?: string | null;
+  sizeBytes?: number | null;
+  extension?: string | null;
+  previewMode?: string | null;
+  description?: string | null;
+  previewUrl?: string | null;
+  downloadUrl?: string | null;
+  createdAt?: string | null;
+}
+
 export interface CreateConversationRequest {
-  mode: 'chat' | 'web_app' | 'ppt';
+  mode: 'chat' | 'task' | 'ppt';
   title?: string;
 }
 
@@ -31,7 +46,7 @@ export interface ForkConversationRequest {
 }
 
 export interface PromoteConversationRequest {
-  targetMode: 'web_app' | 'ppt';
+  targetMode: 'task' | 'ppt';
   forkFromMessageId?: number;
 }
 
@@ -45,6 +60,7 @@ export interface ConversationDetailResponse {
   latestArtifact: LatestArtifactDto | null;
   site: SiteInfo | null;
   activeTurn: ActiveTurnSummary | null;
+  workspaceFiles: WorkspaceFileArtifact[];
 }
 
 export interface PagedResult<T> {

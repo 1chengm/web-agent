@@ -12,6 +12,7 @@ import com.mcc.webagent.common.enums.ChannelChatScopeEnum;
 import com.mcc.webagent.common.enums.ChannelTypeEnum;
 import com.mcc.webagent.common.util.JsonUtils;
 import com.mcc.webagent.config.WebAgentProperties;
+import com.mcc.webagent.model.dto.ChannelInboundAttachmentDTO;
 import com.mcc.webagent.model.dto.ChannelInboundMessageDTO;
 import com.mcc.webagent.rpc.http.FeishuBotHttpClient;
 import com.mcc.webagent.service.ChannelIngressService;
@@ -143,11 +144,30 @@ public class FeishuWsGateway extends AbstractChannelWsGateway {
                 ? event.getHeader().getEventId().trim()
                 : msgId;
         String msgType = safe(message.getMessageType());
-        boolean unsupported = !"text".equalsIgnoreCase(msgType);
-        String textContent = unsupported ? ""
-                : (scope == ChannelChatScopeEnum.GROUP
-                        ? stripBotMentions(extractText(message.getContent()), mentions, this.cachedBotOpenId)
-                        : extractText(message.getContent()).trim());
+        java.util.List<ChannelInboundAttachmentDTO> attachments = java.util.List.of();
+        boolean unsupported;
+        String textContent = "";
+
+        if ("text".equalsIgnoreCase(msgType)) {
+            unsupported = false;
+            textContent = scope == ChannelChatScopeEnum.GROUP
+                    ? stripBotMentions(extractText(message.getContent()), mentions, this.cachedBotOpenId)
+                    : extractText(message.getContent()).trim();
+        } else if ("file".equalsIgnoreCase(msgType)) {
+            ChannelInboundAttachmentDTO fileAtt = extractFeishuFileAttachment(message.getContent());
+            unsupported = fileAtt == null;
+            if (fileAtt != null) {
+                attachments = java.util.List.of(fileAtt);
+            }
+        } else if ("image".equalsIgnoreCase(msgType)) {
+            ChannelInboundAttachmentDTO imgAtt = extractFeishuImageAttachment(message.getContent());
+            unsupported = imgAtt == null;
+            if (imgAtt != null) {
+                attachments = java.util.List.of(imgAtt);
+            }
+        } else {
+            unsupported = true;
+        }
 
         dispatchAsync(ChannelInboundMessageDTO.builder()
                 .channelType(ChannelTypeEnum.FEISHU)
@@ -161,8 +181,55 @@ public class FeishuWsGateway extends AbstractChannelWsGateway {
                 .unionId(senderId != null && StringUtils.hasText(senderId.getUnionId()) ? senderId.getUnionId().trim() : null)
                 .textContent(textContent)
                 .unsupportedMessageType(unsupported)
-                .rawMessageType(unsupported ? msgType : "text")
+                .rawMessageType(msgType.isEmpty() ? "text" : msgType)
+                .attachments(attachments)
                 .build());
+    }
+
+    private ChannelInboundAttachmentDTO extractFeishuFileAttachment(String rawContentJson) {
+        if (!StringUtils.hasText(rawContentJson)) {
+            return null;
+        }
+        try {
+            JsonNode root = JsonUtils.readTree(rawContentJson);
+            String fileKey = root != null ? root.path("file_key").asText("").trim() : "";
+            if (fileKey.isEmpty()) {
+                return null;
+            }
+            String fileName = root.path("file_name").asText("").trim();
+            if (fileName.isEmpty()) {
+                fileName = "feishu-file-" + fileKey.substring(0, Math.min(8, fileKey.length()));
+            }
+            return ChannelInboundAttachmentDTO.builder()
+                    .filename(fileName)
+                    .resourceLocator(fileKey)
+                    .resourceType("file")
+                    .build();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private ChannelInboundAttachmentDTO extractFeishuImageAttachment(String rawContentJson) {
+        if (!StringUtils.hasText(rawContentJson)) {
+            return null;
+        }
+        try {
+            JsonNode root = JsonUtils.readTree(rawContentJson);
+            String imageKey = root != null ? root.path("image_key").asText("").trim() : "";
+            if (imageKey.isEmpty()) {
+                return null;
+            }
+            String fileName = "feishu-image-" + imageKey.substring(0, Math.min(8, imageKey.length())) + ".png";
+            return ChannelInboundAttachmentDTO.builder()
+                    .filename(fileName)
+                    .contentType("image/png")
+                    .resourceLocator(imageKey)
+                    .resourceType("image")
+                    .build();
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private String extractText(String rawContentJson) {

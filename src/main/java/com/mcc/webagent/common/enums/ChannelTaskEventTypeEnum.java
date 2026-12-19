@@ -17,6 +17,7 @@ public enum ChannelTaskEventTypeEnum {
     CONTINUED("CONTINUED", "收到指令"),
     OUTLINE_READY("OUTLINE_READY", "大纲就绪"),
     PREVIEW_READY("PREVIEW_READY", "预览就绪"),
+    FILES_READY("FILES_READY", "文件就绪"),
     PPT_READY("PPT_READY", "PPT就绪"),
     PUBLISHED("PUBLISHED", "已发布"),
     STOPPED("STOPPED", "已停止"),

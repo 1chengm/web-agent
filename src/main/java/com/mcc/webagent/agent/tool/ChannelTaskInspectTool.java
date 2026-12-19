@@ -7,6 +7,7 @@ import com.mcc.webagent.common.util.JsonUtils;
 import com.mcc.webagent.manager.ChannelTaskManager;
 import com.mcc.webagent.manager.PptDeckManager;
 import com.mcc.webagent.manager.TurnPersistenceManager;
+import com.mcc.webagent.manager.ArtifactManager;
 import com.mcc.webagent.model.dto.PptBlockDTO;
 import com.mcc.webagent.model.dto.PptOutlineDTO;
 import com.mcc.webagent.model.dto.PptSlideDTO;
@@ -16,6 +17,7 @@ import com.mcc.webagent.model.po.ChannelTaskEventPO;
 import com.mcc.webagent.model.po.ChannelTaskPO;
 import com.mcc.webagent.model.po.ChatMessagePO;
 import com.mcc.webagent.model.po.PptDeckPO;
+import com.mcc.webagent.model.vo.WorkspaceFileArtifactVO;
 import com.mcc.webagent.service.SiteService;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.message.ToolResultBlock;
@@ -63,6 +65,7 @@ public class ChannelTaskInspectTool implements AgentTool {
     private final PptDeckManager pptDeckManager;
     private final SiteService siteService;
     private final TurnPersistenceManager turnPersistenceManager;
+    private final ArtifactManager artifactManager;
 
     @Override
     public String getName() {
@@ -71,7 +74,7 @@ public class ChannelTaskInspectTool implements AgentTool {
 
     @Override
     public String getDescription() {
-        return "只读查看当前 IM 聊天窗口内指定编号（#taskSeq）的 PPT 或网页应用任务实时详情，包括最新阶段、控制面活动轨迹、PPT 各页/配图完成情况（或网站版本状态）以及分支最近修改记录。";
+        return "只读查看当前 IM 聊天窗口内指定编号（#taskSeq）的 PPT 或 Task 任务实时详情，包括最新阶段、控制面活动轨迹、PPT 各页/配图完成情况、网页版本状态、已交付工作区文件清单以及分支最近修改记录。";
     }
 
     @Override
@@ -135,10 +138,14 @@ public class ChannelTaskInspectTool implements AgentTool {
                 if (!pptDetail.isEmpty()) {
                     snapshot.put("pptDetail", pptDetail);
                 }
-            } else if (AgentModeEnum.WEB_APP.matches(task.getMode())) {
+            } else if (AgentModeEnum.TASK.matches(task.getMode())) {
                 Map<String, Object> webDetail = buildWebAppDetail(branchConvId);
                 if (!webDetail.isEmpty()) {
                     snapshot.put("webAppDetail", webDetail);
+                }
+                List<Map<String, Object>> files = buildWorkspaceFilesDetail(branchConvId);
+                if (!files.isEmpty()) {
+                    snapshot.put("workspaceFiles", files);
                 }
             }
 
@@ -241,6 +248,30 @@ public class ChannelTaskInspectTool implements AgentTool {
         detail.put("previewVersion", site.getPreviewVersion());
         detail.put("currentVersion", site.getCurrentVersion());
         return detail;
+    }
+
+    private List<Map<String, Object>> buildWorkspaceFilesDetail(Long branchConvId) {
+        List<WorkspaceFileArtifactVO> files = artifactManager.listWorkspaceFilesByConversationId(branchConvId);
+        if (files.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<Map<String, Object>> list = new ArrayList<>(files.size());
+        for (WorkspaceFileArtifactVO file : files) {
+            Map<String, Object> item = new LinkedHashMap<>(6);
+            item.put("artifactId", file.getArtifactId());
+            item.put("filename", file.getFilename());
+            if (StringUtils.hasText(file.getTitle())) {
+                item.put("title", file.getTitle());
+            }
+            if (file.getSizeBytes() != null) {
+                item.put("sizeBytes", file.getSizeBytes());
+            }
+            if (StringUtils.hasText(file.getPreviewMode())) {
+                item.put("previewMode", file.getPreviewMode());
+            }
+            list.add(item);
+        }
+        return list;
     }
 
     private static Integer parseTaskSeq(Object val) {

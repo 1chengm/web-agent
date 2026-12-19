@@ -18,20 +18,20 @@ describe('Components: ChatStream, VersionCard, WebAppCanvas, CodeViewer (Feature
     setActivePinia(createPinia());
     fetchMock.mockImplementation((input) => {
       const url = String(input);
+      if (url.includes('/api/sites/15/files/content')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ path: 'src/App.vue', content: '<template>ok</template>' }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+      }
       if (url.includes('/api/sites/15/files')) {
         return Promise.resolve(
           new Response(
             JSON.stringify({
               tree: [{ name: 'App.vue', path: 'src/App.vue', type: 'file' }],
             }),
-            { status: 200, headers: { 'Content-Type': 'application/json' } },
-          ),
-        );
-      }
-      if (url.includes('/api/sites/15/file')) {
-        return Promise.resolve(
-          new Response(
-            JSON.stringify({ path: 'src/App.vue', content: '<template>ok</template>' }),
             { status: 200, headers: { 'Content-Type': 'application/json' } },
           ),
         );

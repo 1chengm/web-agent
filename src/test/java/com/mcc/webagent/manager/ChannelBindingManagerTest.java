@@ -3,6 +3,7 @@ package com.mcc.webagent.manager;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.mcc.webagent.common.constant.ChatConstant;
 import com.mcc.webagent.common.enums.ChannelChatScopeEnum;
 import com.mcc.webagent.common.enums.ChannelIdentityScopeEnum;
 import com.mcc.webagent.common.enums.ChannelTypeEnum;
@@ -109,13 +110,10 @@ class ChannelBindingManagerTest {
     @SuppressWarnings("unchecked")
     void shouldSoftDeleteIdentityWithExplicitUpdatedAtAndDeleteDmChatBindingRow() {
         manager.deleteIdentity(55L);
-        ArgumentCaptor<LambdaUpdateWrapper<ChannelUserIdentityPO>> updateCaptor =
-                ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
-        verify(identityMapper).update(isNull(), updateCaptor.capture());
-        String sqlSet = updateCaptor.getValue().getSqlSet();
-        assertNotNull(sqlSet);
-        assertTrue(sqlSet.contains("delete_flag"));
-        assertTrue(sqlSet.contains("updated_at"));
+        ArgumentCaptor<ChannelUserIdentityPO> patchCaptor = ArgumentCaptor.forClass(ChannelUserIdentityPO.class);
+        verify(identityMapper).update(patchCaptor.capture(), any(LambdaUpdateWrapper.class));
+        assertEquals(ChatConstant.DELETE_FLAG_DELETED, patchCaptor.getValue().getDeleteFlag());
+        assertNotNull(patchCaptor.getValue().getUpdatedAt());
 
         manager.deleteDmChatBinding(ChannelChatBindingParam.forDm(
                 ChannelTypeEnum.QQ_BOT.getCode(), "app1", "u_openid_1"));
@@ -153,7 +151,7 @@ class ChannelBindingManagerTest {
                 .build());
         assertEquals(77L, updated.getOwnerUserId());
         assertEquals(200L, updated.getTrunkConversationId());
-        verify(chatBindingMapper).update(isNull(), any(LambdaUpdateWrapper.class));
+        verify(chatBindingMapper).update(any(ChannelConversationBindingPO.class), any(LambdaUpdateWrapper.class));
 
         ConversationDTO groupConv = new ConversationDTO();
         groupConv.setUserId(900L);

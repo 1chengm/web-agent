@@ -5,7 +5,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 /**
- * 站点单个源码文件内容视图对象（对应 {@code GET /api/sites/{siteId}/file}）。
+ * 站点单个源码文件内容视图对象（对应 {@code GET /api/sites/{id}/files/content}）。
  *
  * @author web-agent
  * @since 2026-11-24

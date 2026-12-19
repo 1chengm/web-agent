@@ -58,7 +58,7 @@ public class PptLlmClient {
             String userPrompt,
             AgentEventMapper eventMapper) {
 
-        ModelSlotEnum effectiveSlot = modelFactory.hasSlot(preferredSlot) ? preferredSlot : ModelSlotEnum.CHAT;
+        ModelSlotEnum effectiveSlot = modelFactory.resolveEffectiveSlot(preferredSlot);
         Model model = modelFactory.getModel(effectiveSlot);
 
         List<Msg> messages = List.of(

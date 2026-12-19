@@ -51,7 +51,7 @@ export async function getSiteFile(
   path: string,
 ): Promise<SiteFileContent> {
   const raw = await apiRequest<unknown>(
-    `/api/sites/${siteId}/file?version=${version}&path=${encodeURIComponent(path)}`,
+    `/api/sites/${siteId}/files/content?version=${version}&path=${encodeURIComponent(path)}`,
     { acceptText: true },
   );
   if (typeof raw === 'string') {

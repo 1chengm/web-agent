@@ -17,9 +17,9 @@ public enum AgentModeEnum {
     CHAT("chat", "chat", true),
 
     /**
-     * Vue Web 应用构建工作台模式（启用隔离 Runtime B 沙箱构建器）。
+     * 通用 Task 工作模式（单层隔离 Docker 沙箱：Python/Node/Bash Skill 执行、文件交付与按需 Vue 网页应用构建）。
      */
-    WEB_APP("web_app", "web-app", true),
+    TASK("task", "task", true),
 
     /**
      * PPT 演示文稿生成模式（无沙箱、原生 POI 渲染与前后端同源画布预览）。
@@ -59,14 +59,14 @@ public enum AgentModeEnum {
 
     /**
      * 判断当前模式是否允许单向升级派生至目标模式：
-     * 仅允许从 {@code chat} 升级至 {@code web_app} 或 {@code ppt}；
-     * {@code web_app} 与 {@code ppt} 之间不可互转，亦不可降级回退至 {@code chat}。
+     * 仅允许从 {@code chat} 升级至 {@code task} 或 {@code ppt}；
+     * {@code task} 与 {@code ppt} 之间不可互转，亦不可降级回退至 {@code chat}。
      *
      * @param target 目标交互模式枚举
      * @return 允许升级派生返回 {@code true}
      */
     public boolean canPromoteTo(AgentModeEnum target) {
-        return this == CHAT && (target == WEB_APP || target == PPT);
+        return this == CHAT && (target == TASK || target == PPT);
     }
 
     /**

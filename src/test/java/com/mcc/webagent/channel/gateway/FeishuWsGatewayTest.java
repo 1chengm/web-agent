@@ -103,14 +103,15 @@ class FeishuWsGatewayTest {
     }
 
     @Test
-    void shouldFlagUnsupportedNonTextDmMessage() {
-        P2MessageReceiveV1 imageEvent = buildEvent(
-                "cli_abc", "evt_img", "user", "ou_123", null,
-                "om_890", "oc_p2p1", "p2p", "image",
-                "{\"image_key\":\"img_v3_xxx\"}",
+    void shouldFlagUnsupportedNonTextDmMessageAndParseFileOrImageAttachments() {
+        // 1. 不支持的音频消息仍标记 unsupportedMessageType=true
+        P2MessageReceiveV1 audioEvent = buildEvent(
+                "cli_abc", "evt_audio", "user", "ou_123", null,
+                "om_890", "oc_p2p1", "p2p", "audio",
+                "{\"file_key\":\"audio_v3_xxx\"}",
                 null);
 
-        gateway.handleReceiveEvent(imageEvent);
+        gateway.handleReceiveEvent(audioEvent);
 
         ArgumentCaptor<ChannelInboundMessageDTO> captor = ArgumentCaptor.forClass(ChannelInboundMessageDTO.class);
         verify(ingressService).handleInbound(captor.capture());
@@ -119,6 +120,39 @@ class FeishuWsGatewayTest {
         assertTrue(dto.isUnsupportedMessageType());
         assertEquals("ou_123", dto.resolveBindingChatId());
         assertEquals("oc_p2p1", dto.getExternalChatId());
+
+        // 2. 图片与文件消息解析为 InboundAttachment，unsupportedMessageType=false
+        clearInvocations(ingressService);
+        P2MessageReceiveV1 imageEvent = buildEvent(
+                "cli_abc", "evt_img", "user", "ou_123", null,
+                "om_891", "oc_p2p1", "p2p", "image",
+                "{\"image_key\":\"img_v3_xxx\"}",
+                null);
+        gateway.handleReceiveEvent(imageEvent);
+
+        ArgumentCaptor<ChannelInboundMessageDTO> imgCaptor = ArgumentCaptor.forClass(ChannelInboundMessageDTO.class);
+        verify(ingressService).handleInbound(imgCaptor.capture());
+        ChannelInboundMessageDTO imgDto = imgCaptor.getValue();
+        assertFalse(imgDto.isUnsupportedMessageType());
+        assertEquals(1, imgDto.getAttachments().size());
+        assertEquals("img_v3_xxx", imgDto.getAttachments().get(0).getResourceLocator());
+        assertEquals("image", imgDto.getAttachments().get(0).getResourceType());
+
+        clearInvocations(ingressService);
+        P2MessageReceiveV1 fileEvent = buildEvent(
+                "cli_abc", "evt_file", "user", "ou_123", null,
+                "om_892", "oc_p2p1", "p2p", "file",
+                "{\"file_key\":\"file_v3_abc\",\"file_name\":\"report.csv\"}",
+                null);
+        gateway.handleReceiveEvent(fileEvent);
+
+        ArgumentCaptor<ChannelInboundMessageDTO> fileCaptor = ArgumentCaptor.forClass(ChannelInboundMessageDTO.class);
+        verify(ingressService).handleInbound(fileCaptor.capture());
+        ChannelInboundMessageDTO fileDto = fileCaptor.getValue();
+        assertFalse(fileDto.isUnsupportedMessageType());
+        assertEquals("report.csv", fileDto.getAttachments().get(0).getFilename());
+        assertEquals("file_v3_abc", fileDto.getAttachments().get(0).getResourceLocator());
+        assertEquals("file", fileDto.getAttachments().get(0).getResourceType());
     }
 
     @Test

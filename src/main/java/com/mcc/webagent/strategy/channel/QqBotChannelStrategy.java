@@ -2,6 +2,7 @@ package com.mcc.webagent.strategy.channel;
 
 import com.mcc.webagent.common.enums.ChannelTypeEnum;
 import com.mcc.webagent.model.dto.ChannelOutboundReplyDTO;
+import com.mcc.webagent.model.param.ChannelAttachmentDownloadParam;
 import com.mcc.webagent.model.param.ChannelFileReplyParam;
 import com.mcc.webagent.model.param.QqSendMessageParam;
 import com.mcc.webagent.model.param.QqUploadMediaParam;
@@ -54,5 +55,11 @@ public class QqBotChannelStrategy implements ChannelAdapterStrategy {
                 .publicSignedUrl(param.getPublicSignedUrl())
                 .fileType(4)
                 .build());
+    }
+
+    @Override
+    public byte[] downloadInboundAttachment(ChannelAttachmentDownloadParam param) {
+        return qqBotHttpClient.downloadAttachmentBytes(
+                param.getAttachment().getResourceLocator(), param.getMaxBytes());
     }
 }

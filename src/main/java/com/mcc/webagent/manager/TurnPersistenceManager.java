@@ -2,6 +2,7 @@ package com.mcc.webagent.manager;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.mcc.webagent.common.constant.ChatConstant;
 import com.mcc.webagent.common.enums.AgentModeEnum;
 import com.mcc.webagent.common.enums.ArtifactKindEnum;
@@ -10,25 +11,20 @@ import com.mcc.webagent.common.enums.EventSourceEnum;
 import com.mcc.webagent.common.enums.FinishReasonEnum;
 import com.mcc.webagent.common.enums.MessageBlockTypeEnum;
 import com.mcc.webagent.common.enums.MessageRoleEnum;
-import com.mcc.webagent.common.enums.PptDeckStatusEnum;
-import com.mcc.webagent.common.enums.PptSlideStatusEnum;
 import com.mcc.webagent.common.enums.ToolCallStatusEnum;
 import com.mcc.webagent.common.enums.TurnStatusEnum;
 import com.mcc.webagent.common.exception.BusinessException;
-import com.mcc.webagent.mapper.ArtifactMapper;
 import com.mcc.webagent.mapper.ChatConversationMapper;
 import com.mcc.webagent.mapper.ChatMessageMapper;
 import com.mcc.webagent.mapper.ChatTurnMapper;
-import com.mcc.webagent.mapper.PptDeckMapper;
 import com.mcc.webagent.mapper.ToolCallLogMapper;
 import com.mcc.webagent.model.dto.ConversationDTO;
-import com.mcc.webagent.model.dto.PptSlideDTO;
+import com.mcc.webagent.model.param.ArtifactUpdateParam;
 import com.mcc.webagent.model.param.MessageDeltaQueryParam;
 import com.mcc.webagent.model.po.ArtifactPO;
 import com.mcc.webagent.model.po.ChatConversationPO;
 import com.mcc.webagent.model.po.ChatMessagePO;
 import com.mcc.webagent.model.po.ChatTurnPO;
-import com.mcc.webagent.model.po.PptDeckPO;
 import com.mcc.webagent.model.po.ToolCallLogPO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -37,6 +33,8 @@ import org.springframework.context.event.EventListener;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Component;
+import org.springframework.util.CollectionUtils;
+import org.springframework.util.StringUtils;
 
 import java.time.OffsetDateTime;
 import java.util.Collections;
@@ -66,82 +64,45 @@ public class TurnPersistenceManager {
     private final ChatTurnMapper turnMapper;
     private final ChatMessageMapper messageMapper;
     private final ToolCallLogMapper toolCallLogMapper;
-    private final ArtifactMapper artifactMapper;
-    private final PptDeckMapper pptDeckMapper;
+    private final ArtifactManager artifactManager;
+    private final PptDeckManager pptDeckManager;
+    private final ChannelTaskManager channelTaskManager;
 
     /**
      * 应用就绪后将进程重启前残留的 RUNNING 轮次标记为 ERROR，
-     * 并同步将孤儿 {@code ppt_deck.status = 'RUNNING'} 按进度收敛为 {@code PAUSED} / {@code OUTLINE_DRAFT} / {@code FAILED}。
+     * 并分别委托 {@link PptDeckManager} 与 {@link ChannelTaskManager} 完成各自领域的孤儿任务自愈。
      */
     @EventListener(ApplicationReadyEvent.class)
     public void reconcileOrphanTurns() {
         try {
-            int updated = turnMapper.update(null, new LambdaUpdateWrapper<ChatTurnPO>()
-                    .eq(ChatTurnPO::getStatus, TurnStatusEnum.RUNNING.getCode())
-                    .set(ChatTurnPO::getStatus, TurnStatusEnum.ERROR.getCode())
-                    .set(ChatTurnPO::getErrorCode, RESTART_ERROR_CODE)
-                    .set(ChatTurnPO::getFinishedAt, OffsetDateTime.now()));
+            ChatTurnPO patch = new ChatTurnPO();
+            patch.setStatus(TurnStatusEnum.ERROR.getCode());
+            patch.setErrorCode(RESTART_ERROR_CODE);
+            patch.setFinishedAt(OffsetDateTime.now());
+            int updated = turnMapper.update(patch, Wrappers.<ChatTurnPO>lambdaUpdate()
+                    .eq(ChatTurnPO::getStatus, TurnStatusEnum.RUNNING.getCode()));
             if (updated > 0) {
                 log.warn("已将 {} 个因进程重启而中断的轮次收敛为 ERROR", updated);
             }
         } catch (Exception e) {
             log.warn("启动自愈清理孤儿轮次失败：{}", e.getMessage());
         }
-        reconcileOrphanPptDecks();
-    }
-
-    private void reconcileOrphanPptDecks() {
-        if (pptDeckMapper == null) {
-            return;
-        }
         try {
-            List<PptDeckPO> runningDecks = pptDeckMapper.selectList(
-                    new LambdaQueryWrapper<PptDeckPO>()
-                            .eq(PptDeckPO::getStatus, PptDeckStatusEnum.RUNNING.getCode()));
-            if (runningDecks == null || runningDecks.isEmpty()) {
-                return;
+            int pptFixed = pptDeckManager.reconcileOrphanRunningDecks(RESTART_ERROR_CODE);
+            if (pptFixed > 0) {
+                log.warn("已将 {} 个因进程重启滞留 RUNNING 的 ppt_deck 完成状态自愈", pptFixed);
             }
-            OffsetDateTime now = OffsetDateTime.now();
-            for (PptDeckPO deck : runningDecks) {
-                boolean hasGeneratedSlides = hasGeneratedSlides(deck.getSlidesJson());
-                boolean hasOutline = deck.getOutlineJson() != null
-                        && deck.getOutlineJson().getSlides() != null
-                        && !deck.getOutlineJson().getSlides().isEmpty();
-
-                PptDeckStatusEnum nextStatus;
-                String nextError = null;
-                if (hasGeneratedSlides) {
-                    nextStatus = PptDeckStatusEnum.PAUSED;
-                } else if (hasOutline) {
-                    nextStatus = PptDeckStatusEnum.OUTLINE_DRAFT;
-                } else {
-                    nextStatus = PptDeckStatusEnum.FAILED;
-                    nextError = RESTART_ERROR_CODE;
-                }
-                pptDeckMapper.update(null, new LambdaUpdateWrapper<PptDeckPO>()
-                        .eq(PptDeckPO::getId, deck.getId())
-                        .eq(PptDeckPO::getStatus, PptDeckStatusEnum.RUNNING.getCode())
-                        .set(PptDeckPO::getStatus, nextStatus.getCode())
-                        .set(PptDeckPO::getErrorMsg, nextError)
-                        .set(PptDeckPO::getUpdatedAt, now));
-            }
-            log.warn("已将 {} 个因进程重启滞留 RUNNING 的 ppt_deck 完成状态自愈", runningDecks.size());
         } catch (Exception e) {
             log.warn("启动自愈清理孤儿 ppt_deck 失败：{}", e.getMessage());
         }
-    }
-
-    private static boolean hasGeneratedSlides(List<PptSlideDTO> slides) {
-        if (slides == null || slides.isEmpty()) {
-            return false;
-        }
-        for (PptSlideDTO slide : slides) {
-            if (slide != null && (PptSlideStatusEnum.READY.matches(slide.getStatus())
-                    || PptSlideStatusEnum.FALLBACK.matches(slide.getStatus()))) {
-                return true;
+        try {
+            int taskFixed = channelTaskManager.reconcileOrphanRunningTasks();
+            if (taskFixed > 0) {
+                log.warn("已将 {} 个因进程重启滞留 RUNNING 的 channel_task 收敛为 FAILED", taskFixed);
             }
+        } catch (Exception e) {
+            log.warn("启动自愈清理孤儿 channel_task 失败：{}", e.getMessage());
         }
-        return false;
     }
 
     /**
@@ -158,7 +119,7 @@ public class TurnPersistenceManager {
             if (artifactId == null || artifactId <= 0L || bound.contains(artifactId)) {
                 continue;
             }
-            ArtifactPO artifact = artifactMapper.selectById(artifactId);
+            ArtifactPO artifact = artifactManager.findById(artifactId);
             if (artifact == null) {
                 throw BusinessException.notFound("上传附件不存在：" + artifactId);
             }
@@ -173,11 +134,12 @@ public class TurnPersistenceManager {
                 throw BusinessException.forbidden("该附件已绑定其他会话，禁止跨会话引用：" + artifactId);
             }
             if (artifact.getConversationId() == null) {
-                artifactMapper.update(null, new LambdaUpdateWrapper<ArtifactPO>()
-                        .eq(ArtifactPO::getId, artifactId)
-                        .eq(ArtifactPO::getUserId, userId)
-                        .isNull(ArtifactPO::getConversationId)
-                        .set(ArtifactPO::getConversationId, conversationId));
+                artifactManager.update(ArtifactUpdateParam.builder()
+                        .id(artifactId)
+                        .matchUserId(userId)
+                        .matchConversationIdIsNull(true)
+                        .conversationId(conversationId)
+                        .build());
             }
             bound.add(artifactId);
         }
@@ -196,7 +158,7 @@ public class TurnPersistenceManager {
             if (id == null || id <= 0L) {
                 continue;
             }
-            ArtifactPO artifact = artifactMapper.selectById(id);
+            ArtifactPO artifact = artifactManager.findById(id);
             if (artifact == null) {
                 continue;
             }
@@ -280,9 +242,8 @@ public class TurnPersistenceManager {
      * @return 若存在活跃轮次返回 {@code true}
      */
     public boolean hasActiveTurn(Long conversationId) {
-        Long count = turnMapper.selectCount(new LambdaQueryWrapper<ChatTurnPO>()
-                .eq(ChatTurnPO::getConversationId, conversationId)
-                .in(ChatTurnPO::getStatus, TurnStatusEnum.activeStatusCodes()));
+        Long count = turnMapper.selectCount(buildTurnQueryWrapper(
+                conversationId, null, TurnStatusEnum.activeStatusCodes(), null));
         return count != null && count > 0L;
     }
 
@@ -293,12 +254,8 @@ public class TurnPersistenceManager {
         if (conversationId == null || conversationId <= 0L) {
             return null;
         }
-        List<ChatTurnPO> rows = turnMapper.selectList(
-                new LambdaQueryWrapper<ChatTurnPO>()
-                        .eq(ChatTurnPO::getConversationId, conversationId)
-                        .eq(ChatTurnPO::getStatus, TurnStatusEnum.RUNNING.getCode())
-                        .orderByDesc(ChatTurnPO::getId)
-                        .last("LIMIT 1"));
+        List<ChatTurnPO> rows = turnMapper.selectList(buildTurnQueryWrapper(
+                conversationId, TurnStatusEnum.RUNNING.getCode(), null, 1));
         return (rows == null || rows.isEmpty()) ? null : rows.get(0);
     }
 
@@ -393,14 +350,12 @@ public class TurnPersistenceManager {
 
         String updatedTitle = resolveUpdatedTitle(conv.getTitle(), content);
         int nextCount = (conv.getMessageCount() != null ? conv.getMessageCount() : 0) + 1;
-        conversationMapper.update(
-                null,
-                new LambdaUpdateWrapper<ChatConversationPO>()
-                        .eq(ChatConversationPO::getId, conv.getId())
-                        .set(ChatConversationPO::getTitle, updatedTitle)
-                        .set(ChatConversationPO::getLastMessageAt, now)
-                        .set(ChatConversationPO::getMessageCount, nextCount)
-                        .set(ChatConversationPO::getUpdatedAt, now));
+        ChatConversationPO convPatch = new ChatConversationPO();
+        convPatch.setTitle(updatedTitle);
+        convPatch.setLastMessageAt(now);
+        convPatch.setMessageCount(nextCount);
+        convPatch.setUpdatedAt(now);
+        updateConversationById(conv.getId(), convPatch);
         conv.setMessageCount(nextCount);
     }
 
@@ -424,19 +379,17 @@ public class TurnPersistenceManager {
         messageMapper.insert(assistantMsg);
 
         ChatConversationPO latestConv = conversationMapper.selectOne(
-                new LambdaQueryWrapper<ChatConversationPO>()
+                Wrappers.<ChatConversationPO>lambdaQuery()
                         .select(ChatConversationPO::getId, ChatConversationPO::getMessageCount)
                         .eq(ChatConversationPO::getId, conversationId));
         int nextCount = (latestConv != null && latestConv.getMessageCount() != null
                 ? latestConv.getMessageCount()
                 : 0) + 1;
-        conversationMapper.update(
-                null,
-                new LambdaUpdateWrapper<ChatConversationPO>()
-                        .eq(ChatConversationPO::getId, conversationId)
-                        .set(ChatConversationPO::getLastMessageAt, now)
-                        .set(ChatConversationPO::getUpdatedAt, now)
-                        .set(ChatConversationPO::getMessageCount, nextCount));
+        ChatConversationPO convPatch = new ChatConversationPO();
+        convPatch.setLastMessageAt(now);
+        convPatch.setUpdatedAt(now);
+        convPatch.setMessageCount(nextCount);
+        updateConversationById(conversationId, convPatch);
 
         return assistantMsg.getId();
     }
@@ -463,36 +416,28 @@ public class TurnPersistenceManager {
         patch.setAfterContextSize(afterContextSize);
         patch.setFinishedAt(OffsetDateTime.now());
 
-        LambdaUpdateWrapper<ChatTurnPO> wrapper = new LambdaUpdateWrapper<ChatTurnPO>()
-                .eq(ChatTurnPO::getId, turnId);
-        if (errorCode == null) {
-            wrapper.set(ChatTurnPO::getErrorCode, null);
-        }
-        if (afterContextSize == null) {
-            wrapper.set(ChatTurnPO::getAfterContextSize, null);
-        }
-        if (usageDetail == null) {
-            wrapper.set(ChatTurnPO::getUsageDetail, null, com.mcc.webagent.config.PgJsonbTypeHandler.MAPPING);
-        }
+        LambdaUpdateWrapper<ChatTurnPO> wrapper = Wrappers.<ChatTurnPO>lambdaUpdate()
+                .eq(ChatTurnPO::getId, turnId)
+                .set(errorCode == null, ChatTurnPO::getErrorCode, null)
+                .set(afterContextSize == null, ChatTurnPO::getAfterContextSize, null)
+                .set(usageDetail == null, ChatTurnPO::getUsageDetail, null, com.mcc.webagent.config.PgJsonbTypeHandler.MAPPING);
         turnMapper.update(patch, wrapper);
     }
 
     public void updateTurnStopped(Long turnId) {
-        turnMapper.update(
-                null,
-                new LambdaUpdateWrapper<ChatTurnPO>()
-                        .eq(ChatTurnPO::getId, turnId)
-                        .in(ChatTurnPO::getStatus, TurnStatusEnum.activeStatusCodes())
-                        .set(ChatTurnPO::getStatus, TurnStatusEnum.STOPPED.getCode())
-                        .set(ChatTurnPO::getFinishedAt, OffsetDateTime.now()));
+        ChatTurnPO patch = new ChatTurnPO();
+        patch.setStatus(TurnStatusEnum.STOPPED.getCode());
+        patch.setFinishedAt(OffsetDateTime.now());
+        turnMapper.update(patch, Wrappers.<ChatTurnPO>lambdaUpdate()
+                .eq(ChatTurnPO::getId, turnId)
+                .in(ChatTurnPO::getStatus, TurnStatusEnum.activeStatusCodes()));
     }
 
     public void updateLastSeq(Long turnId, int lastSeq) {
-        turnMapper.update(
-                null,
-                new LambdaUpdateWrapper<ChatTurnPO>()
-                        .eq(ChatTurnPO::getId, turnId)
-                        .set(ChatTurnPO::getLastSeq, lastSeq));
+        ChatTurnPO patch = new ChatTurnPO();
+        patch.setLastSeq(lastSeq);
+        turnMapper.update(patch, Wrappers.<ChatTurnPO>lambdaUpdate()
+                .eq(ChatTurnPO::getId, turnId));
     }
 
     public ChatTurnPO findOwnedTurnById(Long userId, Long turnId) {
@@ -517,11 +462,7 @@ public class TurnPersistenceManager {
      */
     public ChatMessagePO findLastUserMessage(Long conversationId) {
         List<ChatMessagePO> rows = messageMapper.selectList(
-                new LambdaQueryWrapper<ChatMessagePO>()
-                        .eq(ChatMessagePO::getConversationId, conversationId)
-                        .eq(ChatMessagePO::getRole, MessageRoleEnum.USER.getCode())
-                        .orderByDesc(ChatMessagePO::getId)
-                        .last("LIMIT 1"));
+                buildMessageQueryWrapper(conversationId, MessageRoleEnum.USER.getCode(), null, null, null, false, 1));
         return rows.isEmpty() ? null : rows.get(0);
     }
 
@@ -534,10 +475,7 @@ public class TurnPersistenceManager {
      */
     public List<ChatMessagePO> listMessagesBefore(Long conversationId, Long beforeMessageId) {
         return messageMapper.selectList(
-                new LambdaQueryWrapper<ChatMessagePO>()
-                        .eq(ChatMessagePO::getConversationId, conversationId)
-                        .lt(ChatMessagePO::getId, beforeMessageId)
-                        .orderByAsc(ChatMessagePO::getId));
+                buildMessageQueryWrapper(conversationId, null, beforeMessageId, null, null, true, null));
     }
 
     /**
@@ -553,10 +491,7 @@ public class TurnPersistenceManager {
         }
         int safeLimit = Math.min(limit, ChatConstant.MAX_MESSAGE_LIMIT);
         List<ChatMessagePO> rows = messageMapper.selectList(
-                new LambdaQueryWrapper<ChatMessagePO>()
-                        .eq(ChatMessagePO::getConversationId, conversationId)
-                        .orderByDesc(ChatMessagePO::getId)
-                        .last("LIMIT " + safeLimit));
+                buildMessageQueryWrapper(conversationId, null, null, null, null, false, safeLimit));
         if (rows == null || rows.isEmpty()) {
             return Collections.emptyList();
         }
@@ -583,11 +518,7 @@ public class TurnPersistenceManager {
         }
         int safeLimit = Math.min(param.getLimit(), ChatConstant.MAX_MESSAGE_LIMIT);
         List<ChatMessagePO> rows = messageMapper.selectList(
-                new LambdaQueryWrapper<ChatMessagePO>()
-                        .eq(ChatMessagePO::getConversationId, param.getConversationId())
-                        .gt(ChatMessagePO::getId, param.getAfterMessageId())
-                        .orderByDesc(ChatMessagePO::getId)
-                        .last("LIMIT " + safeLimit));
+                buildMessageQueryWrapper(param.getConversationId(), null, null, param.getAfterMessageId(), null, false, safeLimit));
         if (rows == null || rows.isEmpty()) {
             return Collections.emptyList();
         }
@@ -607,11 +538,8 @@ public class TurnPersistenceManager {
             return 0L;
         }
         List<ChatMessagePO> rows = messageMapper.selectList(
-                new LambdaQueryWrapper<ChatMessagePO>()
-                        .select(ChatMessagePO::getId)
-                        .eq(ChatMessagePO::getConversationId, conversationId)
-                        .orderByDesc(ChatMessagePO::getId)
-                        .last("LIMIT 1"));
+                buildMessageQueryWrapper(conversationId, null, null, null, null, false, 1)
+                        .select(ChatMessagePO::getId));
         if (rows == null || rows.isEmpty() || rows.get(0) == null || rows.get(0).getId() == null) {
             return 0L;
         }
@@ -638,21 +566,49 @@ public class TurnPersistenceManager {
      * @param fromMessageId 起始删除消息 ID（包含）
      */
     public void rewindMessagesFrom(ConversationDTO conv, Long fromMessageId) {
-        messageMapper.delete(new LambdaQueryWrapper<ChatMessagePO>()
-                .eq(ChatMessagePO::getConversationId, conv.getId())
-                .ge(ChatMessagePO::getId, fromMessageId));
+        messageMapper.delete(buildMessageQueryWrapper(conv.getId(), null, null, null, fromMessageId, null, null));
 
-        Long remainingObj = messageMapper.selectCount(new LambdaQueryWrapper<ChatMessagePO>()
-                .eq(ChatMessagePO::getConversationId, conv.getId()));
+        Long remainingObj = messageMapper.selectCount(
+                buildMessageQueryWrapper(conv.getId(), null, null, null, null, null, null));
         int remaining = remainingObj != null ? remainingObj.intValue() : 0;
-        OffsetDateTime now = OffsetDateTime.now();
-        conversationMapper.update(
-                null,
-                new LambdaUpdateWrapper<ChatConversationPO>()
-                        .eq(ChatConversationPO::getId, conv.getId())
-                        .set(ChatConversationPO::getMessageCount, remaining)
-                        .set(ChatConversationPO::getUpdatedAt, now));
+        ChatConversationPO convPatch = new ChatConversationPO();
+        convPatch.setMessageCount(remaining);
+        convPatch.setUpdatedAt(OffsetDateTime.now());
+        updateConversationById(conv.getId(), convPatch);
         conv.setMessageCount(remaining);
+    }
+
+    private LambdaQueryWrapper<ChatTurnPO> buildTurnQueryWrapper(
+            Long conversationId, String status, List<String> statuses, Integer limit) {
+        return Wrappers.<ChatTurnPO>lambdaQuery()
+                .eq(conversationId != null, ChatTurnPO::getConversationId, conversationId)
+                .eq(StringUtils.hasText(status), ChatTurnPO::getStatus, status)
+                .in(!CollectionUtils.isEmpty(statuses), ChatTurnPO::getStatus, statuses)
+                .orderByDesc(limit != null, ChatTurnPO::getId)
+                .last(limit != null && limit > 0, "LIMIT " + limit);
+    }
+
+    private LambdaQueryWrapper<ChatMessagePO> buildMessageQueryWrapper(
+            Long conversationId,
+            String role,
+            Long ltId,
+            Long gtId,
+            Long geId,
+            Boolean orderByIdAsc,
+            Integer limit) {
+        return Wrappers.<ChatMessagePO>lambdaQuery()
+                .eq(conversationId != null, ChatMessagePO::getConversationId, conversationId)
+                .eq(StringUtils.hasText(role), ChatMessagePO::getRole, role)
+                .lt(ltId != null, ChatMessagePO::getId, ltId)
+                .gt(gtId != null, ChatMessagePO::getId, gtId)
+                .ge(geId != null, ChatMessagePO::getId, geId)
+                .orderBy(orderByIdAsc != null, Boolean.TRUE.equals(orderByIdAsc), ChatMessagePO::getId)
+                .last(limit != null && limit > 0, "LIMIT " + limit);
+    }
+
+    private void updateConversationById(Long conversationId, ChatConversationPO patch) {
+        conversationMapper.update(patch, Wrappers.<ChatConversationPO>lambdaUpdate()
+                .eq(ChatConversationPO::getId, conversationId));
     }
 
     public void saveToolCallLog(

@@ -27,7 +27,7 @@ public final class ChannelReplyTemplates {
                 : "我是 Epsilon AI 助手！直接自然语言对话、做 PPT 或建网页，也可用以下快捷指令：\n";
         return intro
                 + "• /ppt <主题>：快速创建演示文稿（先出大纲，回复「确认」生成完整 .pptx）\n"
-                + "• /web <需求>：构建响应式网页应用预览版\n"
+                + "• /task <需求>：执行脚本/数据分析/Skill 技能交付文件，或按需构建网页应用预览版\n"
                 + "• /tasks：查看当前聊天窗口近期任务与编号（可直接回复 #编号 续改）\n"
                 + "• /publish [#编号]：一键发布网页应用并获取免登公开链接\n"
                 + "• /stop [#编号]：立即停止正在运行中的后台任务\n"
@@ -50,9 +50,9 @@ public final class ChannelReplyTemplates {
             return "已成功切换绑定至 Epsilon 账号「" + displayName + "」。";
         }
         if (scope == ChannelChatScopeEnum.GROUP) {
-            return "已成功绑定 Epsilon 账号「" + displayName + "」，现在可以在群内直接自然语言或使用 /ppt、/web 协同创作！";
+            return "已成功绑定 Epsilon 账号「" + displayName + "」，现在可以在群内直接自然语言或使用 /ppt、/task 协同创作！";
         }
-        return "已成功绑定 Epsilon 账号「" + displayName + "」，现在可以直接对话，或发送 /ppt <主题>、/web <需求>！";
+        return "已成功绑定 Epsilon 账号「" + displayName + "」，现在可以直接对话，或发送 /ppt <主题>、/task <需求>！";
     }
 
     public static String groupUnboundPermissionDenied(
@@ -77,13 +77,13 @@ public final class ChannelReplyTemplates {
 
     public static String heavyTaskAck(ChannelTaskPO task, String modeCode, boolean continuingTask) {
         String seqTag = (task != null && task.getTaskSeq() != null) ? ("任务 #" + task.getTaskSeq()) : "";
-        if (AgentModeEnum.WEB_APP.matches(modeCode)) {
+        if (AgentModeEnum.TASK.matches(modeCode)) {
             if (continuingTask && !seqTag.isEmpty()) {
-                return "已收到，正在继续迭代" + seqTag + "的网页应用，完成后第一时间发给你…";
+                return "已收到，正在继续处理" + seqTag + "，完成后第一时间发给你…";
             }
             return !seqTag.isEmpty()
-                    ? "已收到，已为你开启" + seqTag + "，正在构建网页应用预览版，完成后第一时间发给你…"
-                    : "已收到，正在为你构建网页应用预览版，完成后第一时间发给你…";
+                    ? "已收到，已为你开启" + seqTag + "，正在执行任务，完成后第一时间发给你…"
+                    : "已收到，正在为你执行任务，完成后第一时间发给你…";
         }
         if (continuingTask && !seqTag.isEmpty()) {
             return "已收到，正在继续处理" + seqTag + "的 PPT，完成后第一时间发给你…";
@@ -101,7 +101,7 @@ public final class ChannelReplyTemplates {
                 .append(candidateTasks.get(0).getTaskSeq())
                 .append(" 或 ").append(candidateTasks.get(0).getTaskSeq()).append(" 即可继续）\n");
         for (ChannelTaskPO task : candidateTasks) {
-            String modeLabel = AgentModeEnum.WEB_APP.matches(task.getMode()) ? "网页应用" : "PPT";
+            String modeLabel = AgentModeEnum.TASK.matches(task.getMode()) ? "Task" : "PPT";
             String statusLabel = ChannelTaskStatusEnum.fromCode(task.getStatus())
                     .map(ChannelTaskStatusEnum::getDisplayLabel)
                     .orElse("处理中");
@@ -114,12 +114,12 @@ public final class ChannelReplyTemplates {
     }
 
     public static String bareTaskSeqUsageHint(ChannelTaskPO task) {
-        boolean isWebApp = AgentModeEnum.WEB_APP.matches(task.getMode());
-        String modeLabel = isWebApp ? "网页应用" : "PPT";
+        boolean isTask = AgentModeEnum.TASK.matches(task.getMode());
+        String modeLabel = isTask ? "Task" : "PPT";
         String title = resolveTaskDisplayTitle(task, null, "未命名任务");
-        String hint = isWebApp
-                ? "请在 #" + task.getTaskSeq() + " 后附上修改需求（例如：#" + task.getTaskSeq()
-                        + " 把主按钮改成暖橙色），或发送 /publish #" + task.getTaskSeq() + " 一键发布。"
+        String hint = isTask
+                ? "请在 #" + task.getTaskSeq() + " 后附上修改或追加需求（例如：#" + task.getTaskSeq()
+                        + " 把图表改成柱状图），若已生成网页预览可发送 /publish #" + task.getTaskSeq() + " 一键发布。"
                 : "请在 #" + task.getTaskSeq() + " 后附上修改需求（例如：#" + task.getTaskSeq()
                         + " 换成深蓝科技主题），或回复「确认」生成完整 PPT。";
         return "已定位任务 #" + task.getTaskSeq() + " [" + modeLabel + "] " + title + "。\n" + hint;

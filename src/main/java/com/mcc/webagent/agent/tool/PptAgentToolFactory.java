@@ -28,7 +28,7 @@ import java.util.Map;
 /**
  * PPT 模式受控领域工具工厂：直接构造 4 个实现官方 {@link AgentTool} 接口的标准工具实例
  * （{@code generate_ppt_outline} / {@code generate_ppt_deck} / {@code edit_ppt_slide} / {@code switch_ppt_theme}），
- * 与 {@code BuildAndPreviewSiteTool} 模式完全一致，零反射注解扫描。
+ * 零反射注解扫描。
  *
  * @author web-agent
  * @since 2026-11-28

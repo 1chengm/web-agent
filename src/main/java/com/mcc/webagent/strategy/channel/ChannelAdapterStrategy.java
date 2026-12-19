@@ -2,6 +2,7 @@ package com.mcc.webagent.strategy.channel;
 
 import com.mcc.webagent.common.enums.ChannelTypeEnum;
 import com.mcc.webagent.model.dto.ChannelOutboundReplyDTO;
+import com.mcc.webagent.model.param.ChannelAttachmentDownloadParam;
 import com.mcc.webagent.model.param.ChannelFileReplyParam;
 
 /**
@@ -44,4 +45,11 @@ public interface ChannelAdapterStrategy {
      * @param param 文件交付参数对象
      */
     void sendFileReply(ChannelFileReplyParam param);
+
+    /**
+     * 下载渠道入站消息携带的文件或图片附件字节流（默认不支持，返回 {@code null}）。
+     */
+    default byte[] downloadInboundAttachment(ChannelAttachmentDownloadParam param) {
+        return null;
+    }
 }

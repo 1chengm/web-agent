@@ -72,20 +72,20 @@ class ChannelContextFormatterTest {
 
         ChannelTaskPO webTask = new ChannelTaskPO();
         webTask.setTaskSeq(2);
-        webTask.setMode(AgentModeEnum.WEB_APP.getCode());
+        webTask.setMode(AgentModeEnum.TASK.getCode());
         webTask.setTitle("咖啡活动报名页");
         webTask.setStatus(ChannelTaskStatusEnum.PUBLISHED.getCode());
         webTask.setPublicUrl("https://www.epsilon.beauty/sites/900/15/");
 
         String routerView = ChannelContextFormatter.formatTaskLedgerForRouter(List.of(pptTask, webTask));
         assertTrue(routerView.contains("#1 | PPT | 咖啡品牌发布会 | READY"));
-        assertTrue(routerView.contains("#2 | WEB_APP | 咖啡活动报名页 | PUBLISHED"));
+        assertTrue(routerView.contains("#2 | TASK | 咖啡活动报名页 | PUBLISHED"));
         assertTrue(routerView.contains("https://www.epsilon.beauty/sites/900/15/"));
 
         String userView = ChannelContextFormatter.formatTaskListForUser(List.of(pptTask, webTask));
         assertTrue(userView.contains("/publish #编号 发布"));
         assertTrue(userView.contains("#1 [PPT] 咖啡品牌发布会 · 已完成"));
-        assertTrue(userView.contains("#2 [网页应用] 咖啡活动报名页 · 已发布"));
+        assertTrue(userView.contains("#2 [Task] 咖啡活动报名页 · 已发布"));
         assertTrue(userView.contains("公开链接：https://www.epsilon.beauty/sites/900/15/"));
 
         assertEquals("", ChannelContextFormatter.formatTaskLedgerForRouter(Collections.emptyList()));
@@ -103,7 +103,7 @@ class ChannelContextFormatterTest {
         assertTrue(trunkTasks.startsWith("<recent_channel_tasks>\n"));
         assertTrue(trunkTasks.endsWith("\n</recent_channel_tasks>\n\n"));
         assertTrue(trunkTasks.contains("#1 | PPT | 咖啡品牌发布会 | READY"));
-        assertTrue(trunkTasks.contains("#2 | WEB_APP | 咖啡活动报名页 | PUBLISHED"));
+        assertTrue(trunkTasks.contains("#2 | TASK | 咖啡活动报名页 | PUBLISHED"));
         assertFalse(trunkTasks.contains("已归档旧任务"));
         assertEquals("", ChannelContextFormatter.formatRecentTasksForTrunk(Collections.emptyList()));
         assertEquals("", ChannelContextFormatter.formatRecentTasksForTrunk(List.of(archivedTask)));

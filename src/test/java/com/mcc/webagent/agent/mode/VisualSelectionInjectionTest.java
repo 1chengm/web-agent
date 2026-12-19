@@ -3,8 +3,8 @@ package com.mcc.webagent.agent.mode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.agent.context.TurnExecutionContext;
 import com.mcc.webagent.agent.model.ModelFactory;
-import com.mcc.webagent.agent.tool.BuildAndPreviewSiteTool;
 import com.mcc.webagent.agent.tool.PptAgentToolFactory;
+import com.mcc.webagent.common.constant.AgentPromptConstant;
 import com.mcc.webagent.common.enums.AgentModeEnum;
 import com.mcc.webagent.common.enums.MessageBlockTypeEnum;
 import com.mcc.webagent.common.enums.ModelSlotEnum;
@@ -33,7 +33,6 @@ import com.mcc.webagent.service.TurnEventService;
 import com.mcc.webagent.service.VisualSelectionService;
 import com.mcc.webagent.service.impl.TurnServiceImpl;
 import com.mcc.webagent.service.impl.VisualSelectionServiceImpl;
-import com.mcc.webagent.service.impl.WebBuilderServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -87,7 +86,7 @@ class VisualSelectionInjectionTest {
         agentStateManager = Mockito.mock(AgentStateManager.class);
         turnExecutor = Mockito.mock(ExecutorService.class);
 
-        when(modeRegistry.requireHandler(AgentModeEnum.WEB_APP)).thenReturn(webAppHandler);
+        when(modeRegistry.requireHandler(AgentModeEnum.TASK)).thenReturn(webAppHandler);
         when(webAppHandler.primaryModelSlot()).thenReturn(ModelSlotEnum.CHAT);
         when(modelFactory.hasSlot(ModelSlotEnum.CHAT)).thenReturn(true);
         when(modelFactory.getModelName(ModelSlotEnum.CHAT)).thenReturn("qwen-plus");
@@ -102,6 +101,7 @@ class VisualSelectionInjectionTest {
                 conversationService,
                 siteService,
                 modeRegistry,
+                Mockito.mock(HarnessAgentExecutor.class),
                 modelFactory,
                 turnEventService,
                 persistenceManager,
@@ -116,7 +116,7 @@ class VisualSelectionInjectionTest {
         ConversationDTO conv = new ConversationDTO();
         conv.setId(20L);
         conv.setUserId(1L);
-        conv.setMode("web_app");
+        conv.setMode("task");
         conv.setSessionId("chat-20");
         conv.setTitle("咖啡馆网站");
         when(conversationService.findOwnedConversation(1L, 20L)).thenReturn(conv);
@@ -129,7 +129,7 @@ class VisualSelectionInjectionTest {
         turn1.setId(101L);
         turn1.setConversationId(20L);
         turn1.setUserId(1L);
-        when(persistenceManager.insertRunningTurn(eq(20L), eq(1L), eq(AgentModeEnum.WEB_APP), any(), any()))
+        when(persistenceManager.insertRunningTurn(eq(20L), eq(1L), eq(AgentModeEnum.TASK), any(), any()))
                 .thenReturn(turn1);
         when(turnEventService.publish(eq(101L), eq(SseEventTypeEnum.TURN_START), any())).thenReturn(1);
         when(turnEventService.publish(eq(101L), eq(SseEventTypeEnum.TURN_END), any())).thenReturn(2);
@@ -211,29 +211,30 @@ class VisualSelectionInjectionTest {
         webSel.setTextSnippet("Buy");
 
         String webCtx = selectionContextManager.buildWebElementsContext(1L, 15L, List.of(webSel));
-        WebAppModeHandler realWebHandler = new WebAppModeHandler(
-                Mockito.mock(HarnessAgentExecutor.class),
-                Mockito.mock(BuildAndPreviewSiteTool.class),
-                selectionContextManager);
+        TaskModeHandler realTaskHandler = new TaskModeHandler(
+                new WebAgentProperties(), null, null, null, null, null, selectionContextManager, null);
         TurnExecutionContext webTurnCtx = new TurnExecutionContext(
-                1L, 20L, 101L, "chat-20", AgentModeEnum.WEB_APP, 15L,
+                1L, 20L, 101L, "chat-20", AgentModeEnum.TASK, 15L,
                 "把按钮文字改成立即购买", List.of(), List.of(webSel), null, new AtomicBoolean(false));
-        String webEffective = realWebHandler.buildEffectiveUserPrompt(webTurnCtx, webCtx);
+        String webEffective = realTaskHandler.buildEffectiveUserPrompt(
+                webTurnCtx, webCtx, List.of("/workspace/uploads/sales.csv"));
         assertThat(webEffective)
-                .contains("<selected_elements>")
-                .contains("src/components/PricingCard.vue:1")
-                .endsWith("把按钮文字改成立即购买");
-
-        String builderPrompt = WebBuilderServiceImpl.buildBuilderTaskPrompt("将按钮文案改为立即购买", webCtx);
-        assertThat(builderPrompt)
-                .contains("将按钮文案改为立即购买")
-                .contains("<selected_elements>")
-                .contains("src/components/PricingCard.vue");
-        assertThat(WebBuilderServiceImpl.builderSystemPrompt())
+                .contains("<web_app_edit_rules>")
                 .contains("ownerFilePath")
                 .contains("v-for")
                 .contains("textSnippet")
-                .contains("waSourceTaggerPlugin()");
+                .contains("waSourceTaggerPlugin()")
+                .contains("<selected_elements>")
+                .contains("src/components/PricingCard.vue:1")
+                .contains("<uploaded_files>")
+                .contains("/workspace/uploads/sales.csv")
+                .endsWith("把按钮文字改成立即购买");
+
+        assertThat(AgentPromptConstant.TASK_SYSTEM_PROMPT)
+                .contains("init_web_app")
+                .contains("stage_web_preview")
+                .contains("publish_workspace_files")
+                .doesNotContain("waSourceTaggerPlugin()");
 
         // PPT 块级注入验证
         PptBlockDTO block = new PptBlockDTO();

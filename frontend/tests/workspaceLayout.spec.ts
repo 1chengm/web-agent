@@ -52,7 +52,7 @@ describe('Sidebar, Composer & WorkspaceView Layout (Features #27–#28)', () => 
       },
       {
         id: 2,
-        mode: 'web_app',
+        mode: 'task',
         parentConversationId: 1,
         forkFromMessageId: 10,
         title: '咖啡馆官网',
@@ -94,8 +94,9 @@ describe('Sidebar, Composer & WorkspaceView Layout (Features #27–#28)', () => 
     expect(forkSpy).toHaveBeenCalledWith(1);
     expect(wrapper.emitted('select-conversation')?.[0]).toEqual([99]);
 
-    // Open overflow menu on conv 2 and open delete confirmation dialog
+    // Open overflow menu on conv 2 (task mode) -> Fork is hidden, delete dialog opens cleanly
     await wrapper.find('[data-testid="conv-more-btn-2"]').trigger('click');
+    expect(wrapper.find('[data-testid="menu-fork-conv-btn"]').exists()).toBe(false);
     await wrapper.find('[data-testid="menu-delete-conv-btn"]').trigger('click');
     expect(wrapper.find('[data-testid="delete-conv-dialog"]').text()).toContain('咖啡馆官网');
 
@@ -201,17 +202,18 @@ describe('Sidebar, Composer & WorkspaceView Layout (Features #27–#28)', () => 
     await webSearchBtn.trigger('click');
     expect(turnStore.enableWebSearch).toBe(true);
 
-    // Draft capsules (web_app and PPT are both enabled; deep_research remains upcoming)
-    await wrapper.find('[data-testid="mode-capsule-web_app"]').trigger('click');
-    expect(convStore.selectedDraftMode).toBe('web_app');
+    // Draft capsules (task and PPT are both enabled; deep_research remains upcoming)
+    await wrapper.find('[data-testid="mode-capsule-task"]').trigger('click');
+    expect(convStore.selectedDraftMode).toBe('task');
+    expect(wrapper.find('[data-testid="ppt-upload-btn"]').exists()).toBe(true);
     const pptCapsule = wrapper.find('[data-testid="mode-capsule-ppt"]');
     expect((pptCapsule.element as HTMLButtonElement).disabled).toBe(false);
     await pptCapsule.trigger('click');
     expect(convStore.selectedDraftMode).toBe('ppt');
     expect(wrapper.find('[data-testid="ppt-upload-btn"]').exists()).toBe(true);
-    // Toggle back to web_app for remaining assertions
-    await wrapper.find('[data-testid="mode-capsule-web_app"]').trigger('click');
-    expect(convStore.selectedDraftMode).toBe('web_app');
+    // Toggle back to task for remaining assertions
+    await wrapper.find('[data-testid="mode-capsule-task"]').trigger('click');
+    expect(convStore.selectedDraftMode).toBe('task');
     expect(
       (wrapper.find('[data-testid="mode-capsule-deep_research"]').element as HTMLButtonElement)
         .disabled,
@@ -223,7 +225,7 @@ describe('Sidebar, Composer & WorkspaceView Layout (Features #27–#28)', () => 
     const submitSpy = vi.spyOn(turnStore, 'submitTurn').mockResolvedValue(false);
     vi.spyOn(convStore, 'ensureConversationForSubmit').mockResolvedValue({
       id: 10,
-      mode: 'web_app',
+      mode: 'task',
       parentConversationId: null,
       forkFromMessageId: null,
       title: '你好',
@@ -282,7 +284,7 @@ describe('Sidebar, Composer & WorkspaceView Layout (Features #27–#28)', () => 
 
     convStore.activeConversation = {
       ...convStore.activeConversation,
-      mode: 'web_app',
+      mode: 'task',
     };
     await wrapper.vm.$nextTick();
     expect(wrapper.find('[data-testid="locked-mode-badge"]').exists()).toBe(true);

@@ -27,7 +27,7 @@ describe('usePptStore, PptChartSvg & PptSlideRenderer', () => {
     vi.restoreAllMocks();
   });
 
-  it('ensureThemesLoaded() fetches and caches GET /api/ppt/themes only once', async () => {
+  it('ensureThemesLoaded() fetches and caches GET /api/ppt-decks/themes only once', async () => {
     fetchMock.mockResolvedValueOnce(
       jsonRes(200, {
         code: 0,
@@ -64,7 +64,7 @@ describe('usePptStore, PptChartSvg & PptSlideRenderer', () => {
     const second = await pptStore.ensureThemesLoaded();
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledWith('/api/ppt/themes', expect.any(Object));
+    expect(fetchMock).toHaveBeenCalledWith('/api/ppt-decks/themes', expect.any(Object));
     expect(first).toHaveLength(2);
     expect(second).toHaveLength(2);
     expect(first[0].accentColor).toBe('#B4432B');
@@ -74,7 +74,7 @@ describe('usePptStore, PptChartSvg & PptSlideRenderer', () => {
   it('onArtifactUpdate() handles outline, incremental slide_ready merge, paused, and ready transitions', async () => {
     fetchMock.mockImplementation((input) => {
       const url = String(input);
-      if (url === '/api/ppt/themes') {
+      if (url === '/api/ppt-decks/themes') {
         return Promise.resolve(jsonRes(200, { code: 0, data: [] }));
       }
       if (url === '/api/artifacts/90/content') {

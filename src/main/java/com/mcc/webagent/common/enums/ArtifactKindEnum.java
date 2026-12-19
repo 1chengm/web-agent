@@ -49,6 +49,11 @@ public enum ArtifactKindEnum {
     UPLOAD("upload"),
 
     /**
+     * 通用 Task 沙箱脚本产出的工作区交付文件（图表 / CSV / Excel / PDF / 代码 / 报告等）。
+     */
+    WORKSPACE_FILE("workspace_file"),
+
+    /**
      * 大体积工具输出转存产物。
      */
     TOOL_OFFLOAD("tool_offload");

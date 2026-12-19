@@ -22,13 +22,12 @@ const emit = defineEmits<{
 const segments = computed(() => buildRenderSegments(props.blocks));
 
 function sourceLabel(source: string): string {
-  if (source === 'web-builder') return 'web-builder';
   if (source === 'main') return 'main';
   return source;
 }
 
 function sourceBadgeClass(source: string): string {
-  return source === 'web-builder'
+  return source === 'task'
     ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
     : 'bg-blue-500/15 text-blue-700 dark:text-blue-300';
 }

@@ -34,14 +34,4 @@ public class ChatModeHandler implements AgentModeHandler {
         HarnessRunSpec spec = chatSceneExecutor.buildRunSpec(ctx);
         harnessExecutor.execute(ctx, spec, onHandleReady);
     }
-
-    @Override
-    public void evictStateCache(Long userId, String sessionId) {
-        harnessExecutor.evictStateCache(mode(), userId, sessionId);
-    }
-
-    @Override
-    public void evictStateCache(String agentUserKey, String sessionId) {
-        harnessExecutor.evictStateCache(mode(), agentUserKey, sessionId);
-    }
 }

@@ -15,7 +15,9 @@ import com.mcc.webagent.common.enums.PptStageEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.manager.AgentStateManager;
+import com.mcc.webagent.manager.ArtifactManager;
 import com.mcc.webagent.manager.ObjectStorageManager;
+import com.mcc.webagent.manager.PptDeckManager;
 import com.mcc.webagent.mapper.ArtifactMapper;
 import com.mcc.webagent.mapper.ChatConversationMapper;
 import com.mcc.webagent.mapper.ChatMessageMapper;
@@ -97,17 +99,20 @@ class ConversationServiceImplTest {
         storageManager = Mockito.mock(ObjectStorageManager.class);
         siteService = Mockito.mock(SiteService.class);
         agentStateManager = Mockito.mock(AgentStateManager.class);
+        WebAgentProperties props = new WebAgentProperties();
+        ArtifactManager artifactManager = new ArtifactManager(artifactMapper, storageManager, props);
+        PptDeckManager pptDeckManager = new PptDeckManager(pptDeckMapper, artifactManager, storageManager, props);
         service = new ConversationServiceImpl(
                 conversationMapper,
                 messageMapper,
                 turnMapper,
-                artifactMapper,
                 null,
-                pptDeckMapper,
+                pptDeckManager,
                 siteService,
-                new WebAgentProperties(),
+                props,
                 agentStateManager,
-                storageManager);
+                storageManager,
+                artifactManager);
     }
 
     @Test
@@ -187,22 +192,18 @@ class ConversationServiceImplTest {
             return 1;
         }).when(conversationMapper).insert(any(ChatConversationPO.class));
 
-        SiteDTO createdSite = new SiteDTO();
-        createdSite.setId(77L);
-        when(siteService.createForConversation(eq(1L), eq(88L), any())).thenReturn(createdSite);
-
         PromoteConversationRequest req = new PromoteConversationRequest();
-        req.setTargetMode("web_app");
+        req.setTargetMode("task");
         req.setForkFromMessageId(202L);
 
         ConversationVO vo = service.promoteConversation(1L, 10L, req);
 
         assertThat(vo.getId()).isEqualTo(88L);
-        assertThat(vo.getMode()).isEqualTo("web_app");
-        assertThat(vo.getSiteId()).isEqualTo(77L);
+        assertThat(vo.getMode()).isEqualTo("task");
+        assertThat(vo.getSiteId()).isNull();
         assertThat(vo.getForkFromMessageId()).isEqualTo(202L);
         assertThat(vo.getMessageCount()).isEqualTo(2);
-        assertThat(vo.getTitle()).contains("（应用）");
+        assertThat(vo.getTitle()).contains("（Task）");
 
         verify(messageMapper, times(2)).insert(any(ChatMessagePO.class));
         verify(agentStateManager).cloneState(
@@ -213,10 +214,14 @@ class ConversationServiceImplTest {
                 eq(true),
                 eq(List.of(m1, m2)));
 
-        // 严格禁止 web_app -> ppt、ppt -> web_app、web_app/ppt -> chat
-        ChatConversationPO webAppSrc = buildConversation(60L, 1L, false);
-        webAppSrc.setMode("web_app");
-        when(conversationMapper.selectById(60L)).thenReturn(webAppSrc);
+        // 严格禁止 task -> ppt、ppt -> task、task/ppt -> chat，且 Task 禁用 Fork
+        ChatConversationPO taskSrc = buildConversation(60L, 1L, false);
+        taskSrc.setMode("task");
+        when(conversationMapper.selectById(60L)).thenReturn(taskSrc);
+
+        assertThatThrownBy(() -> service.forkConversation(1L, 60L, new ForkConversationRequest()))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("Task 工作模式暂不支持 Fork");
 
         PromoteConversationRequest badToPpt = new PromoteConversationRequest();
         badToPpt.setTargetMode("ppt");
@@ -234,9 +239,9 @@ class ConversationServiceImplTest {
         pptSrc.setMode("ppt");
         when(conversationMapper.selectById(61L)).thenReturn(pptSrc);
 
-        PromoteConversationRequest badPptToWebApp = new PromoteConversationRequest();
-        badPptToWebApp.setTargetMode("web_app");
-        assertThatThrownBy(() -> service.promoteConversation(1L, 61L, badPptToWebApp))
+        PromoteConversationRequest badPptToTask = new PromoteConversationRequest();
+        badPptToTask.setTargetMode("task");
+        assertThatThrownBy(() -> service.promoteConversation(1L, 61L, badPptToTask))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("仅支持从普通对话升级派生");
     }
@@ -429,7 +434,7 @@ class ConversationServiceImplTest {
     @Test
     void getConversationDetailReturnsActiveTurnWhenRunning() {
         ChatConversationPO conv = buildConversation(50L, 1L, false);
-        conv.setMode("web_app");
+        conv.setMode("task");
         conv.setSessionId("chat-50");
         conv.setTitle("作品集构建");
         when(conversationMapper.selectById(50L)).thenReturn(conv);

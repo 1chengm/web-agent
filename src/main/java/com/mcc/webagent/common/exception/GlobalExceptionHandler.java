@@ -7,6 +7,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -39,6 +40,20 @@ public class GlobalExceptionHandler {
         }
         return ResponseEntity.status(ex.getStatus())
                 .body(Result.fail(ex.getErrorCode(), ex.getMessage()));
+    }
+
+    /**
+     * 处理请求体 Bean Validation（{@code @Valid} / {@code @Validated}）校验失败异常。
+     */
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<Result<Void>> handleMethodArgumentNotValid(MethodArgumentNotValidException ex) {
+        String message = ex.getBindingResult().getFieldErrors().stream()
+                .map(fe -> fe.getDefaultMessage() != null ? fe.getDefaultMessage() : (fe.getField() + " 参数非法"))
+                .findFirst()
+                .orElse("请求参数校验失败");
+        log.warn("请求体参数校验失败: {}", message);
+        return ResponseEntity.status(ErrorCodeEnum.INVALID_PARAM.getHttpStatus())
+                .body(Result.fail(ErrorCodeEnum.INVALID_PARAM, message));
     }
 
     /**

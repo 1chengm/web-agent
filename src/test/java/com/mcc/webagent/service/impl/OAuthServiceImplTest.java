@@ -120,7 +120,7 @@ class OAuthServiceImplTest {
         OAuthProviderExecutor executor = new OAuthProviderExecutor(List.of(githubStrategy));
 
         service = new OAuthServiceImpl(
-                executor, accountManager, identityMapper,
+                executor, accountManager,
                 avatarHttpClient, fileStorageService, jwtUtils, props, cacheService);
     }
 
@@ -316,7 +316,10 @@ class OAuthServiceImplTest {
         UserVO afterUnbind = service.unbind(10L, "github");
         assertThat(afterUnbind.getEmail()).isEqualTo("safe@example.com");
         assertThat(afterUnbind.getOauthBindings()).isEmpty();
-        verify(identityMapper).update(eq(null), any());
+        ArgumentCaptor<UserOAuthIdentityPO> deletePatchCaptor = ArgumentCaptor.forClass(UserOAuthIdentityPO.class);
+        verify(identityMapper).update(deletePatchCaptor.capture(), any());
+        assertThat(deletePatchCaptor.getValue().getDeleteFlag()).isEqualTo((short) 1);
+        assertThat(deletePatchCaptor.getValue().getUpdatedAt()).isNotNull();
     }
 
     @SuppressWarnings("unchecked")

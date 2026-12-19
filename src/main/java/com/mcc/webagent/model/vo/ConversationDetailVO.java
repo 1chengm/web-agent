@@ -4,8 +4,11 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.util.Collections;
+import java.util.List;
+
 /**
- * 会话详情视图对象，聚合会话元数据、最新画布产物及绑定站点信息。
+ * 会话详情视图对象，聚合会话元数据、最新画布产物、绑定站点、工作区交付文件列表及活跃轮次信息。
  *
  * @author web-agent
  * @since 2026-11-24
@@ -15,27 +18,18 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class ConversationDetailVO {
 
-    /**
-     * 会话基础信息。
-     */
     private ConversationVO conversation;
-
-    /**
-     * 最新就绪产物摘要（无产物时为 {@code null}）。
-     */
     private LatestArtifactVO latestArtifact;
-
-    /**
-     * 绑定的站点元数据（{@code chat} 模式下为 {@code null}）。
-     */
     private SiteVO site;
-
-    /**
-     * 当前正在执行中的活跃轮次（空闲时为 {@code null}）。
-     */
     private ActiveTurnVO activeTurn;
+    private List<WorkspaceFileArtifactVO> workspaceFiles;
 
     public ConversationDetailVO(ConversationVO conversation, LatestArtifactVO latestArtifact, SiteVO site) {
-        this(conversation, latestArtifact, site, null);
+        this(conversation, latestArtifact, site, null, Collections.emptyList());
+    }
+
+    public ConversationDetailVO(
+            ConversationVO conversation, LatestArtifactVO latestArtifact, SiteVO site, ActiveTurnVO activeTurn) {
+        this(conversation, latestArtifact, site, activeTurn, Collections.emptyList());
     }
 }

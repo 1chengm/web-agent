@@ -46,7 +46,7 @@ describe('useSiteStore & src/utils/fileTree.ts', () => {
     siteStore.hydrateFromConversation(
       {
         id: 2,
-        mode: 'web_app',
+        mode: 'task',
         parentConversationId: null,
         forkFromMessageId: null,
         title: 'Cafe App',
@@ -132,7 +132,7 @@ describe('useSiteStore & src/utils/fileTree.ts', () => {
           }),
         );
       }
-      if (url.includes('/api/sites/15/file?version=2&path=src%2FApp.vue')) {
+      if (url.includes('/api/sites/15/files/content?version=2&path=src%2FApp.vue')) {
         return Promise.resolve(
           jsonRes(200, { path: 'src/App.vue', content: '<template>Hi</template>' }),
         );

@@ -25,8 +25,11 @@ import io.agentscope.core.tool.Toolkit;
 import io.agentscope.harness.agent.DistributedStore;
 import io.agentscope.harness.agent.HarnessAgent;
 import io.agentscope.harness.agent.IsolationScope;
+import io.agentscope.harness.agent.filesystem.AbstractFilesystem;
+import io.agentscope.harness.agent.filesystem.RoutedSandboxFilesystem;
+import io.agentscope.harness.agent.filesystem.remote.RemoteFilesystem;
+import io.agentscope.harness.agent.filesystem.sandbox.SandboxBackedFilesystem;
 import io.agentscope.harness.agent.filesystem.spec.RemoteFilesystemSpec;
-import io.agentscope.harness.agent.memory.MemoryConfig;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -35,6 +38,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -44,7 +48,7 @@ import java.util.function.Consumer;
 
 /**
  * 基于组合模式的 AgentScope {@link HarnessAgent} 统一运行执行器：
- * 集中托管各模式的双实例缓存（Web/DM 启用个人长期记忆 vs 群聊物理四禁隔离）、
+ * 集中托管各模式缓存实例（按 {@link AgentMemoryPolicy} 隔离记忆策略）、公共 {@link HarnessAgent.Builder} 基座、
  * 跨模式共享用户长期记忆（{@link SharedUserMemoryStore}）、轮次中间件、流式执行、协作式中断以及容器停机销毁。
  *
  * @author mcc
@@ -67,30 +71,46 @@ public class HarnessAgentExecutor {
     private final Map<AgentCacheKey, HarnessAgent> cachedAgents = new ConcurrentHashMap<>(8);
 
     /**
-     * Agent 实例缓存复合键：由 {@link HarnessRunSpec} 自身声明的 {@code (mode, profileKey)} 与记忆开关共同隔离，
+     * Agent 实例缓存复合键：由 {@link HarnessRunSpec} 自身声明的 {@code (mode, profileKey)} 与 {@link AgentMemoryPolicy} 共同隔离，
      * 执行器底层不感知上层渠道业务细节。
-     *
-     * @param mode          交互模式枚举
-     * @param profileKey    运行变体标识（由各策略在 {@link HarnessRunSpec} 中声明，如 {@code default} / {@code web} / {@code im-dm} / {@code im-group}）
-     * @param memoryEnabled 是否启用个人长期记忆
      */
-    public record AgentCacheKey(AgentModeEnum mode, String profileKey, boolean memoryEnabled) {
+    public record AgentCacheKey(AgentModeEnum mode, String profileKey, AgentMemoryPolicy memoryPolicy) {
 
-        public static AgentCacheKey from(HarnessRunSpec spec, boolean memoryEnabled) {
-            return new AgentCacheKey(spec.mode(), spec.profileKey(), memoryEnabled);
+        public static AgentCacheKey from(HarnessRunSpec spec, AgentMemoryPolicy memoryPolicy) {
+            return new AgentCacheKey(spec.mode(), spec.profileKey(), memoryPolicy);
         }
     }
 
     /**
-     * 执行单轮 {@link HarnessAgent} 流式推理、运行时上下文注入与停止中断句柄注册。
+     * 使用缓存的 {@link HarnessAgent} 实例执行单轮流式推理。
      */
     public void execute(
             TurnExecutionContext ctx,
             HarnessRunSpec spec,
             Consumer<TurnExecutionHandle> onHandleReady) {
+        AgentMemoryPolicy memoryPolicy = AgentMemoryPolicy.fromContext(ctx);
+        AgentCacheKey cacheKey = AgentCacheKey.from(spec, memoryPolicy);
+        HarnessAgent agent = cachedAgents.computeIfAbsent(cacheKey, key -> buildAgent(spec, key.memoryPolicy()));
+        executeWithAgent(agent, ctx, spec, onHandleReady);
+    }
 
-        AgentCacheKey cacheKey = AgentCacheKey.from(spec, !ctx.disableLongTermMemory());
-        HarnessAgent agent = getOrCreateAgent(spec, cacheKey);
+    /**
+     * 对任意 {@link HarnessAgent}（缓存实例或单轮短生命周期实例）执行统一流式推理、上下文注入与协作中断，
+     * 直接复用 {@link HarnessRunSpec}，零重复 Param 包装类。
+     */
+    public void executeWithAgent(
+            HarnessAgent agent,
+            TurnExecutionContext ctx,
+            HarnessRunSpec spec,
+            Consumer<TurnExecutionHandle> onHandleReady) {
+
+        String effectiveInput = (spec.effectiveUserInput() != null && !spec.effectiveUserInput().isBlank())
+                ? spec.effectiveUserInput()
+                : ctx.buildPrefixedUserContent();
+        ModelSlotEnum usageSlot = modelFactory.resolveEffectiveSlot(spec.primaryModelSlot());
+        Consumer<RuntimeContext> contextCustomizer = spec.contextCustomizer();
+        Runnable extraInterruptHook = spec.extraInterruptHook();
+
         RuntimeContext runtimeContext = RuntimeContext.builder()
                 .userId(ctx.resolveAgentUserKey())
                 .sessionId(ctx.sessionId())
@@ -99,24 +119,21 @@ public class HarnessAgentExecutor {
         runtimeContext.put(
                 TurnModelOptions.class,
                 new TurnModelOptions(ctx.enableThinking(), ctx.enableWebSearch()));
-        if (spec.contextCustomizer() != null) {
-            spec.contextCustomizer().accept(runtimeContext);
+        if (contextCustomizer != null) {
+            contextCustomizer.accept(runtimeContext);
         }
 
-        String text = (spec.effectiveUserInput() != null && !spec.effectiveUserInput().isBlank())
-                ? spec.effectiveUserInput()
-                : ctx.buildPrefixedUserContent();
         Msg inputMsg = Msg.builder()
                 .role(MsgRole.USER)
-                .textContent(text)
+                .textContent(effectiveInput)
                 .build();
 
         AgentRun<AgentEvent> run = agent.prepareRun(List.of(inputMsg), runtimeContext);
         if (onHandleReady != null) {
             onHandleReady.accept(() -> {
                 ctx.stopRequested().set(true);
-                if (spec.extraInterruptHook() != null) {
-                    spec.extraInterruptHook().run();
+                if (extraInterruptHook != null) {
+                    extraInterruptHook.run();
                 }
                 run.interrupt();
                 agent.interrupt(runtimeContext);
@@ -125,16 +142,51 @@ public class HarnessAgentExecutor {
             });
         }
 
-        ModelSlotEnum usageSlot = resolveEffectiveModelSlot(spec.primaryModelSlot());
         run.stream()
                 .doOnNext(event -> {
                     if (ctx.stopRequested().get()) {
+                        if (extraInterruptHook != null) {
+                            extraInterruptHook.run();
+                        }
                         run.interrupt();
                         return;
                     }
                     ctx.eventMapper().handleAgentEvent(event, EventSourceEnum.MAIN, usageSlot);
                 })
                 .blockLast();
+    }
+
+    /**
+     * 构造统一配置的 {@link HarnessAgent.Builder} 基座（含模型槽位、公共中间件、超时、权限与 {@link AgentMemoryPolicy}），
+     * 供缓存模式与单轮沙箱模式共享，消除重复拼装。
+     */
+    public HarnessAgent.Builder createBaseBuilder(
+            HarnessRunSpec spec, Path workspaceDir, AgentMemoryPolicy memoryPolicy) {
+        String agentId = spec.agentId();
+        HarnessAgent.Builder builder = HarnessAgent.builder()
+                .agentId(agentId)
+                .name(agentId)
+                .workspace(workspaceDir)
+                .model(modelFactory.getModelOrFallback(spec.primaryModelSlot()))
+                .sysPrompt(spec.systemPrompt())
+                .distributedStore(distributedStore)
+                .maxIters(spec.maxIters())
+                .checkRunning(false)
+                .disableWebTools()
+                .disableFilesystemTools()
+                .disableSubagents()
+                .disableDynamicSubagents()
+                .disableDefaultWorkspaceSkills()
+                .permissionContext(PermissionContextState.builder()
+                        .mode(PermissionMode.BYPASS)
+                        .build())
+                .toolExecutionConfig(ExecutionConfig.builder()
+                        .timeout(Duration.ofSeconds(properties.getSandbox().getToolTimeoutSeconds()))
+                        .build())
+                .middleware(new TurnOptionsMiddleware())
+                .middleware(new ToolArgsCaptureMiddleware(EventSourceEnum.MAIN));
+        memoryPolicy.apply(builder, modelFactory, properties.getMemory());
+        return builder;
     }
 
     /**
@@ -147,7 +199,7 @@ public class HarnessAgentExecutor {
     }
 
     /**
-     * 按隔离键 {@code agentUserKey} 同时驱逐指定模式启用记忆与禁用记忆两个缓存位中的状态缓存。
+     * 按隔离键 {@code agentUserKey} 同时驱逐指定模式各记忆策略缓存位中的状态缓存。
      */
     public void evictStateCache(AgentModeEnum mode, String agentUserKey, String sessionId) {
         if (mode == null
@@ -165,20 +217,38 @@ public class HarnessAgentExecutor {
     }
 
     /**
-     * 解析实际生效的主模型槽位：优先使用模式首选槽位，未配置时回退 {@link ModelSlotEnum#CHAT}。
+     * 为沙箱文件系统统一挂载跨模式共享长期记忆路由（{@code MEMORY.md} / {@code memory/}），
+     * 禁用记忆时直接返回原沙箱文件系统，命名空间与 {@link RemoteFilesystemSpec} 严格对齐。
      */
-    public ModelSlotEnum resolveEffectiveModelSlot(ModelSlotEnum preferredSlot) {
-        ModelSlotEnum preferred = preferredSlot != null ? preferredSlot : ModelSlotEnum.CHAT;
-        return modelFactory.hasSlot(preferred) ? preferred : ModelSlotEnum.CHAT;
+    public AbstractFilesystem wrapSandboxWithMemoryRoutes(
+            SandboxBackedFilesystem sandboxFs, String agentId, AgentMemoryPolicy memoryPolicy) {
+        if (!memoryPolicy.isEnabled()) {
+            return sandboxFs;
+        }
+        RemoteFilesystem rootMemoryFs = new RemoteFilesystem(
+                sharedUserMemoryStore,
+                rc -> List.of("agents", agentId, "users", resolveUserSegment(rc), "root"));
+        RemoteFilesystem dailyMemoryFs = new RemoteFilesystem(
+                sharedUserMemoryStore,
+                rc -> List.of("agents", agentId, "users", resolveUserSegment(rc), "memory"));
+        Map<String, AbstractFilesystem> routes = new LinkedHashMap<>(4);
+        routes.put("MEMORY.md", rootMemoryFs);
+        routes.put("memory/", dailyMemoryFs);
+        return new RoutedSandboxFilesystem(sandboxFs, routes);
     }
 
-    private HarnessAgent getOrCreateAgent(HarnessRunSpec spec, AgentCacheKey cacheKey) {
-        return cachedAgents.computeIfAbsent(cacheKey, key -> buildAgent(spec, key.memoryEnabled()));
+    public DistributedStore distributedStore() {
+        return distributedStore;
     }
 
-    HarnessAgent buildAgent(HarnessRunSpec spec, boolean memoryEnabled) {
+    private static String resolveUserSegment(RuntimeContext rc) {
+        String uid = rc != null ? rc.getUserId() : null;
+        return (uid != null && !uid.isBlank()) ? uid.trim() : "anonymous";
+    }
+
+    HarnessAgent buildAgent(HarnessRunSpec spec, AgentMemoryPolicy memoryPolicy) {
         String agentId = spec.agentId();
-        String workspaceDirName = memoryEnabled ? agentId : agentId + NO_MEMORY_WORKSPACE_SUFFIX;
+        String workspaceDirName = memoryPolicy.isEnabled() ? agentId : agentId + NO_MEMORY_WORKSPACE_SUFFIX;
         Path workspaceDir = Path.of(System.getProperty("java.io.tmpdir"), WORKSPACE_ROOT_DIR, workspaceDirName);
         try {
             Files.createDirectories(workspaceDir);
@@ -186,50 +256,11 @@ public class HarnessAgentExecutor {
             throw new IllegalStateException("创建 Agent 工作目录失败", e);
         }
 
-        HarnessAgent.Builder builder = HarnessAgent.builder()
-                .agentId(agentId)
-                .name(agentId)
-                .workspace(workspaceDir)
-                .model(modelFactory.getModel(resolveEffectiveModelSlot(spec.primaryModelSlot())))
-                .sysPrompt(spec.systemPrompt())
-                .distributedStore(distributedStore)
-                .maxIters(spec.maxIters())
-                .checkRunning(false)
+        HarnessAgent.Builder builder = createBaseBuilder(spec, workspaceDir, memoryPolicy)
                 .disableShellTool()
-                .disableWebTools()
-                .disableFilesystemTools()
-                .disableSubagents()
-                .disableDynamicSubagents()
-                .disableDynamicSkills()
-                .disableDefaultWorkspaceSkills()
-                .permissionContext(PermissionContextState.builder()
-                        .mode(PermissionMode.BYPASS)
-                        .build())
-                // web_app 模式的 build_and_preview_site 会同步等待整个沙箱构建，
-                // 默认 PT5M 会把仍在正常执行的构建判为超时，这里放宽到可配置值。
-                .toolExecutionConfig(ExecutionConfig.builder()
-                        .timeout(Duration.ofSeconds(properties.getSandbox().getBuildToolTimeoutSeconds()))
-                        .build())
-                .middleware(new TurnOptionsMiddleware())
-                .middleware(new ToolArgsCaptureMiddleware(EventSourceEnum.MAIN));
-
-        if (memoryEnabled) {
-            MemoryConfig memoryConfig = MemoryConfig.builder()
-                    .model(modelFactory.hasSlot(ModelSlotEnum.MEMORY)
-                            ? modelFactory.getModel(ModelSlotEnum.MEMORY)
-                            : modelFactory.getModel(ModelSlotEnum.CHAT))
-                    .flushTrigger(properties.getMemory().isFlushEnabled()
-                            ? MemoryConfig.FlushTrigger.always()
-                            : MemoryConfig.FlushTrigger.never())
-                    .build();
-            builder.filesystem(new RemoteFilesystemSpec(sharedUserMemoryStore).isolationScope(IsolationScope.USER))
-                    .memory(memoryConfig);
-        } else {
-            // 群聊物理四禁隔离：不挂载 SharedUserMemoryStore，彻底禁用记忆钩子、记忆工具、工作区上下文与本地 Transcript
-            builder.disableMemoryHooks()
-                    .disableMemoryTools()
-                    .disableWorkspaceContext()
-                    .disableTranscript();
+                .disableDynamicSkills();
+        if (memoryPolicy.isEnabled()) {
+            builder.filesystem(new RemoteFilesystemSpec(sharedUserMemoryStore).isolationScope(IsolationScope.USER));
         }
 
         Toolkit toolkit = spec.toolkitSupplier() != null ? spec.toolkitSupplier().get() : null;
@@ -238,9 +269,6 @@ public class HarnessAgentExecutor {
         }
         toolkit.registerAgentTool(new WebFetchAgentTool());
         builder.toolkit(toolkit);
-        if (!properties.getMemory().isCompactionEnabled()) {
-            builder.disableCompaction();
-        }
         return builder.build();
     }
 

@@ -79,6 +79,38 @@ public class QqBotHttpClient {
     }
 
     /**
+     * 下载 QQ 入站消息附件字节流（仅允许公网 HTTPS URL，限制最大体积防止 OOM 与 SSRF）。
+     */
+    public byte[] downloadAttachmentBytes(String rawUrl, long maxBytes) {
+        if (!isPublicHttpsUrl(rawUrl)) {
+            throw BusinessException.badRequest("QQ 附件下载地址非法（仅允许公网 HTTPS）");
+        }
+        try {
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(rawUrl.trim()))
+                    .timeout(REQUEST_TIMEOUT)
+                    .GET()
+                    .build();
+            HttpResponse<byte[]> resp = httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            if (resp.statusCode() < 200 || resp.statusCode() >= 300 || resp.body() == null) {
+                throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "下载 QQ 附件失败（status=" + resp.statusCode() + "）");
+            }
+            if (maxBytes > 0L && resp.body().length > maxBytes) {
+                throw BusinessException.of(ErrorCodeEnum.FILE_SIZE_EXCEEDED, "QQ 附件体积超过上限");
+            }
+            return resp.body();
+        } catch (BusinessException e) {
+            throw e;
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "下载 QQ 附件被中断", ie);
+        } catch (Exception e) {
+            log.warn("下载 QQ 附件异常：url={}, error={}", rawUrl, e.getMessage());
+            throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "下载 QQ 附件失败", e);
+        }
+    }
+
+    /**
      * 获取 QQ 开放平台应用级 {@code access_token}（命中 JVM 内存缓存直接返回，过期则向官方鉴权接口换取）。
      */
     public String getAppAccessToken() {

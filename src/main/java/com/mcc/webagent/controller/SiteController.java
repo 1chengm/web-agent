@@ -51,39 +51,39 @@ public class SiteController {
         return Result.ok(siteService.listSites(UserContextUtils.requireUserId()));
     }
 
-    @GetMapping("/{siteId}")
-    public Result<SiteVO> getSite(@PathVariable Long siteId) {
-        return Result.ok(siteService.getSite(UserContextUtils.requireUserId(), siteId));
+    @GetMapping("/{id}")
+    public Result<SiteVO> getSite(@PathVariable Long id) {
+        return Result.ok(siteService.getSite(UserContextUtils.requireUserId(), id));
     }
 
-    @GetMapping("/{siteId}/versions")
-    public Result<List<DeployVersionVO>> listVersions(@PathVariable Long siteId) {
-        return Result.ok(siteService.listVersions(UserContextUtils.requireUserId(), siteId));
+    @GetMapping("/{id}/versions")
+    public Result<List<DeployVersionVO>> listVersions(@PathVariable Long id) {
+        return Result.ok(siteService.listVersions(UserContextUtils.requireUserId(), id));
     }
 
-    @GetMapping("/{siteId}/files")
+    @GetMapping("/{id}/files")
     public Result<List<FileTreeNodeVO>> listFiles(
-            @PathVariable Long siteId,
+            @PathVariable Long id,
             @RequestParam("version") int version) {
         return Result.ok(siteCodeService.listFiles(
-                new SiteVersionParam(UserContextUtils.requireUserId(), siteId, version)));
+                new SiteVersionParam(UserContextUtils.requireUserId(), id, version)));
     }
 
-    @GetMapping("/{siteId}/file")
+    @GetMapping("/{id}/files/content")
     public Result<SiteFileContentVO> readFile(
-            @PathVariable Long siteId,
+            @PathVariable Long id,
             @RequestParam("version") int version,
             @RequestParam("path") String path) {
         return Result.ok(siteCodeService.readFile(
-                new SiteFileQueryParam(UserContextUtils.requireUserId(), siteId, version, path)));
+                new SiteFileQueryParam(UserContextUtils.requireUserId(), id, version, path)));
     }
 
-    @GetMapping("/{siteId}/download")
+    @GetMapping("/{id}/download")
     public ResponseEntity<byte[]> downloadSourceZip(
-            @PathVariable Long siteId,
+            @PathVariable Long id,
             @RequestParam("version") int version) {
         SourceZipDTO archive = siteCodeService.downloadSourceZip(
-                new SiteVersionParam(UserContextUtils.requireUserId(), siteId, version));
+                new SiteVersionParam(UserContextUtils.requireUserId(), id, version));
         ContentDisposition disposition = ContentDisposition.attachment()
                 .filename(archive.getFilename(), StandardCharsets.UTF_8)
                 .build();
@@ -95,21 +95,21 @@ public class SiteController {
                 .body(archive.getBytes());
     }
 
-    @PostMapping("/{siteId}/publish")
+    @PostMapping("/{id}/publish")
     public Result<PublishResultVO> publish(
-            @PathVariable Long siteId,
+            @PathVariable Long id,
             @RequestBody(required = false) SiteVersionDTO request) {
         Integer version = request != null ? request.getVersion() : null;
         return Result.ok(publishService.publish(
-                new SiteVersionParam(UserContextUtils.requireUserId(), siteId, version)));
+                new SiteVersionParam(UserContextUtils.requireUserId(), id, version)));
     }
 
-    @PostMapping("/{siteId}/rollback")
+    @PostMapping("/{id}/rollback")
     public Result<PublishResultVO> rollback(
-            @PathVariable Long siteId,
+            @PathVariable Long id,
             @RequestBody(required = false) SiteVersionDTO request) {
         Integer version = request != null ? request.getVersion() : null;
         return Result.ok(publishService.rollback(
-                new SiteVersionParam(UserContextUtils.requireUserId(), siteId, version)));
+                new SiteVersionParam(UserContextUtils.requireUserId(), id, version)));
     }
 }

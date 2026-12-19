@@ -67,7 +67,7 @@ public class PptModeHandler implements AgentModeHandler {
                     .append(deckSummary)
                     .append("\n</current_ppt_deck_state>\n\n");
         }
-        if (visualSelectionService != null && ctx.selections() != null && !ctx.selections().isEmpty()) {
+        if (ctx.selections() != null && !ctx.selections().isEmpty()) {
             String selectedBlocks = visualSelectionService.buildPptBlocksContext(
                     ctx.userId(), ctx.conversationId(), ctx.selections());
             if (selectedBlocks != null && !selectedBlocks.isBlank()) {
@@ -93,27 +93,16 @@ public class PptModeHandler implements AgentModeHandler {
                 ctx.eventMapper(),
                 ctx.stopRequested());
         String effectivePrompt = buildEffectiveUserPrompt(ctx);
-        HarnessRunSpec spec = new HarnessRunSpec(
-                mode(),
-                HarnessRunSpec.DEFAULT_PROFILE,
-                primaryModelSlot(),
-                AgentPromptConstant.PPT_SYSTEM_PROMPT,
-                PPT_MAX_ITERS,
-                this::createToolkit,
-                effectivePrompt,
-                runtimeContext -> runtimeContext.put(TurnPptContext.class, pptContext),
-                null);
+        HarnessRunSpec spec = HarnessRunSpec.builder()
+                .mode(mode())
+                .primaryModelSlot(primaryModelSlot())
+                .systemPrompt(AgentPromptConstant.PPT_SYSTEM_PROMPT)
+                .maxIters(PPT_MAX_ITERS)
+                .toolkitSupplier(this::createToolkit)
+                .effectiveUserInput(effectivePrompt)
+                .contextCustomizer(runtimeContext -> runtimeContext.put(TurnPptContext.class, pptContext))
+                .build();
         harnessExecutor.execute(ctx, spec, onHandleReady);
-    }
-
-    @Override
-    public void evictStateCache(Long userId, String sessionId) {
-        harnessExecutor.evictStateCache(mode(), userId, sessionId);
-    }
-
-    @Override
-    public void evictStateCache(String agentUserKey, String sessionId) {
-        harnessExecutor.evictStateCache(mode(), agentUserKey, sessionId);
     }
 
     private Toolkit createToolkit() {

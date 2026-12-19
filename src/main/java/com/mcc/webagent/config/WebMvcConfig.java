@@ -17,6 +17,7 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 public class WebMvcConfig implements WebMvcConfigurer {
 
     private final AuthTokenInterceptor authTokenInterceptor;
+    private final AdminRoleInterceptor adminRoleInterceptor;
 
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
@@ -33,5 +34,9 @@ public class WebMvcConfig implements WebMvcConfigurer {
                         "/api/users/oauth/*/callback",
                         "/api/files/view/**",
                         "/api/artifacts/*/public-download/**");
+
+        registry.addInterceptor(adminRoleInterceptor)
+                .addPathPatterns("/api/admin/**", "/api/skills/**")
+                .excludePathPatterns("/api/skills/available");
     }
 }

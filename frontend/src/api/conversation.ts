@@ -6,6 +6,7 @@ import type {
   CreateConversationRequest,
   ForkConversationRequest,
   PagedResult,
+  WorkspaceFileArtifact,
 } from '@/types/conversation';
 import type { ChatMessage } from '@/types/message';
 import type { LatestArtifactDto, SiteInfo } from '@/types/site';
@@ -17,10 +18,38 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function normalizeMode(rawMode: unknown): AgentMode {
-  if (rawMode === 'web-app' || rawMode === 'web_app') return 'web_app';
+  if (rawMode === 'task') return 'task';
   if (rawMode === 'ppt') return 'ppt';
   if (rawMode === 'deep_research' || rawMode === 'deep-research') return 'deep_research';
   return 'chat';
+}
+
+function normalizeWorkspaceFile(raw: unknown): WorkspaceFileArtifact | null {
+  if (!isRecord(raw)) return null;
+  const artifactId = Number(raw.artifactId ?? raw.id ?? 0);
+  if (!Number.isFinite(artifactId) || artifactId <= 0) return null;
+  const filename =
+    typeof raw.filename === 'string' && raw.filename.trim().length > 0
+      ? raw.filename.trim()
+      : typeof raw.title === 'string' && raw.title.trim().length > 0
+        ? raw.title.trim()
+        : `file-${artifactId}`;
+  return {
+    artifactId,
+    title: typeof raw.title === 'string' ? raw.title : filename,
+    filename,
+    sourcePath: typeof raw.sourcePath === 'string' ? raw.sourcePath : null,
+    contentType: typeof raw.contentType === 'string' ? raw.contentType : null,
+    sizeBytes: raw.sizeBytes != null ? Number(raw.sizeBytes) : null,
+    extension: typeof raw.extension === 'string' ? raw.extension : null,
+    previewMode: typeof raw.previewMode === 'string' ? raw.previewMode : null,
+    description: typeof raw.description === 'string' ? raw.description : null,
+    previewUrl:
+      typeof raw.previewUrl === 'string' ? raw.previewUrl : `/api/artifacts/${artifactId}/raw`,
+    downloadUrl:
+      typeof raw.downloadUrl === 'string' ? raw.downloadUrl : `/api/artifacts/${artifactId}/download`,
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : null,
+  };
 }
 
 function normalizeChannelType(raw: unknown): ChannelType | undefined {
@@ -166,7 +195,11 @@ export async function getConversationDetail(
               : 'RUNNING',
         }
       : null;
-  return { conversation, latestArtifact, site, activeTurn };
+  const rawWorkspaceFiles = Array.isArray(obj.workspaceFiles) ? obj.workspaceFiles : [];
+  const workspaceFiles = rawWorkspaceFiles
+    .map(normalizeWorkspaceFile)
+    .filter((f): f is WorkspaceFileArtifact => f !== null);
+  return { conversation, latestArtifact, site, activeTurn, workspaceFiles };
 }
 
 export async function getConversationMessages(

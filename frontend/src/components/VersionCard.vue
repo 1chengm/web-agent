@@ -4,6 +4,10 @@ import {
   AppWindow,
   ArrowUpRight,
   CheckCircle2,
+  FileCode,
+  FileSpreadsheet,
+  FileText,
+  Image as ImageIcon,
   Loader2,
   PauseCircle,
   Presentation,
@@ -24,6 +28,40 @@ const emit = defineEmits<{
 const isPpt = computed(
   () => props.block.kind === 'ppt' || props.block.kind === 'ppt_file',
 );
+
+const isWorkspaceFile = computed(
+  () => props.block.kind === 'workspace_file',
+);
+
+const fileFilename = computed(() =>
+  typeof props.block.meta?.filename === 'string' && props.block.meta.filename.trim().length > 0
+    ? props.block.meta.filename.trim()
+    : props.block.title || `文件 #${props.block.artifactId}`,
+);
+
+const fileExtBadge = computed(() => {
+  const ext = typeof props.block.meta?.extension === 'string' ? props.block.meta.extension.trim() : '';
+  if (ext) return ext.toUpperCase();
+  const name = fileFilename.value;
+  const idx = name.lastIndexOf('.');
+  return idx > 0 && idx < name.length - 1 ? name.slice(idx + 1).toUpperCase() : null;
+});
+
+const fileSizeText = computed(() => {
+  const bytes = Number(props.block.meta?.sizeBytes ?? 0);
+  if (!Number.isFinite(bytes) || bytes <= 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+});
+
+const workspaceFileIcon = computed(() => {
+  const mode = typeof props.block.meta?.previewMode === 'string' ? props.block.meta.previewMode.toLowerCase() : '';
+  if (mode === 'image' || mode === 'svg') return ImageIcon;
+  if (mode === 'table') return FileSpreadsheet;
+  if (mode === 'code') return FileCode;
+  return FileText;
+});
 
 const pptStage = computed(() =>
   typeof props.block.meta?.stage === 'string' ? props.block.meta.stage : '',
@@ -54,7 +92,7 @@ const isReady = computed(
 );
 
 const isDisabled = computed(() => {
-  if (isPpt.value) {
+  if (isPpt.value || isWorkspaceFile.value) {
     return isFailed.value;
   }
   return isFailed.value || (isGenerating.value && props.block.version == null);
@@ -63,6 +101,7 @@ const isDisabled = computed(() => {
 const isActivePreview = computed(
   () =>
     !isPpt.value &&
+    !isWorkspaceFile.value &&
     props.block.version != null &&
     props.activeVersion != null &&
     props.block.version === props.activeVersion,
@@ -71,6 +110,7 @@ const isActivePreview = computed(
 const isPublished = computed(
   () =>
     !isPpt.value &&
+    !isWorkspaceFile.value &&
     props.block.version != null &&
     props.publishedVersion != null &&
     props.block.version === props.publishedVersion,
@@ -93,7 +133,9 @@ const pptSlideCountBadge = computed(() => {
 const cardTestId = computed(() =>
   isPpt.value
     ? `ppt-artifact-card-${props.block.artifactId || 'draft'}`
-    : `version-card-v${props.block.version ?? 'pending'}`,
+    : isWorkspaceFile.value
+      ? `workspace-file-card-${props.block.artifactId || 'file'}`
+      : `version-card-v${props.block.version ?? 'pending'}`,
 );
 
 function handleClick(): void {
@@ -131,14 +173,17 @@ function handleClick(): void {
               ? 'bg-amber-500/12 text-amber-600 dark:text-amber-400'
               : isPpt
                 ? 'bg-teal-500/12 text-teal-700 dark:text-teal-300'
-                : 'wa-subtle'
+                : isWorkspaceFile
+                  ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                  : 'wa-subtle'
         "
-        :style="!isFailed && !isGenerating && !isPpt ? 'color: var(--wa-text-secondary)' : undefined"
+        :style="!isFailed && !isGenerating && !isPpt && !isWorkspaceFile ? 'color: var(--wa-text-secondary)' : undefined"
       >
         <Loader2 v-if="isGenerating" class="h-4 w-4 animate-spin" aria-hidden="true" />
         <XCircle v-else-if="isFailed" class="h-4 w-4" aria-hidden="true" />
         <PauseCircle v-else-if="isPptPaused" class="h-4 w-4" aria-hidden="true" />
         <Presentation v-else-if="isPpt" class="h-4 w-4" aria-hidden="true" />
+        <component :is="workspaceFileIcon" v-else-if="isWorkspaceFile" class="h-4 w-4" aria-hidden="true" />
         <AppWindow v-else class="h-4 w-4" aria-hidden="true" />
       </div>
 
@@ -151,11 +196,30 @@ function handleClick(): void {
                 ? isPptOutline
                   ? 'PPT 演示文稿大纲'
                   : 'PPT 演示文稿'
-                : 'Web 应用构建产物')
+                : isWorkspaceFile
+                  ? fileFilename
+                  : 'Web 应用构建产物')
             }}
           </span>
 
-          <template v-if="isPpt">
+          <template v-if="isWorkspaceFile">
+            <span
+              v-if="fileExtBadge"
+              class="rounded px-1.5 py-0.5 font-mono text-[10.5px] font-medium wa-subtle"
+              style="color: var(--wa-text-secondary)"
+            >
+              {{ fileExtBadge }}
+            </span>
+            <span
+              v-if="fileSizeText"
+              class="text-[11px]"
+              style="color: var(--wa-text-muted)"
+            >
+              {{ fileSizeText }}
+            </span>
+          </template>
+
+          <template v-else-if="isPpt">
             <span
               v-if="isPptOutline"
               class="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300"
@@ -205,7 +269,11 @@ function handleClick(): void {
         </div>
 
         <p class="mt-0.5 truncate text-xs" style="color: var(--wa-text-muted)">
-          <template v-if="isPpt">
+          <template v-if="isWorkspaceFile">
+            <template v-if="block.meta?.description">{{ block.meta.description }} · 点击在画布中预览或下载</template>
+            <template v-else>{{ fileFilename }} · 点击在右侧画布中预览或下载</template>
+          </template>
+          <template v-else-if="isPpt">
             <template v-if="isPptOutline">点击在右侧大纲编辑器查看、微调并确认生成全部页面</template>
             <template v-else-if="isPptPaused">已保留已完成页面 · 点击打开画布继续生成剩余页面</template>
             <template v-else-if="isGenerating">{{ pptProgressText }}</template>

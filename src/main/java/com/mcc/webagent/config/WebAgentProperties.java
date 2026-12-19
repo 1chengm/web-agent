@@ -24,7 +24,7 @@ public class WebAgentProperties {
     private DashScope dashscope = new DashScope();
 
     /**
-     * 多槽位大模型配置（chat / builder / memory）。
+     * 多槽位大模型配置（chat / task / memory / ppt / router）。
      */
     private Models models = new Models();
 
@@ -62,6 +62,11 @@ public class WebAgentProperties {
      * 跨会话长期记忆开关配置。
      */
     private Memory memory = new Memory();
+
+    /**
+     * PostgreSQL 运行时 Skill 仓库与 Git 导入管理配置。
+     */
+    private Skill skill = new Skill();
 
     /**
      * 对话轮次 SSE 流与输入限长配置。
@@ -222,23 +227,39 @@ public class WebAgentProperties {
      */
     @Data
     public static class Sandbox {
-        private String image = "webagent/builder:node20";
+        private String image = "webagent/task-sandbox:v1";
         private String workspaceRoot = "/workspace";
-        private String network = "";
+        private String network = "none";
         private long cpuCount = 2L;
         private long memorySizeBytes = 3L << 30;
         private int maxIters = 80;
         private int execTimeoutSeconds = 180;
 
         /**
-         * 单次构建工具调用的最长等待时间（秒，默认 20 分钟）。
-         * 覆盖 pnpm install + 多轮文件读写 + pnpm build 的完整耗时。
+         * 单次工具调用的最长等待时间（秒，默认 20 分钟）。
+         * 覆盖长脚本执行、批量文件处理或 Vue 构建校验的完整耗时。
          */
-        private int buildToolTimeoutSeconds = 1200;
+        private int toolTimeoutSeconds = 1200;
         private int maxConcurrentPerUser = 1;
         private int lockWaitSeconds = 180;
         private int lockTtlSeconds = 600;
+        private long maxWorkspaceFileBytes = 20L * 1024 * 1024;
+        private int maxWorkspaceFilesPerTurn = 10;
         private Map<String, String> env = new LinkedHashMap<>(Map.of("CI", "1"));
+    }
+
+    /**
+     * PostgreSQL Skill 仓库、本地投影缓存与 Git 导入配置（前缀 {@code webagent.skill}）。
+     */
+    @Data
+    public static class Skill {
+        private String schemaName = "public";
+        private String skillsTableName = "agentscope_skills";
+        private String resourcesTableName = "agentscope_skill_resources";
+        private String cacheRootDir = "";
+        private String gitCacheRootDir = "";
+        private long routerSummaryTtlSeconds = 60L;
+        private int maxResourceBytes = 1_048_576;
     }
 
     /**
@@ -307,7 +328,7 @@ public class WebAgentProperties {
         private boolean allowUnboundGroupChat = true;
         private int groupHourlyChatLimit = 60;
         private int groupHourlyPptLimit = 5;
-        private int groupHourlyWebLimit = 3;
+        private int groupHourlyTaskLimit = 3;
         private Feishu feishu = new Feishu();
         private QqBot qqBot = new QqBot();
         private Router router = new Router();

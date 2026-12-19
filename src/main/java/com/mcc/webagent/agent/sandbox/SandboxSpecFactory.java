@@ -62,7 +62,7 @@ public class SandboxSpecFactory {
      * @return Docker 文件系统沙箱规格对象
      */
     public DockerFilesystemSpec createDockerSpec(SandboxProfileEnum profile) {
-        if (profile != SandboxProfileEnum.WEB_APP) {
+        if (profile != SandboxProfileEnum.TASK) {
             throw new UnsupportedOperationException("当前阶段未启用该沙箱配置: " + profile);
         }
 

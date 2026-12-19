@@ -14,9 +14,9 @@ public enum ModelSlotEnum {
     CHAT("chat"),
 
     /**
-     * Vue 应用代码生成与编译修复模型槽位。
+     * 通用 Task 工作模式（脚本执行 / Skill SOP / Vue 应用构建）首选模型槽位（缺失回退 CHAT）。
      */
-    BUILDER("builder"),
+    TASK("task"),
 
     /**
      * 长期记忆提取与会话派生摘要轻量模型槽位。

@@ -26,8 +26,8 @@ public enum ChannelRouteActionEnum {
     /** 派生全新 PPT 分支任务（{@code /ppt <主题>} 或自然语言新建） */
     START_PPT("START_PPT", "群聊 /ppt 功能", "生成演示文稿"),
 
-    /** 派生全新 WebApp 分支任务（{@code /web <需求>} 或自然语言新建） */
-    START_WEB_APP("START_WEB_APP", "群聊 /web 功能", "构建网页应用"),
+    /** 派生全新 Task 分支任务（{@code /task <需求>}、自然语言建站/命中 Skill 或携带待处理附件） */
+    START_TASK("START_TASK", "群聊 /task 功能", "执行任务或构建网页应用"),
 
     /** 续接指定 {@code #seq} 任务（显式 {@code #编号}、唯一近期大纲确认或 LLM 指定） */
     CONTINUE_TASK("CONTINUE_TASK", "群聊任务协作", "继续编辑任务"),

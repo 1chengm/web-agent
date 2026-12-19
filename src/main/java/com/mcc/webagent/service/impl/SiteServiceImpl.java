@@ -58,7 +58,9 @@ public class SiteServiceImpl implements SiteService {
         sitePO.setUpdatedAt(now);
         siteMapper.insert(sitePO);
 
-        sitePO.setWorkspaceRef(SandboxProfileEnum.WEB_APP.deriveSessionId(sitePO.getId()));
+        sitePO.setWorkspaceRef(conversationId != null
+                ? SandboxProfileEnum.TASK.deriveSessionId(conversationId)
+                : SandboxProfileEnum.TASK.deriveSessionId(sitePO.getId()));
         siteMapper.updateById(sitePO);
         return BeanCopyUtils.copy(sitePO, SiteDTO::new);
     }

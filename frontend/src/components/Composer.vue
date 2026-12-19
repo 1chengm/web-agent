@@ -8,21 +8,24 @@ import {
   Crosshair,
   FileText,
   Globe,
-  Hammer,
+  Layers,
   Loader2,
   Paperclip,
   Presentation,
+  Sparkles,
   Square,
   X,
 } from 'lucide-vue-next';
 import { useRouter } from 'vue-router';
 import { uploadArtifactAttachment } from '@/api/ppt';
+import { listAvailableSkills } from '@/api/skill';
 import { type DraftMode, useConversationStore } from '@/stores/conversation';
 import { usePptStore } from '@/stores/ppt';
 import { useSelectionStore } from '@/stores/selection';
 import { useSiteStore } from '@/stores/site';
 import { useTurnStore } from '@/stores/turn';
 import type { UploadedAttachment } from '@/types/ppt';
+import type { SkillSummary } from '@/types/skill';
 import {
   formatSelectionBadgeLocation,
   getSelectionKey,
@@ -45,6 +48,8 @@ const fileInputRef = ref<HTMLInputElement | null>(null);
 const uploadedAttachments = ref<UploadedAttachment[]>([]);
 const uploadingFiles = ref(false);
 const uploadError = ref<string | null>(null);
+const availableSkills = ref<SkillSummary[]>([]);
+const skillsLoaded = ref(false);
 
 watch(
   () => conversationStore.activeConversationId,
@@ -52,6 +57,21 @@ watch(
     uploadedAttachments.value = [];
     uploadError.value = null;
   },
+);
+
+watch(
+  () => conversationStore.currentMode,
+  async (mode) => {
+    if (mode === 'task' && !skillsLoaded.value) {
+      skillsLoaded.value = true;
+      try {
+        availableSkills.value = await listAvailableSkills();
+      } catch {
+        // 静默忽略，不影响输入体验
+      }
+    }
+  },
+  { immediate: true },
 );
 
 const canSend = computed(
@@ -63,10 +83,10 @@ const canSend = computed(
     !conversationStore.forking,
 );
 
-const isDraftWebApp = computed(
+const isDraftTask = computed(
   () =>
     !conversationStore.activeConversation &&
-    conversationStore.selectedDraftMode === 'web_app',
+    conversationStore.selectedDraftMode === 'task',
 );
 
 const isDraftPpt = computed(
@@ -75,16 +95,28 @@ const isDraftPpt = computed(
     conversationStore.selectedDraftMode === 'ppt',
 );
 
-const showPptUpload = computed(
-  () => conversationStore.currentMode === 'ppt',
+const showFileUpload = computed(
+  () => conversationStore.currentMode === 'task' || conversationStore.currentMode === 'ppt',
+);
+
+const fileAcceptTypes = computed(() =>
+  conversationStore.currentMode === 'task'
+    ? '.csv,.xlsx,.xls,.json,.pdf,.docx,.doc,.txt,.md,.markdown,.zip,.png,.jpg,.jpeg,.webp,.gif'
+    : '.pdf,.docx,.md,.markdown,.txt',
+);
+
+const uploadButtonTitle = computed(() =>
+  conversationStore.currentMode === 'task'
+    ? '上传文件或图片到沙箱（支持 CSV/XLSX/PDF/DOCX/JSON/MD/TXT/ZIP/图片，上限 20MB）'
+    : '上传参考文档（支持 PDF / DOCX / MD / TXT）',
 );
 
 const composerPlaceholder = computed(() => {
   if (selectionStore.hasTargets) {
     return '描述你希望如何修改上方选中的元素或区块，例如：调整配色、改文案或优化间距…';
   }
-  if (conversationStore.currentMode === 'web_app') {
-    return '描述你想构建的网页应用，例如：做一个作品集网站…';
+  if (conversationStore.currentMode === 'task') {
+    return '描述你想完成的任务（构建网页应用、数据分析图表、PDF/Word 报告或脚本处理），支持上传文件…';
   }
   if (conversationStore.currentMode === 'ppt') {
     return '输入演示主题或上传参考文档（PDF/DOCX/MD/TXT），先共创大纲再逐页生成…';
@@ -297,18 +329,18 @@ function handleEnter(event: KeyboardEvent): void {
       >
         <button
           type="button"
-          data-testid="mode-capsule-web_app"
-          :aria-pressed="isDraftWebApp"
+          data-testid="mode-capsule-task"
+          :aria-pressed="isDraftTask"
           class="inline-flex min-h-8 items-center gap-1.5 rounded-full border px-3.5 py-1 text-xs font-medium shadow-2xs transition"
           :style="
-            isDraftWebApp
-              ? 'background-color: var(--wa-brand-soft); border-color: color-mix(in oklab, var(--wa-brand) 45%, transparent); color: var(--wa-brand-text)'
+            isDraftTask
+              ? 'background-color: var(--wa-emerald-soft); border-color: color-mix(in oklab, var(--wa-emerald-text) 38%, transparent); color: var(--wa-emerald-text)'
               : 'background-color: var(--wa-bg-elevated); border-color: var(--wa-border); color: var(--wa-text-secondary)'
           "
-          @click="toggleDraftMode('web_app')"
+          @click="toggleDraftMode('task')"
         >
-          <Hammer class="h-3.5 w-3.5" aria-hidden="true" />
-          <span>构建应用</span>
+          <Layers class="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Task 工作模式</span>
         </button>
 
         <button
@@ -466,12 +498,12 @@ function handleEnter(event: KeyboardEvent): void {
           @keydown.enter="handleEnter"
         />
 
-        <!-- Hidden File Picker for PPT Reference Docs -->
+        <!-- Hidden File Picker for Task / PPT Input Files -->
         <input
           ref="fileInputRef"
           type="file"
           multiple
-          accept=".pdf,.docx,.md,.markdown,.txt"
+          :accept="fileAcceptTypes"
           data-testid="ppt-file-input"
           class="hidden"
           @change="handleFileChange"
@@ -520,16 +552,16 @@ function handleEnter(event: KeyboardEvent): void {
             </button>
 
             <button
-              v-if="isDraftWebApp"
+              v-if="isDraftTask"
               type="button"
               data-testid="active-draft-mode-chip"
-              aria-label="退出构建应用模式，返回普通对话"
+              aria-label="退出 Task 工作模式，返回普通对话"
               class="inline-flex min-h-7.5 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition hover:opacity-85"
               style="background-color: var(--wa-emerald-soft); color: var(--wa-emerald-text)"
               @click="conversationStore.selectedDraftMode = 'chat'"
             >
-              <Hammer class="h-3.5 w-3.5" aria-hidden="true" />
-              <span>构建应用</span>
+              <Layers class="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Task 模式</span>
               <X class="h-3 w-3 opacity-75" aria-hidden="true" />
             </button>
 
@@ -547,13 +579,13 @@ function handleEnter(event: KeyboardEvent): void {
             </button>
 
             <span
-              v-else-if="conversationStore.activeConversation?.mode === 'web_app'"
+              v-else-if="conversationStore.activeConversation?.mode === 'task'"
               data-testid="locked-mode-badge"
               class="inline-flex min-h-7.5 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium"
               style="background-color: var(--wa-emerald-soft); color: var(--wa-emerald-text)"
             >
-              <Hammer class="h-3.5 w-3.5" aria-hidden="true" />
-              <span>构建应用</span>
+              <Layers class="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Task 模式</span>
             </span>
 
             <span
@@ -564,17 +596,28 @@ function handleEnter(event: KeyboardEvent): void {
               <Presentation class="h-3.5 w-3.5" aria-hidden="true" />
               <span>PPT 生成</span>
             </span>
+
+            <span
+              v-if="conversationStore.currentMode === 'task' && availableSkills.length > 0"
+              data-testid="available-skills-pill"
+              :title="availableSkills.map((s) => `${s.name}: ${s.description}`).join('\n')"
+              class="hidden items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] sm:inline-flex wa-surface"
+              style="border-color: var(--wa-border); color: var(--wa-text-muted)"
+            >
+              <Sparkles class="h-3 w-3 text-emerald-500" aria-hidden="true" />
+              <span>已挂载 {{ availableSkills.length }} 项技能</span>
+            </span>
           </div>
 
           <!-- Right: Attachment Paperclip + Circular Send / Stop Button -->
           <div class="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <button
-              v-if="showPptUpload"
+              v-if="showFileUpload"
               type="button"
               data-testid="ppt-upload-btn"
               :disabled="uploadingFiles || turnStore.isRunning"
-              aria-label="上传参考文档（PDF/DOCX/MD/TXT）"
-              title="上传参考文档（支持 PDF / DOCX / MD / TXT）"
+              :aria-label="uploadButtonTitle"
+              :title="uploadButtonTitle"
               class="inline-flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-full transition hover:bg-black/[0.06] disabled:opacity-50 dark:hover:bg-white/[0.08]"
               style="color: var(--wa-text-secondary)"
               @click="triggerFileSelect"

@@ -17,6 +17,7 @@ import com.mcc.webagent.model.dto.PptBlockDTO;
 import com.mcc.webagent.model.dto.PptOutlineDTO;
 import com.mcc.webagent.model.dto.PptSlideDTO;
 import com.mcc.webagent.model.param.ChannelFileReplyParam;
+import com.mcc.webagent.model.param.ChannelTaskUpdateParam;
 import com.mcc.webagent.model.po.ChannelTaskPO;
 import com.mcc.webagent.model.po.PptDeckPO;
 import com.mcc.webagent.service.ArtifactService;
@@ -90,9 +91,13 @@ public class PptDeliveryStrategy implements ChannelDeliveryStrategy {
         String summary = slideCount > 0
                 ? ("《" + deckTitle + "》大纲已生成（共 " + slideCount + " 页），待确认")
                 : ("《" + deckTitle + "》大纲已生成，待确认");
-        channelTaskManager.recordMilestone(
-                task, result.conversationId(), ChannelTaskStatusEnum.OUTLINE_DRAFT, deckTitle, summary, null,
-                ChannelTaskEventTypeEnum.OUTLINE_READY);
+        channelTaskManager.recordMilestone(task, ChannelTaskUpdateParam.builder()
+                .conversationId(result.conversationId())
+                .status(ChannelTaskStatusEnum.OUTLINE_DRAFT.getCode())
+                .title(deckTitle)
+                .latestSummary(summary)
+                .eventType(ChannelTaskEventTypeEnum.OUTLINE_READY)
+                .build());
     }
 
     private void deliverReadyFile(ChannelDeliveryContext ctx, Long conversationId, Long artifactId) {
@@ -165,9 +170,14 @@ public class PptDeliveryStrategy implements ChannelDeliveryStrategy {
         ctx.replyText(summaryBuf.toString());
 
         String taskSummary = buildReadyPptSummary(deckTitle, deck);
-        channelTaskManager.recordMilestone(
-                task, conversationId, ChannelTaskStatusEnum.READY, deckTitle, taskSummary, signedUrl,
-                ChannelTaskEventTypeEnum.PPT_READY);
+        channelTaskManager.recordMilestone(task, ChannelTaskUpdateParam.builder()
+                .conversationId(conversationId)
+                .status(ChannelTaskStatusEnum.READY.getCode())
+                .title(deckTitle)
+                .latestSummary(taskSummary)
+                .publicUrl(signedUrl)
+                .eventType(ChannelTaskEventTypeEnum.PPT_READY)
+                .build());
         log.info("IM PPT 成品交付完成：channel={}, convId={}, taskSeq={}, artifactId={}",
                 ctx.inbound().getChannelType().getCode(), conversationId,
                 task != null ? task.getTaskSeq() : null, artifactId);

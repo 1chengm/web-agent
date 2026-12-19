@@ -2,7 +2,9 @@ package com.mcc.webagent.strategy.channel;
 
 import com.mcc.webagent.common.enums.ChannelTypeEnum;
 import com.mcc.webagent.model.dto.ChannelOutboundReplyDTO;
+import com.mcc.webagent.model.param.ChannelAttachmentDownloadParam;
 import com.mcc.webagent.model.param.ChannelFileReplyParam;
+import com.mcc.webagent.model.param.FeishuDownloadResourceParam;
 import com.mcc.webagent.model.param.FeishuSendMessageParam;
 import com.mcc.webagent.model.param.FeishuUploadFileParam;
 import com.mcc.webagent.rpc.http.FeishuBotHttpClient;
@@ -43,6 +45,16 @@ public class FeishuChannelStrategy implements ChannelAdapterStrategy {
                 .filename(param.getFilename())
                 .fileBytes(param.getFileBytes())
                 .fileType("stream")
+                .build());
+    }
+
+    @Override
+    public byte[] downloadInboundAttachment(ChannelAttachmentDownloadParam param) {
+        return feishuBotHttpClient.downloadMessageResource(FeishuDownloadResourceParam.builder()
+                .messageId(param.getMessageId())
+                .fileKey(param.getAttachment().getResourceLocator())
+                .resourceType(param.getAttachment().getResourceType())
+                .maxBytes(param.getMaxBytes())
                 .build());
     }
 }

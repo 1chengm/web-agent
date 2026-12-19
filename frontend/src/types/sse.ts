@@ -1,6 +1,6 @@
-export type AgentMode = 'chat' | 'web_app' | 'ppt' | 'deep_research';
+export type AgentMode = 'chat' | 'task' | 'ppt' | 'deep_research';
 
-export type EventSourceOrigin = 'main' | 'web-builder' | 'ppt-maker' | (string & {});
+export type EventSourceOrigin = 'main' | 'task' | 'ppt-maker' | (string & {});
 
 export type SseEventType =
   | 'turn_start'
@@ -53,6 +53,7 @@ export interface TextDeltaPayload {
 
 export type ArtifactKind =
   | 'web_app'
+  | 'workspace_file'
   | 'site_dist'
   | 'site_src'
   | 'ppt'
@@ -85,6 +86,13 @@ export interface ArtifactUpdatePayload {
     revision?: number;
     exportPassed?: boolean;
     errorMsg?: string;
+    filename?: string;
+    sourcePath?: string;
+    contentType?: string;
+    sizeBytes?: number;
+    extension?: string;
+    previewMode?: string;
+    description?: string;
     [key: string]: unknown;
   };
 }

@@ -51,7 +51,7 @@ class StdinDockerSandboxTest {
         WebAgentProperties props = new WebAgentProperties();
         SandboxSpecFactory factory = new SandboxSpecFactory(props, null);
 
-        SandboxContext context = factory.createSandboxContext(SandboxProfileEnum.WEB_APP);
+        SandboxContext context = factory.createSandboxContext(SandboxProfileEnum.TASK);
         assertThat(context.getClient()).isInstanceOf(StdinDockerSandboxClient.class);
     }
 
@@ -102,7 +102,15 @@ class StdinDockerSandboxTest {
                 "--exclude=./.pnpm-store",
                 "--exclude=.pnpm-store",
                 "--exclude=./.vite",
-                "--exclude=.vite");
+                "--exclude=.vite",
+                "--exclude=./.skills-cache",
+                "--exclude=.skills-cache",
+                "--exclude=./uploads",
+                "--exclude=uploads",
+                "--exclude=./__pycache__",
+                "--exclude=__pycache__",
+                "--exclude=./.venv",
+                "--exclude=.venv");
         assertThat(argv.subList(argv.size() - 5, argv.size()))
                 .containsExactly("-cf", "-", "-C", "/workspace", ".");
     }
@@ -118,6 +126,34 @@ class StdinDockerSandboxTest {
                 new ByteArrayInputStream(oversized), 1024))
                 .isInstanceOf(StdinDockerSandbox.SnapshotSizeExceededException.class)
                 .hasMessageContaining("1024");
+    }
+
+    @Test
+    void buildBatchTarBytesWithModesPreservesExecutablePermissions() throws Exception {
+        DockerSandboxState state = new DockerSandboxState();
+        state.setWorkspaceRoot("/workspace");
+        WorkspaceSpec wsSpec = new WorkspaceSpec();
+        wsSpec.setRoot("/workspace");
+        state.setWorkspaceSpec(wsSpec);
+        StdinDockerSandbox sandbox = new StdinDockerSandbox(state);
+
+        byte[] tarBytes = sandbox.buildBatchTarBytesWithModes(List.of(
+                new StdinDockerSandbox.UploadEntry(".skills-cache/global/pg/demo/scripts/run.sh",
+                        "#!/bin/sh\necho ok\n".getBytes(StandardCharsets.UTF_8),
+                        StdinDockerSandbox.TAR_EXECUTABLE_MODE),
+                new StdinDockerSandbox.UploadEntry("uploads/data.csv",
+                        "a,b\n1,2\n".getBytes(StandardCharsets.UTF_8),
+                        0644)));
+
+        Map<String, Integer> modes = new LinkedHashMap<>();
+        try (TarArchiveInputStream tis = new TarArchiveInputStream(new ByteArrayInputStream(tarBytes))) {
+            TarArchiveEntry entry;
+            while ((entry = tis.getNextEntry()) != null) {
+                modes.put(entry.getName(), entry.getMode() & 0777);
+            }
+        }
+        assertThat(modes).containsEntry(".skills-cache/global/pg/demo/scripts/run.sh", 0755);
+        assertThat(modes).containsEntry("uploads/data.csv", 0644);
     }
 
     @Test

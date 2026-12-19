@@ -5,6 +5,7 @@ import com.mcc.webagent.common.enums.ArtifactStatusEnum;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.config.WebAgentProperties;
+import com.mcc.webagent.manager.ArtifactManager;
 import com.mcc.webagent.manager.ObjectStorageManager;
 import com.mcc.webagent.mapper.ArtifactMapper;
 import com.mcc.webagent.mapper.ChatConversationMapper;
@@ -49,8 +50,9 @@ class ArtifactServiceImplTest {
         fileStorageService = Mockito.mock(FileStorageService.class);
         pptService = Mockito.mock(PptService.class);
         storageManager = Mockito.mock(ObjectStorageManager.class);
+        ArtifactManager artifactManager = new ArtifactManager(artifactMapper, storageManager, new WebAgentProperties());
         service = new ArtifactServiceImpl(
-                artifactMapper, conversationMapper, fileStorageService, pptService, storageManager, new WebAgentProperties());
+                artifactManager, conversationMapper, fileStorageService, pptService);
     }
 
     @Test

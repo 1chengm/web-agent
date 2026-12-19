@@ -11,6 +11,7 @@ import com.mcc.webagent.common.util.JsonUtils;
 import com.mcc.webagent.manager.ChannelTaskManager;
 import com.mcc.webagent.manager.PptDeckManager;
 import com.mcc.webagent.manager.TurnPersistenceManager;
+import com.mcc.webagent.manager.ArtifactManager;
 import com.mcc.webagent.model.dto.PptBlockDTO;
 import com.mcc.webagent.model.dto.PptSlideDTO;
 import com.mcc.webagent.model.dto.SiteDTO;
@@ -19,6 +20,7 @@ import com.mcc.webagent.model.po.ChannelTaskEventPO;
 import com.mcc.webagent.model.po.ChannelTaskPO;
 import com.mcc.webagent.model.po.ChatMessagePO;
 import com.mcc.webagent.model.po.PptDeckPO;
+import com.mcc.webagent.model.vo.WorkspaceFileArtifactVO;
 import com.mcc.webagent.service.SiteService;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.message.TextBlock;
@@ -49,6 +51,7 @@ class ChannelTaskInspectToolTest {
     private PptDeckManager pptDeckManager;
     private SiteService siteService;
     private TurnPersistenceManager turnPersistenceManager;
+    private ArtifactManager artifactManager;
     private ChannelTaskInspectTool tool;
 
     @BeforeEach
@@ -57,11 +60,14 @@ class ChannelTaskInspectToolTest {
         pptDeckManager = mock(PptDeckManager.class);
         siteService = mock(SiteService.class);
         turnPersistenceManager = mock(TurnPersistenceManager.class);
+        artifactManager = mock(ArtifactManager.class);
+        when(artifactManager.listWorkspaceFilesByConversationId(anyLong())).thenReturn(List.of());
         tool = new ChannelTaskInspectTool(
                 channelTaskManager,
                 pptDeckManager,
                 siteService,
-                turnPersistenceManager);
+                turnPersistenceManager,
+                artifactManager);
     }
 
     @Test
@@ -152,7 +158,7 @@ class ChannelTaskInspectToolTest {
         ChannelTaskPO task = new ChannelTaskPO();
         task.setId(202L);
         task.setTaskSeq(2);
-        task.setMode(AgentModeEnum.WEB_APP.getCode());
+        task.setMode(AgentModeEnum.TASK.getCode());
         task.setTitle("咖啡报名页");
         task.setStatus(ChannelTaskStatusEnum.PUBLISHED.getCode());
         task.setPublicUrl("https://www.epsilon.beauty/sites/900/55/");
@@ -168,6 +174,14 @@ class ChannelTaskInspectToolTest {
         site.setPreviewVersion(2);
         site.setCurrentVersion(2);
         when(siteService.findByConversationId(702L)).thenReturn(site);
+        when(artifactManager.listWorkspaceFilesByConversationId(702L)).thenReturn(List.of(
+                WorkspaceFileArtifactVO.builder()
+                        .artifactId(801L)
+                        .filename("summary.csv")
+                        .title("营收汇总表")
+                        .sizeBytes(1024L)
+                        .previewMode("table")
+                        .build()));
 
         RuntimeContext rc = RuntimeContext.builder().userId("18").sessionId("chat-500").build();
         rc.put(ChannelTaskWindowParam.class, window);
@@ -182,6 +196,7 @@ class ChannelTaskInspectToolTest {
         assertEquals(55L, root.get("webAppDetail").get("siteId").asLong());
         assertEquals(2, root.get("webAppDetail").get("previewVersion").asInt());
         assertEquals(2, root.get("webAppDetail").get("currentVersion").asInt());
+        assertEquals("summary.csv", root.get("workspaceFiles").get(0).get("filename").asText());
     }
 
     @Test

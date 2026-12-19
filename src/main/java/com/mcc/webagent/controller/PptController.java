@@ -17,18 +17,19 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
 /**
- * PPT 工作台画布 REST 控制器（严格遵循 {@code GET} / {@code POST} 与 {@link Result} 响应规范）。
+ * PPT 工作台画布 REST 控制器（复数资源 {@code /api/ppt-decks}，严格遵循 {@code GET} / {@code POST} 与 {@link Result} 响应规范）。
  *
  * @author web-agent
  * @since 2026-11-28
  */
 @RestController
-@RequestMapping("/api/ppt")
+@RequestMapping("/api/ppt-decks")
 @RequiredArgsConstructor
 public class PptController {
 
@@ -43,10 +44,10 @@ public class PptController {
     }
 
     /**
-     * 按会话 ID 获取当前用户的最新 PPT 演示文稿。
+     * 按会话 ID 查询当前用户的最新 PPT 演示文稿。
      */
-    @GetMapping("/by-conversation/{conversationId}")
-    public Result<PptDeckVO> getByConversation(@PathVariable Long conversationId) {
+    @GetMapping
+    public Result<PptDeckVO> getByConversation(@RequestParam("conversationId") Long conversationId) {
         Long userId = UserContextUtils.requireUserId();
         return Result.ok(pptService.getDeckByConversation(userId, conversationId));
     }
@@ -54,14 +55,14 @@ public class PptController {
     /**
      * 画布手工编辑大纲（仅更新数据库与 revision，不触发渲染）。
      */
-    @PostMapping("/{deckId}/outline/update")
+    @PostMapping("/{id}/outline/update")
     public Result<PptDeckVO> updateOutline(
-            @PathVariable Long deckId,
+            @PathVariable Long id,
             @RequestBody UpdatePptOutlineRequest request) {
         Long userId = UserContextUtils.requireUserId();
         PptCanvasOutlineUpdateParam param = PptCanvasOutlineUpdateParam.builder()
                 .userId(userId)
-                .deckId(deckId)
+                .deckId(id)
                 .revision(request != null ? request.getRevision() : null)
                 .title(request != null ? request.getTitle() : null)
                 .themeId(request != null ? request.getThemeId() : null)
@@ -73,14 +74,14 @@ public class PptController {
     /**
      * 画布单页结构化微调（已有 slides 时同步重渲染 .pptx 并原地更新唯一 artifact 行）。
      */
-    @PostMapping("/{deckId}/slide/update")
+    @PostMapping("/{id}/slides/update")
     public Result<PptDeckVO> updateSlide(
-            @PathVariable Long deckId,
+            @PathVariable Long id,
             @RequestBody UpdatePptSlideRequest request) {
         Long userId = UserContextUtils.requireUserId();
         PptCanvasSlideUpdateParam param = PptCanvasSlideUpdateParam.builder()
                 .userId(userId)
-                .deckId(deckId)
+                .deckId(id)
                 .revision(request != null ? request.getRevision() : null)
                 .pageIndex(request != null ? request.getPageIndex() : null)
                 .slide(request != null ? request.getSlide() : null)
@@ -91,14 +92,14 @@ public class PptController {
     /**
      * 画布切换视觉主题（已有 slides 时同步重渲染 .pptx 并原地更新唯一 artifact 行；大纲态仅改库）。
      */
-    @PostMapping("/{deckId}/theme")
+    @PostMapping("/{id}/theme/update")
     public Result<PptDeckVO> switchTheme(
-            @PathVariable Long deckId,
+            @PathVariable Long id,
             @RequestBody SwitchPptThemeRequest request) {
         Long userId = UserContextUtils.requireUserId();
         PptCanvasThemeSwitchParam param = PptCanvasThemeSwitchParam.builder()
                 .userId(userId)
-                .deckId(deckId)
+                .deckId(id)
                 .revision(request != null ? request.getRevision() : null)
                 .themeId(request != null ? request.getThemeId() : null)
                 .build();

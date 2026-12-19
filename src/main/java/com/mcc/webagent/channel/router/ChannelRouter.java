@@ -2,6 +2,8 @@ package com.mcc.webagent.channel.router;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.mcc.webagent.agent.model.ModelFactory;
+import com.mcc.webagent.manager.SkillRepositoryManager;
+import io.agentscope.core.skill.AgentSkill;
 import com.mcc.webagent.channel.util.ChannelContextFormatter;
 import com.mcc.webagent.common.constant.AgentPromptConstant;
 import com.mcc.webagent.common.enums.AgentModeEnum;
@@ -11,9 +13,8 @@ import com.mcc.webagent.common.enums.ChannelTaskStatusEnum;
 import com.mcc.webagent.common.enums.ModelSlotEnum;
 import com.mcc.webagent.common.util.JsonUtils;
 import com.mcc.webagent.config.WebAgentProperties;
-import com.mcc.webagent.model.po.ChannelTaskEventPO;
+import com.mcc.webagent.model.param.ChannelRouteParam;
 import com.mcc.webagent.model.po.ChannelTaskPO;
-import com.mcc.webagent.model.po.ChatMessagePO;
 import io.agentscope.core.message.ContentBlock;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
@@ -59,6 +60,7 @@ public class ChannelRouter {
     private static final int ROUTER_MAX_TOKENS = 256;
     private static final int ROUTER_TRUNK_SUMMARY_MAX_CHARS = 1200;
     private static final int ROUTER_ACTIVITY_MAX_CHARS = 800;
+    private static final int ROUTER_SKILL_DESC_MAX_CHARS = 80;
     private static final int MAX_RAW_JSON_LOG_CHARS = 240;
 
     private static final Pattern LEADING_TASK_SEQ_PATTERN = Pattern.compile("^[#＃](\\d+)(?:\\s+(.*))?$", Pattern.DOTALL);
@@ -75,6 +77,7 @@ public class ChannelRouter {
 
     private final ModelFactory modelFactory;
     private final WebAgentProperties properties;
+    private final SkillRepositoryManager skillRepositoryManager;
 
     /** 前置快速识别无需鉴权的指令（空消息、{@code /bind}、{@code /help}）；未命中返回 {@code null}。 */
     public ChannelRouteDecision parseQuickCommand(String rawText) {
@@ -86,51 +89,58 @@ public class ChannelRouter {
                 ? slash : null;
     }
 
-    /** 执行完整 IM 路由（0ms Fast Path 优先，未命中且允许时再走轻量非思考 LLM 分类）。 */
-    public ChannelRouteDecision route(
-            String rawText,
-            ChannelChatScopeEnum scope,
-            boolean allowLlmRouter,
-            List<ChannelTaskPO> recentTasks,
-            List<ChatMessagePO> recentTrunkMessages) {
-        return route(rawText, scope, allowLlmRouter, recentTasks, recentTrunkMessages, Collections.emptyList());
-    }
+    /**
+     * 执行完整 IM 路由（0ms Fast Path 优先，未命中且允许时再走轻量非思考 LLM 分类）。
+     * 全部路由信号收敛至 {@link ChannelRouteParam}，彻底消除套娃重载与长参数列表。
+     */
+    public ChannelRouteDecision route(ChannelRouteParam param) {
+        if (param == null) {
+            return ChannelRouteDecision.of(ChannelRouteActionEnum.HELP);
+        }
+        String rawText = param.getRawText();
+        ChannelChatScopeEnum scope = param.getScope();
+        List<ChannelTaskPO> recentTasks = param.getRecentTasks();
+        List<String> attachedFilenames = param.getAttachedFilenames();
 
-    /** 执行完整 IM 路由（含跨分支近期活动事件流注入，提升连续修改与完成后的上下文感知准确率）。 */
-    public ChannelRouteDecision route(
-            String rawText,
-            ChannelChatScopeEnum scope,
-            boolean allowLlmRouter,
-            List<ChannelTaskPO> recentTasks,
-            List<ChatMessagePO> recentTrunkMessages,
-            List<ChannelTaskEventPO> recentEvents) {
         String scopeCode = scope != null ? scope.getCode() : "dm";
         int taskCount = recentTasks != null ? recentTasks.size() : 0;
-        if (rawText == null || rawText.isBlank()) {
+        boolean hasFiles = attachedFilenames != null && !attachedFilenames.isEmpty();
+        if ((rawText == null || rawText.isBlank()) && !hasFiles) {
             return logFastDecision(scopeCode, taskCount, ChannelRouteDecision.of(ChannelRouteActionEnum.HELP));
         }
-        String trimmed = rawText.trim();
-        ChannelRouteDecision slash = matchSlashCommand(trimmed);
-        if (slash != null) {
-            return logFastDecision(scopeCode, taskCount, slash);
+        String trimmed = rawText != null ? rawText.trim() : "";
+        if (!trimmed.isEmpty()) {
+            ChannelRouteDecision slash = matchSlashCommand(trimmed);
+            if (slash != null) {
+                return logFastDecision(scopeCode, taskCount, slash);
+            }
         }
 
         Map<Integer, ChannelTaskPO> tasksBySeq = indexActiveTasks(recentTasks);
-        ChannelRouteDecision seqDecision = matchLeadingTaskSeq(trimmed, tasksBySeq);
-        if (seqDecision != null) {
-            return logFastDecision(scopeCode, taskCount, seqDecision);
-        }
+        if (!trimmed.isEmpty()) {
+            ChannelRouteDecision seqDecision = matchLeadingTaskSeq(trimmed, tasksBySeq);
+            if (seqDecision != null) {
+                return logFastDecision(scopeCode, taskCount, seqDecision);
+            }
 
-        ChannelTaskPO uniqueOutline = findUniqueRecentOutlineDraft(recentTasks);
-        if (uniqueOutline != null && uniqueOutline.getTaskSeq() != null && isExactOutlineConfirm(trimmed)) {
-            return logFastDecision(scopeCode, taskCount, ChannelRouteDecision.continueTask(uniqueOutline.getTaskSeq(), trimmed));
+            ChannelTaskPO uniqueOutline = findUniqueRecentOutlineDraft(recentTasks);
+            if (uniqueOutline != null && uniqueOutline.getTaskSeq() != null && isExactOutlineConfirm(trimmed)) {
+                return logFastDecision(scopeCode, taskCount, ChannelRouteDecision.continueTask(uniqueOutline.getTaskSeq(), trimmed));
+            }
         }
 
         WebAgentProperties.Channel.Router routerCfg = properties.getChannel().getRouter();
-        if (!allowLlmRouter || routerCfg == null || !routerCfg.isEnabled()) {
+        if (!param.isAllowLlmRouter() || routerCfg == null || !routerCfg.isEnabled()) {
+            if (hasFiles && param.isAllowLlmRouter()) {
+                return logFastDecision(scopeCode, taskCount, ChannelRouteDecision.of(
+                        ChannelRouteActionEnum.START_TASK,
+                        trimmed.isEmpty() ? "请帮我分析处理刚上传的文件" : trimmed));
+            }
             return logFastDecision(scopeCode, taskCount, ChannelRouteDecision.directChat(trimmed));
         }
-        return classifyWithLlm(trimmed, scope, routerCfg, recentTasks, recentTrunkMessages, recentEvents, tasksBySeq);
+        return classifyWithLlm(
+                trimmed.isEmpty() ? "我上传了文件，请帮我分析处理" : trimmed,
+                param, routerCfg, tasksBySeq);
     }
 
     /** 在 120s CLARIFY 反问态下解析用户简短回复命中的候选任务编号（支持 {@code #1}、{@code 1}、{@code 第1个} 或唯一标题关键词）。 */
@@ -178,7 +188,7 @@ public class ChannelRouter {
             case "/new" -> ChannelRouteDecision.of(ChannelRouteActionEnum.NEW_CHAT);
             case "/tasks" -> ChannelRouteDecision.of(ChannelRouteActionEnum.LIST_TASKS);
             case "/ppt" -> ChannelRouteDecision.of(ChannelRouteActionEnum.START_PPT, arg);
-            case "/web" -> ChannelRouteDecision.of(ChannelRouteActionEnum.START_WEB_APP, arg);
+            case "/task" -> ChannelRouteDecision.of(ChannelRouteActionEnum.START_TASK, arg);
             case "/publish" -> ChannelRouteDecision.publishWebApp(parseOptionalTaskSeq(arg), arg);
             case "/stop" -> ChannelRouteDecision.stopTask(parseOptionalTaskSeq(arg), arg);
             default -> null;
@@ -196,7 +206,7 @@ public class ChannelRouter {
         if (!remainder.isEmpty() && isShortStopIntent(remainder)) {
             return ChannelRouteDecision.stopTask(seq, "");
         }
-        if (!remainder.isEmpty() && AgentModeEnum.WEB_APP.matches(target.getMode()) && isShortPublishIntent(remainder)) {
+        if (!remainder.isEmpty() && isPublishableSiteTask(target) && isShortPublishIntent(remainder)) {
             return ChannelRouteDecision.publishWebApp(seq, "");
         }
         return ChannelRouteDecision.continueTask(seq, remainder);
@@ -248,11 +258,8 @@ public class ChannelRouter {
 
     private ChannelRouteDecision classifyWithLlm(
             String userText,
-            ChannelChatScopeEnum scope,
+            ChannelRouteParam param,
             WebAgentProperties.Channel.Router routerCfg,
-            List<ChannelTaskPO> recentTasks,
-            List<ChatMessagePO> recentTrunkMessages,
-            List<ChannelTaskEventPO> recentEvents,
             Map<Integer, ChannelTaskPO> tasksBySeq) {
         String slotName = resolveRouterSlot(routerCfg);
         if (slotName == null) {
@@ -261,13 +268,13 @@ public class ChannelRouter {
         }
 
         int timeoutSec = Math.max(1, routerCfg.getTimeoutSeconds());
+        String skillsSection = formatAvailableSkillsForRouter();
         String rawOutput;
         try {
             Model model = modelFactory.getModel(slotName);
             List<Msg> messages = List.of(
                     Msg.builder().role(MsgRole.SYSTEM).textContent(AgentPromptConstant.CHANNEL_ROUTER_SYSTEM_PROMPT).build(),
-                    Msg.builder().role(MsgRole.USER).textContent(
-                            buildUserPrompt(userText, scope, recentTasks, recentTrunkMessages, recentEvents)).build());
+                    Msg.builder().role(MsgRole.USER).textContent(buildUserPrompt(userText, param, skillsSection)).build());
             GenerateOptions options = GenerateOptions.builder()
                     .temperature(0.0)
                     .maxTokens(ROUTER_MAX_TOKENS)
@@ -294,9 +301,9 @@ public class ChannelRouter {
         }
         ChannelRouteDecision decision = parseAndGuard(rawOutput, userText, tasksBySeq);
         log.info("IM 路由完成：scope={}, path=LLM, slot={}, tasks={}, rawJson={}, action={}, targetSeq={}",
-                scope != null ? scope.getCode() : "dm",
+                param.getScope() != null ? param.getScope().getCode() : "dm",
                 slotName,
-                recentTasks != null ? recentTasks.size() : 0,
+                param.getRecentTasks() != null ? param.getRecentTasks().size() : 0,
                 truncateForLog(rawOutput),
                 decision.action(),
                 decision.targetTaskSeq());
@@ -304,27 +311,25 @@ public class ChannelRouter {
     }
 
     private String resolveRouterSlot(WebAgentProperties.Channel.Router routerCfg) {
-        String configured = routerCfg.getModelSlot();
-        if (configured != null && !configured.isBlank() && modelFactory.hasSlot(configured.trim())) {
-            return configured.trim();
-        }
-        if (modelFactory.hasSlot(ModelSlotEnum.MEMORY.getCode())) {
-            return ModelSlotEnum.MEMORY.getCode();
-        }
-        return modelFactory.hasSlot(ModelSlotEnum.CHAT.getCode()) ? ModelSlotEnum.CHAT.getCode() : null;
+        return modelFactory.resolveFirstAvailableSlot(
+                routerCfg.getModelSlot(),
+                ModelSlotEnum.MEMORY.getCode(),
+                ModelSlotEnum.CHAT.getCode());
     }
 
-    private static String buildUserPrompt(
-            String userText,
-            ChannelChatScopeEnum scope,
-            List<ChannelTaskPO> recentTasks,
-            List<ChatMessagePO> recentTrunkMessages,
-            List<ChannelTaskEventPO> recentEvents) {
-        String ledger = ChannelContextFormatter.formatTaskLedgerForRouter(recentTasks);
-        String activity = ChannelContextFormatter.formatRecentActivityForRouter(recentEvents, ROUTER_ACTIVITY_MAX_CHARS);
-        String trunk = ChannelContextFormatter.formatRecentTrunkMessagesForRouter(recentTrunkMessages, ROUTER_TRUNK_SUMMARY_MAX_CHARS);
+    private static String buildUserPrompt(String userText, ChannelRouteParam param, String skillsSection) {
+        String ledger = ChannelContextFormatter.formatTaskLedgerForRouter(param.getRecentTasks());
+        String activity = ChannelContextFormatter.formatRecentActivityForRouter(param.getRecentEvents(), ROUTER_ACTIVITY_MAX_CHARS);
+        String trunk = ChannelContextFormatter.formatRecentTrunkMessagesForRouter(param.getRecentTrunkMessages(), ROUTER_TRUNK_SUMMARY_MAX_CHARS);
         StringBuilder sb = new StringBuilder(512);
-        sb.append("聊天场景：").append(scope == ChannelChatScopeEnum.GROUP ? "GROUP（群聊）" : "DM（私聊）").append('\n');
+        sb.append("聊天场景：").append(param.getScope() == ChannelChatScopeEnum.GROUP ? "GROUP（群聊）" : "DM（私聊）").append('\n');
+        if (skillsSection != null && !skillsSection.isBlank()) {
+            sb.append("<available_skills>\n").append(skillsSection).append("\n</available_skills>\n");
+        }
+        List<String> attachedFilenames = param.getAttachedFilenames();
+        if (attachedFilenames != null && !attachedFilenames.isEmpty()) {
+            sb.append("<attached_files>\n").append(String.join(", ", attachedFilenames)).append("\n</attached_files>\n");
+        }
         sb.append("近期任务账本：\n").append(ledger.isEmpty() ? "（无活跃任务）" : ledger).append('\n');
         if (!activity.isEmpty()) {
             sb.append("近期分支活动：\n").append(activity).append('\n');
@@ -366,7 +371,7 @@ public class ChannelRouter {
                         : ChannelRouteActionEnum.CONTINUE_TASK);
 
         return switch (action) {
-            case START_PPT, START_WEB_APP -> lowConfidence
+            case START_PPT, START_TASK -> lowConfidence
                     ? ChannelRouteDecision.directChat(userText) : ChannelRouteDecision.of(action, userText);
             case CONTINUE_TASK -> (!lowConfidence && targetSeq != null && tasksBySeq.containsKey(targetSeq))
                     ? ChannelRouteDecision.continueTask(targetSeq, userText) : ChannelRouteDecision.directChat(userText);
@@ -428,22 +433,33 @@ public class ChannelRouter {
         }
         if (targetSeq != null) {
             ChannelTaskPO target = tasksBySeq.get(targetSeq);
-            if (target != null && AgentModeEnum.WEB_APP.matches(target.getMode())) {
+            if (target != null && isPublishableSiteTask(target)) {
                 return ChannelRouteDecision.publishWebApp(targetSeq, "");
             }
         }
-        List<Integer> webSeqs = tasksBySeq.values().stream()
-                .filter(t -> AgentModeEnum.WEB_APP.matches(t.getMode()))
+        List<Integer> publishableSeqs = tasksBySeq.values().stream()
+                .filter(ChannelRouter::isPublishableSiteTask)
                 .map(ChannelTaskPO::getTaskSeq)
                 .sorted()
                 .toList();
-        if (targetSeq == null && webSeqs.size() == 1) {
-            return ChannelRouteDecision.publishWebApp(webSeqs.get(0), "");
+        if (targetSeq == null && publishableSeqs.size() == 1) {
+            return ChannelRouteDecision.publishWebApp(publishableSeqs.get(0), "");
         }
-        if (webSeqs.size() >= 2) {
-            return ChannelRouteDecision.clarify(webSeqs, "当前有多个网页应用任务，请问你要发布哪一个？", ChannelRouteActionEnum.PUBLISH_WEB_APP);
+        if (publishableSeqs.size() >= 2) {
+            return ChannelRouteDecision.clarify(publishableSeqs, "当前有多个网页应用任务，请问你要发布哪一个？", ChannelRouteActionEnum.PUBLISH_WEB_APP);
         }
         return ChannelRouteDecision.directChat(userText);
+    }
+
+    /**
+     * 仅将已进入网页预览或发布态的 {@code TASK} 分支视为可发布站点，避免把纯脚本/数据分析任务误判为建站任务。
+     */
+    private static boolean isPublishableSiteTask(ChannelTaskPO task) {
+        if (task == null || !AgentModeEnum.TASK.matches(task.getMode())) {
+            return false;
+        }
+        return ChannelTaskStatusEnum.PREVIEW.matches(task.getStatus())
+                || ChannelTaskStatusEnum.PUBLISHED.matches(task.getStatus());
     }
 
     private static Map<Integer, ChannelTaskPO> indexActiveTasks(List<ChannelTaskPO> tasks) {
@@ -510,5 +526,23 @@ public class ChannelRouter {
             }
         });
         return list.stream().filter(Objects::nonNull).toList();
+    }
+
+    private String formatAvailableSkillsForRouter() {
+        List<AgentSkill> skills = skillRepositoryManager.listEnabledSkills();
+        if (skills == null || skills.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(skills.size() * 64);
+        for (AgentSkill skill : skills) {
+            String desc = skill.getDescription() != null
+                    ? skill.getDescription().replaceAll("[\\r\\n]+", " ").trim()
+                    : "";
+            if (desc.length() > ROUTER_SKILL_DESC_MAX_CHARS) {
+                desc = desc.substring(0, ROUTER_SKILL_DESC_MAX_CHARS - 1) + "…";
+            }
+            sb.append("- ").append(skill.getName().trim()).append(": ").append(desc).append('\n');
+        }
+        return sb.toString().trim();
     }
 }

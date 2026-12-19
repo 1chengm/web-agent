@@ -9,14 +9,9 @@ package com.mcc.webagent.common.enums;
 public enum EventSourceEnum {
 
     /**
-     * 主对话智能体（{@code chat} 或 {@code web-app}）。
+     * 主智能体（{@code chat} 或 {@code task}）。
      */
     MAIN("main"),
-
-    /**
-     * 隔离 Docker 构建子运行时（{@code web-builder}）。
-     */
-    WEB_BUILDER("web-builder"),
 
     /**
      * PPT 演示文稿生成智能体（{@code ppt-maker}）。

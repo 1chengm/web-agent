@@ -1,6 +1,6 @@
-# Epsilon（web-agent）系统架构设计文档（v4.3 · 当前代码实态版）
+# Epsilon（web-agent）系统架构设计文档（v5.0 · 当前代码实态版）
 
-> **对应代码版本**：`v0.6.5`（2026-12-06）  
+> **对应代码版本**：`v0.7.0`（2026-12-19）  
 > **线上地址**：`https://www.epsilon.beauty`（兜底 IP：`http://118.24.57.135`）  
 > **代码仓库**：`https://cnb.cool/1chengm/web-agent`  
 > **关联文档**：[文档总目录](README.md) · [认证、RBAC、邮件与 OAuth 专题](auth-rbac-oauth.md) · [PostgreSQL Schema](schema.sql) · [CNB CI/CD 部署指南](deploy/cicd.md)
@@ -9,22 +9,22 @@
 
 ## 1. 产品定位与三大已落地模式
 
-**Epsilon（伊普西隆，项目名 `web-agent`）** 是一个面向创作与构建的多模式 AI 工作台，采用**模式绑定会话 + 右侧通用画布 + 跨模式共享用户长期记忆**的产品架构。
+**Epsilon（伊普西隆，项目名 `web-agent`）** 是一个面向创作、数据分析与构建的多模式 AI 工作台，采用**模式绑定会话 + 右侧多态画布 + 跨模式共享用户长期记忆 + 平台级 Skill 技能仓库**的产品架构。
 
 当前已完整落地三大核心模式（`AgentModeRegistry` 插件式注册），并预留 `deep_research` 扩展点：
 
 | 模式 (`mode`) | 后端 Handler (`agent/mode/`) | 能力边界 | 沙箱 / 引擎 | 右侧画布 (`Canvas`) | 状态 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`chat`**（默认） | `ChatModeHandler` | 深度多轮对话、用户级共享长期记忆、可选 `WebFetchAgentTool` 网页只读抓取；**物理剥离所有构建/沙箱工具** | 无沙箱 | 不展开 | **已上线** |
-| **`web_app`** | `WebAppModeHandler` | Vue 3 + Vite + Tailwind 应用构建、多轮迭代、可视化画布点选注入、不可变版本预览、源码只读/ZIP 下载、一键发布与回滚 | `StdinDockerSandbox`（`builder` 镜像，`webapp:site-{siteId}` 隔离） | `ArtifactCanvas`（预览 `<iframe>` / 可视化元素点选 / 源码树与代码只读 / 发布与回滚） | **已上线** |
-| **`ppt`** | `PptModeHandler` | 参考文档上传解析（PDF / DOCX / TXT / MD）、大纲共创、多页并发生成、`qwen-image-3.0-pro` 并发配图、主题实时切换、单页画布微调、Apache POI 原生 `.pptx` 导出 | `processor/ppt/*` 责任链流水线 + `strategy/ppt/*` 渲染与导出策略（无 Docker 依赖） | `ArtifactCanvas`（大纲编辑 / 幻灯片分页预览与交互编辑 / 主题切换 / `.pptx` 下载） | **已上线** |
+| **`chat`**（默认） | `ChatModeHandler` | 深度多轮对话、用户级共享长期记忆、可选 `WebFetchAgentTool` 网页只读抓取；**物理剥离所有沙箱/技能执行工具** | 无沙箱 | 不展开 | **已上线** |
+| **`task`**（原 `web_app` 升级） | `TaskModeHandler` | 单层通用沙箱工作模式：支持 Vue 3 + Vite + Tailwind 网页构建、Python 数据分析/制图/文档报告（PDF/DOCX/CSV/XLSX/Markdown）、Web & IM 双向文件收发、平台 Skill 动态挂载；3 个确定性领域工具（`init_web_app`、`stage_web_preview`、`publish_workspace_files`）+ `TaskFilesystemTools` + `execute` | `LazyTaskSandboxSession` + `LazySandboxFilesystem` + `StdinDockerSandbox`（`webagent/task-sandbox:v1`，`--network=none`，`task:conv-{convId}` 单轮懒启动） | `ArtifactCanvas`（`WebAppCanvas` 网页预览/可视化点选/源码只读/发布回滚 + `FileArtifactCanvas` 多文件在线预览与下载，双产物共存时顶部一键切换） | **已上线** |
+| **`ppt`** | `PptModeHandler` | 参考文档上传解析（PDF / DOCX / TXT / MD）、大纲共创、多页并发生成、`qwen-image-3.0-pro` 并发配图、主题实时切换、单页画布微调、Apache POI 原生 `.pptx` 导出 | `processor/ppt/*` 责任链流水线 + `strategy/ppt/*` 渲染与导出策略（无 Docker 依赖） | `ArtifactCanvas`（`PptCanvas`：大纲编辑 / 幻灯片分页预览与交互编辑 / 主题切换 / `.pptx` 下载） | **已上线** |
 | `deep_research` | 预留 | Plan Mode + 并行 Subagent + 流式引用报告 | 无沙箱（SSRF 防护抓取） | 复用 `artifact_update` 协议 | **规划中** |
 
 ### 跨模式协作机制
-- **一键派生（Fork）**：`POST /api/chat/conversations/{id}/fork` 将源会话压缩摘要写入目标模式新会话的 `chat_conversation.seed_context`，首轮执行时自动注入 AgentScope 上下文；
-- **模式升格（Promote）**：`POST /api/chat/conversations/{id}/promote` 支持会话模式演进；
-- **编辑重发（Edit-Last）**：`POST /api/chat/turns/edit-last` 支持编辑最近一轮提问并重新生成；
-- **跨模式长期记忆共享**：`SharedUserMemoryStore` 将用户级 `MEMORY.md` 与按日归档记忆（`memory/YYYY-MM-DD.md`）归一化到统一用户命名空间，在 `chat` / `web_app` / `ppt` 全模式共享，并可在个人中心「长期记忆」Tab 手动查看、编辑与清理。
+- **一键派生（Fork）**：`POST /api/chat/conversations/{id}/fork` 支持 `chat` / `ppt` 会话分叉（`task` 模式因绑定容器工作区快照与产物状态，后端返回 `400` 拒绝分叉且前端隐藏分叉菜单）；
+- **模式升格（Promote）**：`POST /api/chat/conversations/{id}/promote` 支持从 `chat` 升格至 `task` 或 `ppt`；
+- **编辑重发（Edit-Last）**：`POST /api/chat/turns/edit-last` 支持编辑最近一轮提问并重新生成（`task` 模式在编辑框轻提示仅回滚对话上下文、不回滚沙箱文件）；
+- **跨模式长期记忆共享**：`SharedUserMemoryStore` 将用户级 `MEMORY.md` 与按日归档记忆（`memory/YYYY-MM-DD.md`）归一化到统一用户命名空间，在 `chat` / `task` / `ppt` 全模式共享（`task` 模式显式构造 `RoutedSandboxFilesystem` 挂载 `MEMORY.md` 与 `memory/`，群聊严格物理禁用）。
 
 ---
 
@@ -42,17 +42,18 @@ flowchart TD
     ACL["防腐层 rpc/http/*（GitHub / QQ 互联 / Feishu Bot / QQ Bot / Resend / SSRF 安全头像拉取）"]
     Mail["邮件策略 strategy/mail/*（SMTP 阿里云邮件推送 / Resend / Console）"]
     OAuth["OAuth 策略 strategy/oauth/*（GitHub / QQ 互联）"]
-    Registry["AgentModeRegistry（chat / web_app / ppt）"]
+    Registry["AgentModeRegistry（chat / task / ppt）"]
+    Skills["LazyPostgresSkillRepository(skillRepository) + EnabledSkillRepositoryDecorator(enabledSkillRepository) + GitSkillRepository + SkillSecurityScanner"]
     PptPipe["PPT 责任链流水线 processor/ppt/* + Apache POI / Qwen-Image"]
-    Sandbox["Docker 构建沙箱 StdinDockerSandbox（webapp:site-{id} / 非 root agent）"]
-    Publish["PublishService（纯 Java 校验 + MinIO 归档 + 原子 current 软链）"]
-    PG[("PostgreSQL 15+（18 张业务/RBAC/渠道表 + AgentScope JDBC 官方表）")]
+    Sandbox["Lazy Docker 沙箱 StdinDockerSandbox（webagent/task-sandbox:v1, --network=none, task:conv-{id}）"]
+    Publish["PublishService & ArtifactManager（纯 Java 校验 + MinIO 归档 + 原子 current 软链）"]
+    PG[("PostgreSQL 15+（18 张业务/RBAC/渠道表 + AgentScope JDBC/Skill 官方表）")]
     Redis[("Redis（共 9 个 Key：SSE 流 + 沙箱锁 + 邮箱验证码 4 Key + OAuth state + IM 绑定码 & 群小时 Hash 限流）")]
-    MinIO[("MinIO（头像 / dist+src 归档 / PPTX / 参考文档 / 配图）")]
+    MinIO[("MinIO（头像 / dist+src 归档 / PPTX / 上传附件 / 工作区文件产物 / 配图）")]
     Disk[("/data/sites/{uid}/{siteId}/v{n} + current 原子软链")]
 
     Browser -->|"REST / SSE（Bearer 或 HttpOnly Cookie）"| Nginx --> API
-    IM <-->|"双向出站长连接 WS"| Gw --> API
+    IM <-->|"双向出站长连接 WS（含文件/图片收发）"| Gw --> API
     Browser -->|"/sites-preview/{uid}/{siteId}/v{n}/ & /sites/{uid}/{siteId}/"| Nginx
     Nginx -->|"auth_request /_authz"| Authz
     Nginx -->|"静态托管（root /data）"| Disk
@@ -61,10 +62,11 @@ flowchart TD
     API --> Mail --> ACL
     API --> ChannelStrat --> ACL
     API --> Registry
-    Registry -->|"chat / web_app"| PG
+    Registry -->|"chat / task"| PG
+    Registry -->|"task 技能目录"| Skills --> PG
     Registry -->|"ppt"| PptPipe --> MinIO
-    Registry -->|"web_app 受控工具"| Sandbox
-    Sandbox -->|"只读提取 dist + src"| Publish
+    Registry -->|"task 单轮懒启动"| Sandbox
+    Sandbox -->|"只读提取 dist+src / 工作区文件"| Publish
     Publish --> MinIO
     Publish --> Disk
     API --> Redis
@@ -88,8 +90,8 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
 
 - **`controller/`（纯薄 REST 入口）**：仅做参数接收、IP/Cookie 提取、调用 Service 与封装统一 `Result<T>`。全项目统一使用 `GET` / `POST` 语义，禁止直接操作 Mapper 或拼接业务逻辑。
 - **`channel/`（IM 入站长连接网关、统一路由器与纯工具）**：
-  - `channel/gateway/`（与 `controller/` 同级）：公共基类 `AbstractChannelWsGateway`（统一 `SmartLifecycle` 启停与 `dispatchAsync`）、`FeishuWsGateway`（飞书官方 `oapi-sdk` 长连接 WS，Java 21 虚拟线程非阻塞拉起）、`QqWsGateway`（QQ 开放平台 WebSocket Gateway 状态机），纯出站建连（零 Webhook 暴露），经有界 `channelExecutor` 异步调用 `ChannelIngressService`；
-  - `channel/router/`：唯一统一路由器 `ChannelRouter` + 不可变决策 `ChannelRouteDecision`（0ms 扁平一级指令 `/bind` / `/help` / `/new` / `/tasks` / `/ppt` / `/web` / `/publish` / `/stop`、显式 `#编号`（含 `#编号 发布` 防误重建与 `#编号 关闭/停止` 直通打断）、唯一近期 `OUTLINE_DRAFT` 精确确认词 + Slow Path 轻量非思考 LLM 分类，系统提示词收敛在 `AgentPromptConstant.CHANNEL_ROUTER_SYSTEM_PROMPT`，支持 `STOP_TASK` 打断优先与进度查询直通主干，所有路由完成输出单行结构化 `INFO` 日志，严禁依赖 `service.*` 或 `mapper.*`）；
+  - `channel/gateway/`（与 `controller/` 同级）：公共基类 `AbstractChannelWsGateway`（统一 `SmartLifecycle` 启停与 `dispatchAsync`）、`FeishuWsGateway`（飞书官方 `oapi-sdk` 长连接 WS，支持 `text` / `file` / `image` 入站解析）、`QqWsGateway`（QQ 开放平台 WebSocket Gateway 状态机，支持 `attachments` 入站解析），纯出站建连（零 Webhook 暴露），经有界 `channelExecutor` 异步调用 `ChannelIngressService`；
+  - `channel/router/`：唯一统一路由器 `ChannelRouter` + 不可变决策 `ChannelRouteDecision`（0ms 扁平一级指令 `/bind` / `/help` / `/new` / `/tasks` / `/ppt` / `/task` / `/publish` / `/stop`（已移除 `/web`）、显式 `#编号`（仅对 `PREVIEW/PUBLISHED` 站点类 `TASK` 触发 `#编号 发布` 防误重建；`#编号 关闭/停止` 直通打断）、唯一近期 `OUTLINE_DRAFT` 精确确认词 + Slow Path 轻量非思考 LLM 分类，动态注入 `<available_skills>` 与 `<attached_files>`，严禁依赖 `service.*` 或 `mapper.*`）；
   - `channel/util/`：`GroupSpeakerLabelUtils`（3 级降级群聊发言人标签与防注入清洗）、`PptOutlineFormatter`（权威大纲 IM 格式化器）、`ChannelContextFormatter`（主干近期原文 `<channel_recent_context>`、增量 `<recent_trunk_delta>`、主干任务账本 `<recent_channel_tasks>` 与用户/Router 视图渲染纯工具类）。
 - **`service/` & `service/impl/`（业务编排与事务边界）**：负责完整用例编排、事务管理（`@Transactional`）、跨 Manager / Strategy / ACL 协作（含 `ChannelBindServiceImpl`、SuperAgent 主干-分支编排总控 `ChannelIngressServiceImpl` 与产物交付协作者 `ChannelTaskDeliveryHelper`）。
 - **`manager/`（通用数据与底层能力沉淀）**：封装跨 Service 复用的数据库读写、对象存储、文档解析与 Agent 状态操作（含 `ChannelBindingManager`、`ChannelTaskManager`、`AgentStateManager`）。**铁律：Manager 层严禁反向依赖 Service 层**。
@@ -123,6 +125,19 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
 4. **审计时间自动填充（严禁透传 `OffsetDateTime now`）**：通过 MyBatis-Plus `AuditMetaObjectHandler` + `@TableField(fill = FieldFill.INSERT / INSERT_UPDATE)` 与底层原子写方法自动填充 `createdAt` / `updatedAt`，严禁在 Service/Manager 方法签名中透传 `now` / `finishedAt` 时间戳参数。
 5. **共享外部 HTTP Bean 与有界线程池统一管理**：外部 HTTP 请求复用 `ExternalHttpClientConfig` 提供的 `externalHttpClient`（JDK 21 `HttpClient`）、`externalRestClient`（Spring `RestClient`）与 `externalOkHttpClient`（OkHttp 5.5.1 长连接客户端）；所有异步与调度线程池在 `AsyncConfig`（`turnExecutor`、`sseHeartbeatScheduler`、`channelExecutor`、`channelHeartbeatScheduler`）中显式通过 `ThreadPoolExecutor` / `ScheduledThreadPoolExecutor` + 有界队列 + 具名守护 `ThreadFactory` 创建，严禁使用 `Executors.new*`。
 
+#### 本期踩坑沉淀与防耦合注意事项
+6. **MyBatis-Plus 统一 Wrapper 与实体补丁更新**：每个 Manager 收口唯一 `buildQueryWrapper` / `buildUpdateWhere`，优先使用 `Wrappers.lambdaQuery().eq(cond, ...)` 链式条件与 `mapper.update(patchEntity, where)`（利用默认 `FieldStrategy.NOT_NULL` + `BeanCopyUtils.copy` + `hasNonNullProperty`），禁止跨领域直连他表 `Mapper` 或到处手写重复判空拼接。
+7. **DTO 纯净、声明式校验与防过度拆分**：
+   - DTO/Request 保持纯 POJO，严禁内嵌静态内部类、业务判断方法（如 `hasXxx()`）或校验分组接口（`groups`）；常规必填/格式校验统一用标准 `@NotBlank` / `@Pattern` + `@Valid`（由 `GlobalExceptionHandler` 兜底），避免在 Service 手写重复特判。
+   - 拒绝空壳中转类与 `*Support` 杂烩类（如单键 TTL 缓存直接归口 Manager，Prompt 拼装回归 Router/Handler），防止出现 `Service -> Manager <-> Helper` 三角耦合。
+   - 消除 Bean 魔法字符串 `@Qualifier`：多实现优先按具体类型 Bean + `@Primary` 接口做类型安全注入。
+8. **用户上下文边界（单入口隐式 vs 多入口显式）**：仅面向 HTTP 同步请求的 Service 在内部直接调用 `UserContextUtils.requireUserId()`，不再在 Controller 逐个提取透传；被 IM 异步网关或异步线程池复用的 Service 必须显式传 `userId`，严禁跨线程隐式依赖 `ThreadLocal`。
+9. **RESTful 契约规范（GET / POST 体系）**：集合资源统一用复数名词（`/api/ppt-decks`、`/api/skills`、`/api/sites`），主键路径段统一命名 `{id}`；禁止用可变业务字段（如 `{name}`）放路径段与固定路由冲突，禁止 `by-xxx` 等 RPC 动词路径；写操作优先传参数化对象（如 `SkillDTO`），保证后续扩展 `id` 或多租户字段零改 URL。
+10. **高内聚门面与单一职责**：
+    - 模型槽位降级（`ModelFactory`）、临时目录递归清理与 MIME 识别（`ArtifactFileUtils`）、容器批量上传（`LazySandboxFilesystem`）等横切能力保持唯一真源，严禁多处复制粘贴；
+    - 沙箱会话单向持有文件系统，禁止 `attachFilesystem` 双向绑定；Agent Tool 的 `callAsync` 将入参校验、单次批量容器预检、归档推送拆分为清晰私有方法，去掉对已注入配置对象的多层无效判空；
+    - 废弃枚举、老版本迁移兼容与重复端点确认下线后即刻彻底清理，避免死代码腐化架构。
+
 ---
 
 ## 4. 认证、RBAC 权限、邮件与 OAuth 2.0 架构概览
@@ -152,24 +167,27 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
 
 ### 5.1 AgentScope 2.0.5 集成与模型槽位
 - **官方持久化**：采用 `agentscope-extensions-jdbc:2.0.5`（`JdbcDistributedStore` / `JdbcBaseStore` / `JdbcAgentStateStore`）直接复用主库 PostgreSQL `DataSource`，官方表 `agentscope_store` 与 `agentscope_*_state` 由扩展自动维护；
-- **动态模型槽位（`webagent.models.slots.*`）**：通过 `ModelFactory` 按槽位动态创建 DashScope 或 OpenAI 兼容客户端，当前默认配置 `chat` / `builder` / `memory` / `ppt` / `router` 五个槽位（其中 `router` 专用于 IM Slow Path 非思考轻量意图路由，默认 `deepseek-v4.1-flash-1017` 并继承 `chat` 网关与密钥），单轮多槽位用量汇总写入 `chat_turn.usage_detail`。
+- **动态模型槽位（`webagent.models.slots.*`）**：通过 `ModelFactory` 按槽位动态创建 DashScope 或 OpenAI 兼容客户端，当前默认配置 `chat` / `task` / `memory` / `ppt` / `router` 五个槽位（`TaskModeHandler` 采用 `TASK -> CHAT` 回退链，已清理废弃的 `builder` 槽位；`router` 专用于 IM Slow Path 非思考轻量意图路由），单轮多槽位用量汇总写入 `chat_turn.usage_detail`。
+- **平台 Skill 仓库与安全治理（v0.7.0）**：
+  - 集成 AgentScope 2.0.5 `agentscope-extensions-skill-postgresql-repository` 与 `agentscope-extensions-skill-git-repository`（`agentscope_skills` + `agentscope_skill_resources`），Spring 容器注册具体类型 `LazyPostgresSkillRepository`（供 `SkillRepositoryManager` 读写，零 `@Qualifier`）与 `@Primary AgentSkillRepository`（`EnabledSkillRepositoryDecorator`，运行时仅暴露 `enabled=true` 的 Skill）；
+  - 领域层彻底去 `Admin` 前缀，统一收口于 `SkillController`（`/api/skills/**`，采用参数化 `SkillDTO` 与 `/detail`、`/save`、`/status`、`/delete`、`/import-git` 零路径冲突契约）+ `SkillService` / `SkillServiceImpl` + `SkillRepositoryManager`；`AdminRoleInterceptor` 当前守卫 `/api/admin/**` 与 `/api/skills/**`（显式排除 `/api/skills/available`），实时查库校验 `ADMIN` 角色，未来开放用户上传个人 Skill 时可直接按角色/归属权平滑演进；
+  - `SkillServiceImpl` 提供 Skill CRUD、启停、以及 1 步式受控公开 HTTPS Git 仓库导入（白名单 `github.com` / `gitee.com` / `cnb.cool`，每次落库前均强制执行 `SkillSecurityScanner`：`SAFE` / `CAUTION` 入库并落盘 `scanVerdict`，`DANGEROUS` 硬拦截并返回结构化 `findings`），每次写操作自动失效 `SkillRepositoryManager` 内聚的已启用目录 TTL 缓存。
 - **中间件（`agent/middleware/`）**：
   - `TurnOptionsMiddleware`：透传单轮深度思考与联网搜索选项（Web 与 IM 全端默认均开启思考 + 联网搜索，IM Router 分类模型单独显式关闭）；
   - `ToolArgsCaptureMiddleware`：捕获工具调用参数用于审计与前端展示；
-  - `BuilderCircuitBreakerMiddleware`：构建沙箱连续失败熔断保护。
+  - `TaskCircuitBreakerMiddleware`：Task 沙箱连续失败熔断保护（已清理旧 `BuilderCircuitBreakerMiddleware`）。
 
 ### 5.2 Turn 与连接解耦（Redis Stream + SSE）
 - `TurnServiceImpl` 专注轮次生命周期编排，内存运行态由包级 `ActiveTurnRegistry` 托管，产物终态提取收敛至 `TurnCompletionResult.fromBlocks(...)`，并通过内部 `TurnLaunchSpec` 消除长参数列表；
 - `TurnEventServiceImpl` 作为轻量门面组合三个单一职责协作者：`TurnDeltaCoalescer`（40ms 增量微批合并）、`TurnEventStreamStore`（Redis Stream `MAXLEN ~ 20000` / TTL 1h 与内存降级）与 `TurnSseBroadcaster`（`Last-Event-ID` / `?after=` 断线补帧与 15s 心跳）；
 - `POST /api/chat/turns/{id}/stop` 协作中断执行并落 `STOPPED` 终态；终态将聚合结构化 `blocks` 落库 `chat_message`，并由会话详情直接返回 `latestArtifact`（及 `ppt` 模式的完整 `ppt_deck`）实现刷新零丢失恢复。
 
-### 5.3 WebApp 构建沙箱与两阶段发布链
-- **沙箱隔离**：`StdinDockerSandbox` + `SandboxSpecFactory` 使用预热离线 `pnpm` Store 的 `builder` 镜像（非 root 用户 `agent`，按 `webapp:site-{siteId}` 隔离），配合 `UserSandboxLock`（Redis 单用户并发锁，默认单用户同时最多 1 个构建容器）；
-- **安全边界**：构建容器环境变量严格白名单（仅 `CI=1`），严禁注入 API Key / DB 密码；构建产物由纯 Java `PublishService` 在沙箱外只读提取并校验（`index.html` 存在、强制相对路径 `base: './'`、禁外链 `<script>`、防 zip-slip 路径穿越与软链、文件数/体积上限）；
-- **不可变预览 + 原子发布**：
-  1. 归档 `dist.tar.gz` 与 `src.tar.gz` 至 MinIO，解包至宿主机 `/data/sites/{uid}/{siteId}/v{n}/` 与 `v{n}-src/`（每站本地热缓存保留 `current` + 最近 10 版，超限清理、回访旧版自动从 MinIO 懒回补）；
-  2. 点击「发布」或「回滚」通过 `SiteLinkStrategy`（Linux 原子 `rename(2)` 切换 `current` 软链 / Windows 本地镜像兜底）秒级生效，**零动态 Nginx 配置与零 `nginx reload`**；
-  3. `/api/sites/{siteId}/files`、`/file`、`/download` 直接读取本地归档源码或打包下载，零容器唤醒。
+### 5.3 单层 Lazy Task 沙箱、渐进式提示词、双向文件流与站点发布链（v0.7.0）
+- **单层执行 + 单轮懒启动 + 每轮隔离 Scratch 目录**：彻底移除原 `WebAppModeHandler -> BuildAndPreviewSiteTool -> WebBuilderServiceImpl` 双层 Sub-Agent 套娃，由 `TaskModeHandler` 直接构建单层 `HarnessAgent` 并复用 `HarnessAgentExecutor.createBaseBuilder(...)` / `executeWithAgent(...)` 与 `AgentMemoryPolicy` 策略统一驱动流式事件消费与记忆隔离；每轮分配独立宿主机临时目录（`turn-{turnId}-{uuid}`）并在 `finally` 递归销毁，杜绝多轮并发 `.skills-cache` 竞态与禁用/删除 Skill 残留；通过 `LazyTaskSandboxSession` + `LazySandboxFilesystem extends SandboxBackedFilesystem` 实现**纯讨论轮 0 容器 / 0 锁启动**，首次调用沙箱工具时按需启动 `task:conv-{convId}` 容器（`webagent/task-sandbox:v1`，内置 Node 20 + 离线 pnpm 9 + Python 3 `/opt/venv` 科学计算/文档库 + `fonts-noto-cjk`，默认 `--network=none` 物理断网），同步当轮 `.skills-cache`（`scripts/` 自动授 `0755`）与用户上传附件至 `/workspace/uploads/`，轮末清理缓存并写 PG 快照（与 `StageWebPreviewTool` 共享 `StdinDockerSandbox.SNAPSHOT_EXCLUDES`，自动排除 `uploads` / `.skills-cache` / `node_modules` / `dist` / `.git` / `__pycache__` / `.venv`）；
+- **渐进式领域提示词（避免纯任务被 Vue 规则污染）**：`TASK_SYSTEM_PROMPT` 保持精简通用；调用 `init_web_app` 时在工具返回中按需提供 `VUE_SCAFFOLD_GUIDE`，已绑定站点或携带 `<selected_elements>` 时在用户消息上下文中按需注入 `VUE_VISUAL_EDIT_GUIDE`（`<web_app_edit_rules>`）；
+- **共享记忆路由防降级**：显式构造 `new RoutedSandboxFilesystem(lazyFs, Map.of("MEMORY.md", rootMemFs, "memory/", dailyMemFs))` 传入 `abstractFilesystem(...)`（不混用 `filesystemRoute(...)`），避开 AgentScope 2.0.5 降级为 `CompositeFilesystem` 导致 `ShellPathPolicy.noShell()` 的陷阱；
+- **3 个确定性领域工具 + 安全文件工具集**：`TaskFilesystemTools`（只读保护 `.skills-cache/` 与 `uploads/`，Vue 项目初始化后动态锁定骨架文件，移除冗余 `run_build` 避免与预览重复构建）+ `init_web_app`（懒建 `site` + 幂等初始化 Vue 3 骨架并返回开发指南）+ `stage_web_preview`（统一执行单次 `pnpm run build` + 沙箱外纯 Java 校验与 MinIO/宿主机归档，保持不可变预览与原子软链发布零回退）+ `publish_workspace_files`（防穿越与 `realpath` 软链逃逸检测后提取沙箱文件归档为 `artifact(kind='workspace_file')` 并推送 `artifact_update` SSE）；
+- **安全二进制预览与多端交付**：新增鉴权路由 `GET /api/artifacts/{id}/raw`（仅安全光栅图与 PDF 允许 `inline`，HTML/SVG 及其他强制 `attachment` + `Content-Security-Policy: default-src 'none'; sandbox` + `X-Content-Type-Options: nosniff`）；IM 无状态 HMAC 下载 `GET /api/artifacts/{id}/public-download/{filename}` 白名单扩展为 `PPT_FILE + WORKSPACE_FILE`（强制 `attachment + nosniff`）；`ConversationDetailVO.workspaceFiles` 与 `ChannelTaskInspectTool`（IM 主干 L2 深查）均返回完整文件产物清单，保障多端刷新与追问零丢失。
 
 ### 5.4 PPT 生成流水线（`processor/ppt/*` + `strategy/ppt/*`）
 - **高内聚 PPT 领域模型与参考文档摄取**：静态内置主题与 Flex 预设收敛至纯只读资产类 `PptThemeCatalog`（零 Manager 冗余）；参考文档解析抽为纯无状态 `DocumentTextExtractor`（PDFBox 3.0.5 + POI 5.4.1 + Markdown/TXT），并由 `PptDeckManager.ingestSourceAttachments(...)` 统一组合 `ArtifactMapper` 与 MinIO 聚合调用；
@@ -179,8 +197,8 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
 ### 5.5 IM 多渠道 SuperAgent Router 与主干-分支实时状态回流架构（v0.6.7）
 - **零公网 Webhook 暴露、纯净出站策略、三态场景策略与终态交付策略**：
   - 飞书走官方 `oapi-sdk:2.8.2` 长连接 WS（`FeishuWsGateway`，Java 21 虚拟线程启动），QQ 走 OpenAPI v2 WebSocket Gateway 状态机（`QqWsGateway`），均继承 `AbstractChannelWsGateway` 纯出站建连；`ChannelAdapterStrategy` 仅保留纯粹出站发送契约（`channelType` / `sendTextReply` / `sendFileReply` / `prefersPublicFileUrl`），渠道启停与 `appId` 唯一归口 `WebAgentProperties.Channel`；
-  - `ChannelIngressServiceImpl` 委托 `ChannelReplyTemplates`（纯静态文案模板）、`ChannelTaskCoordinator`（进度视图增强与 WebApp 发布）与 `strategy/channel/delivery/ChannelDeliveryExecutor`（`ChatDeliveryStrategy` / `WebAppDeliveryStrategy` / `PptDeliveryStrategy` 零模式 `if/else` 分发），并在 `switch` 前基于 `ChannelRouteActionEnum` 元数据统一执行群聊未绑定权限前置守卫；
-  - `ChatModeHandler` 委托 `strategy/chat/ChatSceneExecutor` + 3 个 `ChatSceneStrategy`（`WebChatSceneStrategy` / `ImDmChatSceneStrategy` / `ImGroupChatSceneStrategy`）零 `if/else` 路由渠道场景并声明各自 `profileKey`（`web` / `im-dm` / `im-group`）；`HarnessAgentExecutor.AgentCacheKey(mode, profileKey, memoryEnabled)` 直接消费规格自声明的 `profileKey`，执行器底层零渠道耦合；全项目 JSON 序列化/反序列化统一收敛至全局静态 `JsonUtils`（与 `Jackson2Config` 共用同一配置实例，零重复 `@Qualifier("jackson2ObjectMapper")` 注入）；
+  - `ChannelIngressServiceImpl` 委托 `ChannelReplyTemplates`、`ChannelTaskCoordinator`（进度视图增强与仅面向绑定站点预览的 `TASK` 发布）与 `strategy/channel/delivery/ChannelDeliveryExecutor`（`ChatDeliveryStrategy` / `TaskDeliveryStrategy` / `PptDeliveryStrategy`），单轮支持同时交付 WebApp 预览与 `WORKSPACE_FILE` 文件（飞书直传字节 / QQ 公网签名直链），并支持飞书/QQ 入站文件与图片自动下载入库 MinIO 供 Task 沙箱读取（未绑定群友发文件直接拦截）；
+  - `ChatModeHandler` 委托 `strategy/chat/ChatSceneExecutor` + 3 个 `ChatSceneStrategy`（`WebChatSceneStrategy` / `ImDmChatSceneStrategy` / `ImGroupChatSceneStrategy`）零 `if/else` 路由渠道场景并声明各自 `profileKey`（`web` / `im-dm` / `im-group`）；`HarnessAgentExecutor.AgentCacheKey(mode, profileKey, memoryPolicy)` 直接消费规格自声明的 `profileKey` 与 `AgentMemoryPolicy` 策略，执行器底层零渠道与布尔开关耦合；全项目 JSON 序列化/反序列化统一收敛至全局静态 `JsonUtils`（与 `Jackson2Config` 共用同一配置实例，零重复 `@Qualifier("jackson2ObjectMapper")` 注入）；
   - QQ 被动回复携带的 `msg_id` 超 5 分钟返回非 2xx 时，`QqBotHttpClient` 自动剥离 `msg_id`/`msg_seq` 降级为主动消息重试 1 次。
 - **常驻 `CHAT` 主干 + `channel_task` / `channel_task_event` 分支→主干实时状态回流（L1 热推 + L2 按需深查）**：
   - 每个 IM 聊天窗口（DM / Group）通过 `channel_conversation_binding.trunk_conversation_id` 永久绑定 1 条常驻 `CHAT` 主干会话（仅 `/new` 时清空并归档任务）；
@@ -190,17 +208,17 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
   - **关键阶段进度与 `/stop` 任务打断**：支持 `/stop [#编号]`、`#编号 关掉/停止` 与自然语言 `STOP_TASK` 立即调用 `TurnService.stopActiveTurnByConversation` 中断底层执行、收敛任务卡为 `STOPPED` 并落盘 `STOPPED` 事件。
 - **统一 `ChannelRouter` 与「Model Proposes, Code Decides」安全门禁**：
   - **120s `CLARIFY` 续接**：多任务指代歧义时反问候选清单并暂存至 `ExpiringCache`（120s，附带 `clarifyAction: CONTINUE_TASK | PUBLISH_WEB_APP | STOP_TASK`），用户回复 `#1` / `1` / 标题关键词自动取出原请求执行；
-  - **0ms Fast Path**：保留 8 个扁平一级斜杠指令（`/bind`、`/help`、`/new`、`/tasks`、`/ppt`、`/web`、`/publish [#编号]`、`/stop [#编号]`）、显式前缀 `#编号`（含 `#2 发布` 直通发布与 `#1 关掉` 直通停止）、唯一 15 分钟内 `OUTLINE_DRAFT` 精确确认词；未绑定/停用群友 `allowLlmRouter=false`，0ms 硬拦截直通主干 `CHAT`；
-  - **~300ms Slow Path**：仅对已绑定用户的模糊自然语言触发，系统提示词收敛于 `AgentPromptConstant.CHANNEL_ROUTER_SYSTEM_PROMPT`，显式关闭 `enable_thinking` 与 `enable_search`、`temperature=0.0`，支持 `STOP_TASK` 打断优先与进度查询直通 `DIRECT_CHAT`，所有 `targetTaskSeq`、发布目标类型、低置信度与超时均由 Java 核心硬校验。
+  - **0ms Fast Path**：保留 8 个扁平一级斜杠指令（`/bind`、`/help`、`/new`、`/tasks`、`/ppt`、`/task`、`/publish [#编号]`、`/stop [#编号]`，已移除 `/web`）、显式前缀 `#编号`（仅对处于 `PREVIEW/PUBLISHED` 态的站点类 `TASK` 触发 `#2 发布`，纯脚本/文件类任务不误触发；`#1 关掉` 直通停止）、唯一 15 分钟内 `OUTLINE_DRAFT` 精确确认词；未绑定/停用群友 `allowLlmRouter=false`，0ms 硬拦截直通主干 `CHAT`；
+  - **~300ms Slow Path**：仅对已绑定用户的模糊自然语言触发，系统提示词收敛于 `AgentPromptConstant.CHANNEL_ROUTER_SYSTEM_PROMPT`，动态注入 `<available_skills>` 与 `<attached_files>`，显式关闭 `enable_thinking` 与 `enable_search`、`temperature=0.0`，所有 `targetTaskSeq`、站点可发布状态、低置信度与超时均由 Java 核心硬校验。
 - **全渠道统一反向 `/bind` 8 位绑定码 & 双键记忆隔离**：
   - 用户在 Web 个人中心「账号安全」Tab 调用 `POST /api/channels/bind-code` 获取一次性 8 位去易混字符绑定码（32^8 ≈ 1.1 万亿空间 + Redis TTL 300s），在飞书或 QQ 私聊/群聊发送 `/bind <code>` 通过 Lua `GET + DEL` 原子绑定或无缝换绑（换绑/解绑自动物理清理旧 DM 指针）；
-  - **私聊（DM）**：必须先 `/bind`，会话同步至 Web 左侧栏（带飞书/QQ 徽标与 15 秒切屏节流同步），启用个人 `MEMORY.md`；支持 `chat`、`/ppt`、`/web`、`/publish [#seq]`、`/stop [#seq]`、`/tasks` 及自然语言直达；
-  - **群聊（Group）**：归属独立配置的**系统群聊服务账号**（`webagent.channel.group-bot-user-id`），`agent_user_key = "group:{channel}:{groupId}"` 且彻底关闭长期记忆/记忆工具/工作区上下文/Transcript；普通 `chat` 免绑定开放并注入 3 级降级 `speakerLabel`；已绑定群成员可在群内协同创作 PPT 与网页应用，支持 `/publish [#seq]` 一键发布与 `/stop [#seq]` 打断任务（群聊交付绝不下发会 403 的 `/c/{convId}`）；群小时频控统一收纳至单个 Redis Hash `channel:group:limit:{yyyyMMddHH}:{channel}:{groupId}`（field 为 `chat` / `ppt` / `web`，2h TTL）。
+  - **私聊（DM）**：必须先 `/bind`，会话同步至 Web 左侧栏（带飞书/QQ 徽标与 15 秒切屏节流同步），启用个人 `MEMORY.md`；支持 `chat`、`/ppt`、`/task`、`/publish [#seq]`、`/stop [#seq]`、`/tasks`、文件/图片直接发送及自然语言直达；
+  - **群聊（Group）**：归属独立配置的**系统群聊服务账号**（`webagent.channel.group-bot-user-id`），`agent_user_key = "group:{channel}:{groupId}"` 且彻底关闭长期记忆/记忆工具/工作区上下文/Transcript；普通 `chat` 免绑定开放并注入 3 级降级 `speakerLabel`；已绑定群成员可在群内协同创作 PPT 与 Task 任务（网页/脚本/数据分析），支持 `/publish [#seq]` 一键发布与 `/stop [#seq]` 打断任务（群聊交付绝不下发会 403 的 `/c/{convId}`）；群小时频控统一收纳至单个 Redis Hash `channel:group:limit:{yyyyMMddHH}:{channel}:{groupId}`（field 为 `chat` / `ppt` / `task`，2h TTL）。
 - **Redis Key 全景（`RedisKeyConstant` 共 9 个前缀，其中 IM 仅 2 个）**：
   - 通用与认证（7 个）：`turn:events:{turnId}`、`sandbox:lock:user:{userId}`、`auth:email:code:*`、`auth:email:cooldown:*`、`auth:email:daily:email:*`、`auth:email:daily:ip:*`、`oauth:state:{state}`；
   - IM 渠道（2 个）：`channel:bind:code:{code}`（Web→IM 一次性绑定码）、`channel:group:limit:{yyyyMMddHH}:{channel}:{groupId}`（群小时 Hash 频控）。
-- **无状态 HMAC `.pptx` 签名下载**：`GET /api/artifacts/{id}/public-download/{filename}?exp=&sig=`（兼容路径段防 QQ 富媒体截断 query）使用域分离派生密钥常量时间验签，严格仅放行 `status == READY && kind == ppt_file` 产物。
-- **关键配置段（`webagent.channel.*`）**：`public-base-url`、`bind-code-ttl-seconds`、`download-sign-ttl-seconds`、`download-sign-secret`、`group-bot-user-id`、`allow-unbound-group-chat`、`group-hourly-chat-limit`、`group-hourly-ppt-limit`、`group-hourly-web-limit`、`router.{enabled,model-slot,timeout-seconds}`、`feishu.*`、`qq-bot.*`。
+- **无状态 HMAC 文件签名下载**：`GET /api/artifacts/{id}/public-download/{filename}?exp=&sig=`（兼容路径段防 QQ 富媒体截断 query）使用域分离派生密钥常量时间验签，严格仅放行 `status == READY && kind IN (ppt_file, workspace_file)` 产物且强制 `Content-Disposition: attachment` + `X-Content-Type-Options: nosniff`。
+- **关键配置段（`webagent.channel.*`）**：`public-base-url`、`bind-code-ttl-seconds`、`download-sign-ttl-seconds`、`download-sign-secret`、`group-bot-user-id`、`allow-unbound-group-chat`、`group-hourly-chat-limit`、`group-hourly-ppt-limit`、`group-hourly-task-limit`、`router.{enabled,model-slot,timeout-seconds}`、`feishu.*`、`qq-bot.*`。
 - **生产上线前手工清单**：
   1. 在 PostgreSQL 手工执行 `docs/schema.sql` 增量 SQL（`chat_conversation` 3 列 + `channel_user_identity` + `channel_conversation_binding`（含 `trunk_conversation_id`）+ `channel_task` + `channel_task_event`）；
   2. 预置专用系统群聊服务账号，将其 `users.id` 写入 `WEBAGENT_CHANNEL_GROUP_BOT_USER_ID`；
@@ -230,23 +248,24 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
 | | `channel_conversation_binding` | IM 聊天窗口（DM/Group）↔ 常驻主干 `trunk_conversation_id` 指针表（DB 保留可空旧列 `active_conversation_id` 零停机兼容） |
 | | `channel_task` | IM 窗口轻量任务账本表（1 作品 = 1 任务卡 `#seq` = 1 独立分支 `conversation_id`，含状态、摘要、公开链接、主干增量水位 `last_trunk_msg_id` 与归档标志） |
 | | `channel_task_event` | IM 分支任务控制面只追加活动事件表（记录 `STARTED` / `CONTINUED` / `OUTLINE_READY` / `PREVIEW_READY` / `PPT_READY` / `PUBLISHED` / `STOPPED` / `FAILED`，支撑 Router 与主干 `<recent_channel_activity>` L1 热推与 L2 详情查询） |
-| **站点与产物** | `site` | 多应用站点实体（一会话一站点，`current_version` / `preview_version`） |
-| | `artifact` | 统一 MinIO 对象索引（`web_app` / `ppt` / `document` / `image` 等） |
+| **站点与产物** | `site` | 多应用站点实体（Task 会话触发 `init_web_app` 时懒建，`current_version` / `preview_version`） |
+| | `artifact` | 统一 MinIO 对象索引（`web_app` / `workspace_file` / `upload` / `ppt` / `ppt_file` / `site_dist` / `site_src` 等） |
 | | `deploy_version` | 站点预览、发布与回滚历史（关联 `dist` 与 `src` artifact） |
 | **PPT 文稿** | `ppt_deck` | PPT 演示文稿主表（主题、大纲 JSON、分页 JSON、导出的 `.pptx` artifact 关联） |
-| **AgentScope 官方** | `agentscope_store` / `agentscope_*_state` | 工作区记忆（`MEMORY.md`）与对话状态持久化（由 `agentscope-extensions-jdbc` 自动管理） |
+| **AgentScope 官方** | `agentscope_store` / `agentscope_*_state` / `agentscope_skills` / `agentscope_skill_resources` | 工作区记忆（`MEMORY.md`）、对话状态及平台级 Skill 技能仓库持久化（由 `agentscope-extensions-jdbc` 与 `agentscope-extensions-skill-postgresql-repository` 管理） |
 
 ### 6.2 REST API 全览（统一 GET / POST + `Result<T>`）
 
 | 控制器 | 路由前缀 | 核心接口 |
 | :--- | :--- | :--- |
 | `UserController` | `/api/users` | **公开**：`POST /email/code`、`POST /register`、`POST /login`、`POST /login/email-code`、`POST /password/reset`、`POST /logout`、`GET /oauth/{provider}/authorize`、`POST /oauth/{provider}/callback`<br>**需登录**：`GET /profile`、`POST /profile/update`、`POST /password/update`、`POST /email/bind-code`、`POST /email/bind`、`POST /oauth/{provider}/bind-url`、`POST /oauth/{provider}/unbind`、`GET /memory`、`POST /memory/update`、`POST /memory/daily/delete` |
-| `ConversationController` | `/api/chat/conversations` | `POST ""`、`GET ""`、`GET /{id}`、`GET /{id}/messages`、`POST /{id}/fork`、`POST /{id}/promote`、`POST /{id}/delete` |
+| `ConversationController` | `/api/chat/conversations` | `POST ""`、`GET ""`、`GET /{id}`（含 `workspaceFiles`）、`GET /{id}/messages`、`POST /{id}/fork`（`task` 模式拒分叉）、`POST /{id}/promote`、`POST /{id}/delete` |
 | `TurnController` | `/api/chat/turns` | `POST ""`、`POST /edit-last`、`GET /{id}/events`（SSE）、`POST /{id}/stop` |
 | `SiteController` | `/api/sites` | `GET ""`、`GET /{siteId}`、`GET /{siteId}/versions`、`GET /{siteId}/files`、`GET /{siteId}/file`、`GET /{siteId}/download`、`POST /{siteId}/publish`、`POST /{siteId}/rollback` |
 | `PptController` | `/api/ppt` | `GET /themes`、`GET /by-conversation/{conversationId}`、`POST /{deckId}/outline/update`、`POST /{deckId}/slide/update`、`POST /{deckId}/theme` |
 | `ChannelBindController` | `/api/channels` | **需登录**：`POST /bind-code`（生成 8 位反向 `/bind` 码）、`GET /bindings`（查询已绑定 IM 渠道）、`POST /bindings/{id}/unbind`（解绑渠道并清理 DM 指针） |
-| `ArtifactController` | `/api/artifacts` | **需登录**：`POST /upload`、`GET /{id}/content`、`GET /{id}/download`<br>**免登 HMAC 验签**：`GET /{id}/public-download/{filename}`（仅放行 `READY && ppt_file`） |
+| `SkillController` | `/api/skills` | **需登录**：`GET /available`（面向全量用户返回已启用 Skill 轻量简介目录）<br>**当前由 `AdminRoleInterceptor` 按角色守卫（未来支持按用户/归属权细粒度鉴权）**：`GET ""`、`GET /{name}`、`POST /save`、`POST /{name}/toggle`、`POST /{name}/delete`、`POST /import-git`（1 步受控公开 HTTPS Git 拉取与安全扫描导入） |
+| `ArtifactController` | `/api/artifacts` | **需登录**：`POST /upload`、`GET /{id}/content`（PPT JSON）、`GET /{id}/raw`（安全原始文件流，仅光栅图/PDF inline，其余强制 attachment + CSP sandbox）、`GET /{id}/download`<br>**免登 HMAC 验签**：`GET /{id}/public-download/{filename}`（放行 `READY && (ppt_file | workspace_file)`，强制 attachment + nosniff） |
 | `FileController` | `/api/files` | `POST /upload`、`POST /upload/batch`、`GET /view/{*objectKey}`（公开只读代理 MinIO 对象） |
 | `SiteAuthzController` | `/internal` | `GET /internal/site-authz`（仅 Nginx `internal` 子请求调用） |
 | `DevStaticSiteController` | `/sites/**`、`/sites-preview/**` | 仅本地开发态开启 `webagent.site.dev-static-serving=true` 时生效 |
@@ -261,7 +280,7 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
 | :--- | :--- | :--- | :--- |
 | **后端运行时** | Java / Spring Boot | `Java 21` / `Spring Boot 4.1.1` | 启用 `server.forward-headers-strategy: native` |
 | **ORM / 数据库** | MyBatis-Plus / PostgreSQL | `mybatis-plus-spring-boot4-starter 3.5.17` / PG `15+` | 含 `PgJsonbTypeHandler` 与 `AuditMetaObjectHandler` |
-| **AI Harness** | AgentScope Java | `2.0.5`（`harness` + `dashscope` + `openai` + `jdbc`） | 配置 `maven-central-direct` 直连仓库 |
+| **AI Harness** | AgentScope Java | `2.0.5`（`harness` + `dashscope` + `openai` + `jdbc` + `skill-postgresql-repository` + `skill-git-repository`） | 配置 `maven-central-direct` 直连仓库 |
 | **缓存与发信** | Spring Data Redis / Spring Boot Mail | Boot 4.1.1 管理 | Redis Stream SSE + Lua 原子脚本 + SMTP 465 SSL |
 | **存储与文档** | MinIO / Apache POI / PDFBox | `minio 9.0.4`（OkHttp `5.5.1`）/ `poi-ooxml 5.4.1` / `pdfbox 3.0.5` | 对象存储由 `ObjectStorageManager` 隔离 |
 | **IM 渠道 SDK** | Feishu `oapi-sdk` / OkHttp | `oapi-sdk 2.8.2` / `okhttp 5.5.1` | 飞书内置 shaded OkHttp 与主工程零冲突；QQ Gateway 复用 `externalOkHttpClient` |
@@ -280,7 +299,7 @@ web-agent/
 │   ├── common/         # constant / enums / exception / result / util（ExpiringCache、BeanCopyUtils、JwtUtils、ArtifactDownloadSignUtils、PasswordHashUtils、MailTemplateUtils 等）
 │   ├── config/         # WebAgentProperties、WebMvcConfig、AuthTokenInterceptor、AuditMetaObjectHandler、ExternalHttpClientConfig、AgentScopeConfig、MinioConfig、Jackson2Config、SiteLinkConfig、PgJsonbTypeHandler、AsyncConfig
 │   ├── controller/     # 10 个纯薄 REST 控制器（含 ChannelBindController）
-│   ├── manager/        # UserAccountManager、ChannelBindingManager、ChannelTaskManager、TurnPersistenceManager、PptDeckManager、PptCatalogManager、DocumentIngestManager、AgentStateManager、MinioObjectStorageManager
+│   ├── manager/        # UserAccountManager、ArtifactManager、ChannelBindingManager、ChannelTaskManager、TurnPersistenceManager、PptDeckManager、SkillRepositoryManager、AgentStateManager、MinioObjectStorageManager
 │   ├── mapper/         # MyBatis-Plus Mapper 接口
 │   ├── model/          # request / param / dto / po / vo
 │   ├── processor/      # 通用 Pipeline 责任链框架 + processor/ppt/*
@@ -313,10 +332,10 @@ web-agent/
 | 领域 | 当前现状 | 后续演进建议 |
 | :--- | :--- | :--- |
 | **同域 `<iframe>` 隔离** | 同域部署下所有 `/sites/` 与 `/sites-preview/` 均挂载严格 CSP（`connect-src 'none'; form-action 'none'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'`） | 对外全面开放前，将 `webagent.site.preview-base-url` / `publish-base-url` 切至独立预览子域 + 隔离 Cookie |
-| **RBAC 权限控制** | 已完整建好 6 表并默认分配 `USER` / `ADMIN` 角色，`UserVO.roles` 已透传前端 | Phase 2 引入管理后台或计费套餐时，基于 `permissions` / `role_permissions` 增加注解/拦截器级细粒度鉴权 |
+| **RBAC 权限控制** | 已落地 `AdminRoleInterceptor` 实时查库校验 `/api/admin/**` 与 `/api/skills/**`（排除 `/api/skills/available`）的 `ADMIN` 角色，`UserVO.roles` 同步驱动前端技能管理入口显示 | 后续按需基于 `permissions` / `role_permissions` 与资源归属权开放普通用户上传私有 Skill |
 | **更多登录方式** | 已上线 邮箱密码 / 邮箱验证码 / GitHub / QQ 互联；手机号登录暂缓（受国内个人开发者短信签名政策限制） | 后续按需评估阿里云「号码认证服务（短信认证）」+ 人机校验，或办理个体户后一次性解锁微信扫码 + 企业短信 |
-| **云端构建沙箱** | 当前单机 Docker DooD + `UserSandboxLock` 并发限制 | 流量增长后通过 `SandboxSpecFactory` 平滑切换至阿里云 AgentRun + NAS 弹性沙箱 |
-| **自动化验证** | 后端 `.\mvnw.cmd test` 249 用例 + 前端 Vitest 119 用例全部自动化通过 | 同步更新 `e2e-tests/` Playwright 端到端用例适配邮箱认证与 IM 绑定流程 |
+| **云端构建沙箱** | 当前单机 Docker DooD + `LazyTaskSandboxSession` 单轮懒启动 + `--network=none` + `UserSandboxLock` | 流量增长后通过 `SandboxSpecFactory` 平滑切换至阿里云 AgentRun + NAS 弹性沙箱 |
+| **自动化验证** | 后端 `.\mvnw.cmd test` 275 用例 + 前端 Vitest 124 用例及 `vite build` 全部自动化通过 | 同步更新 `e2e-tests/` Playwright 端到端用例适配 Task 模式与 Skill 管理流程 |
 
 ---
 

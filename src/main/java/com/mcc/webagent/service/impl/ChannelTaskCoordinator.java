@@ -15,6 +15,7 @@ import com.mcc.webagent.model.dto.ChannelInboundMessageDTO;
 import com.mcc.webagent.model.dto.ConversationDTO;
 import com.mcc.webagent.model.dto.SiteDTO;
 import com.mcc.webagent.model.param.ChannelTaskUpdateParam;
+import com.mcc.webagent.model.param.ChannelTaskUpdateParam;
 import com.mcc.webagent.model.param.ChannelTaskWindowParam;
 import com.mcc.webagent.model.param.SiteVersionParam;
 import com.mcc.webagent.model.po.ChannelTaskPO;
@@ -140,23 +141,41 @@ class ChannelTaskCoordinator {
 
         if (explicitSeq != null) {
             ChannelTaskPO explicitTask = findTaskBySeq(window, recentTasks, explicitSeq);
-            if (explicitTask == null || !AgentModeEnum.WEB_APP.matches(explicitTask.getMode())) {
+            if (explicitTask == null || !AgentModeEnum.TASK.matches(explicitTask.getMode())) {
                 ChannelReplySender.safeReplyText(adapter, inbound,
-                        "未找到编号为 #" + explicitSeq + " 的网页应用任务，请发送 /tasks 查看任务列表。");
+                        "未找到编号为 #" + explicitSeq + " 的可发布网页应用任务，请发送 /tasks 查看任务列表。");
                 return;
             }
             publishWebAppTask(adapter, inbound, isGroup, ownerUserId, explicitTask);
             return;
         }
 
-        ChannelTaskPO latestWeb = ChannelTaskManager.findLatestTaskByMode(recentTasks, AgentModeEnum.WEB_APP);
-        if (latestWeb != null) {
-            publishWebAppTask(adapter, inbound, isGroup, ownerUserId, latestWeb);
+        ChannelTaskPO latestPublishable = findLatestPublishableTask(recentTasks);
+        if (latestPublishable != null) {
+            publishWebAppTask(adapter, inbound, isGroup, ownerUserId, latestPublishable);
             return;
         }
 
         ChannelReplySender.safeReplyText(adapter, inbound,
-                "当前聊天窗口暂无可发布的网页应用任务，请先发送 /web <需求> 构建应用，或发送 /tasks 查看任务列表。");
+                "当前聊天窗口暂无可发布的网页应用任务，请先发送 /task <需求> 构建网页应用，或发送 /tasks 查看任务列表。");
+    }
+
+    private ChannelTaskPO findLatestPublishableTask(List<ChannelTaskPO> recentTasks) {
+        if (recentTasks == null || recentTasks.isEmpty()) {
+            return null;
+        }
+        for (ChannelTaskPO task : recentTasks) {
+            if (task == null || Boolean.TRUE.equals(task.getArchived())
+                    || !AgentModeEnum.TASK.matches(task.getMode())
+                    || task.getConversationId() == null) {
+                continue;
+            }
+            SiteDTO site = siteService.findByConversationId(task.getConversationId());
+            if (site != null && site.getId() != null && site.getPreviewVersion() != null) {
+                return task;
+            }
+        }
+        return null;
     }
 
     void publishWebAppTask(
@@ -198,9 +217,13 @@ class ChannelTaskCoordinator {
             }
 
             String summary = "网页应用 v" + liveVersion + " 已正式发布";
-            channelTaskManager.recordMilestone(
-                    task, branchConv.getId(), ChannelTaskStatusEnum.PUBLISHED, null, summary, fullPublishUrl,
-                    ChannelTaskEventTypeEnum.PUBLISHED);
+            channelTaskManager.recordMilestone(task, ChannelTaskUpdateParam.builder()
+                    .conversationId(branchConv.getId())
+                    .status(ChannelTaskStatusEnum.PUBLISHED.getCode())
+                    .latestSummary(summary)
+                    .publicUrl(fullPublishUrl)
+                    .eventType(ChannelTaskEventTypeEnum.PUBLISHED)
+                    .build());
         } catch (BusinessException be) {
             ChannelReplySender.safeReplyText(adapter, inbound,
                     be.getMessage() != null ? be.getMessage() : "发布失败，请确认应用已完成构建。");

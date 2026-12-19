@@ -368,8 +368,8 @@ public final class ChannelContextFormatter {
         if (AgentModeEnum.PPT.matches(modeCode)) {
             return "PPT";
         }
-        if (AgentModeEnum.WEB_APP.matches(modeCode)) {
-            return "WEB_APP";
+        if (AgentModeEnum.TASK.matches(modeCode)) {
+            return "TASK";
         }
         return modeCode != null && !modeCode.isBlank() ? modeCode.trim().toUpperCase(Locale.ROOT) : "TASK";
     }
@@ -378,8 +378,8 @@ public final class ChannelContextFormatter {
         if (AgentModeEnum.PPT.matches(modeCode)) {
             return "PPT";
         }
-        if (AgentModeEnum.WEB_APP.matches(modeCode)) {
-            return "网页应用";
+        if (AgentModeEnum.TASK.matches(modeCode)) {
+            return "Task";
         }
         return "任务";
     }

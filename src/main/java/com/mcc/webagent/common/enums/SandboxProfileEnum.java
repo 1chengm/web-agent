@@ -9,9 +9,9 @@ package com.mcc.webagent.common.enums;
 public enum SandboxProfileEnum {
 
     /**
-     * Vue Web 应用 Docker 构建沙箱配置（会话键格式：{@code webapp:site-{siteId}}）。
+     * 通用 Task Docker 沙箱配置（会话键格式：{@code task:conv-{convId}}）。
      */
-    WEB_APP("webapp:site-"),
+    TASK("task:conv-"),
 
     /**
      * M4 预留 PPT 沙箱配置（会话键格式：{@code ppt:conv-{convId}}）。
@@ -29,9 +29,9 @@ public enum SandboxProfileEnum {
     }
 
     /**
-     * 根据站点或会话主键派生显式隔离的沙箱会话 ID。
+     * 根据会话主键派生显式隔离的沙箱会话 ID。
      *
-     * @param resourceId 资源主键（WEB_APP 传 siteId，PPT 传 conversationId）
+     * @param resourceId 资源主键（会话 ID）
      * @return 派生后的沙箱隔离 sessionId
      */
     public String deriveSessionId(long resourceId) {

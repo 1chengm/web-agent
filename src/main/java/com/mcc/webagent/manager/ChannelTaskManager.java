@@ -2,6 +2,7 @@ package com.mcc.webagent.manager;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.mcc.webagent.common.enums.AgentModeEnum;
 import com.mcc.webagent.common.enums.ChannelTaskEventTypeEnum;
 import com.mcc.webagent.common.enums.ChannelTaskStatusEnum;
@@ -10,6 +11,7 @@ import com.mcc.webagent.mapper.ChannelTaskEventMapper;
 import com.mcc.webagent.mapper.ChannelTaskMapper;
 import com.mcc.webagent.model.param.ChannelTaskCreateParam;
 import com.mcc.webagent.model.param.ChannelTaskEventCreateParam;
+import com.mcc.webagent.model.param.ChannelTaskQueryParam;
 import com.mcc.webagent.model.param.ChannelTaskUpdateParam;
 import com.mcc.webagent.model.param.ChannelTaskWindowParam;
 import com.mcc.webagent.model.po.ChannelTaskEventPO;
@@ -18,6 +20,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Component;
+import org.springframework.util.CollectionUtils;
 import org.springframework.util.StringUtils;
 
 import java.time.OffsetDateTime;
@@ -27,8 +30,8 @@ import java.util.List;
 
 /**
  * IM 窗口轻量任务账本（{@code channel_task} + {@code channel_task_event}）聚合 Manager：
- * 组合多 DAO 完成窗口内自增短编号 {@code task_seq} 分配（并发唯一键冲突自动重试）、近期活跃任务检索、
- * 里程碑进度回填、批量归档以及控制面活动事件写入与时间线查询，严格遵守单向分层（严禁依赖 Service）。
+ * 统一通过 {@link #buildTaskQueryWrapper}、{@link #buildTaskUpdateWhereWrapper} 与 {@link #buildEventQueryWrapper}
+ * 收敛全部 MyBatis-Plus 条件拼装，配合实体 patch 自动忽略 {@code null} 字段更新，严格遵守单向分层与开闭原则。
  *
  * @author web-agent
  * @since 2026-12-05
@@ -105,6 +108,17 @@ public class ChannelTaskManager {
     }
 
     /**
+     * 按统一查询参数检索任务卡列表。
+     */
+    public List<ChannelTaskPO> listTasks(ChannelTaskQueryParam query) {
+        if (query == null) {
+            return Collections.emptyList();
+        }
+        List<ChannelTaskPO> rows = taskMapper.selectList(buildTaskQueryWrapper(query));
+        return rows != null ? rows : Collections.emptyList();
+    }
+
+    /**
      * 查询指定窗口下近期未归档的任务卡列表（按 {@code updated_at DESC, id DESC} 排序）。
      */
     public List<ChannelTaskPO> listRecentActiveTasks(ChannelTaskWindowParam window, int limit) {
@@ -112,17 +126,12 @@ public class ChannelTaskManager {
             return Collections.emptyList();
         }
         int safeLimit = limit <= 0 ? DEFAULT_TASK_LIST_LIMIT : Math.min(limit, MAX_TASK_LIST_LIMIT);
-        List<ChannelTaskPO> rows = taskMapper.selectList(
-                new LambdaQueryWrapper<ChannelTaskPO>()
-                        .eq(ChannelTaskPO::getChannelType, window.getChannelType())
-                        .eq(ChannelTaskPO::getAppId, normalizeKeyPart(window.getAppId()))
-                        .eq(ChannelTaskPO::getChatScope, window.getChatScope())
-                        .eq(ChannelTaskPO::getExternalChatId, window.getExternalChatId())
-                        .eq(ChannelTaskPO::getArchived, Boolean.FALSE)
-                        .orderByDesc(ChannelTaskPO::getUpdatedAt)
-                        .orderByDesc(ChannelTaskPO::getId)
-                        .last("LIMIT " + safeLimit));
-        return rows != null ? rows : Collections.emptyList();
+        return listTasks(ChannelTaskQueryParam.builder()
+                .window(window)
+                .archived(Boolean.FALSE)
+                .orderByUpdatedDesc(true)
+                .limit(safeLimit)
+                .build());
     }
 
     /**
@@ -132,13 +141,11 @@ public class ChannelTaskManager {
         if (!isValidWindow(window) || taskSeq <= 0) {
             return null;
         }
-        return taskMapper.selectOne(new LambdaQueryWrapper<ChannelTaskPO>()
-                .eq(ChannelTaskPO::getChannelType, window.getChannelType())
-                .eq(ChannelTaskPO::getAppId, normalizeKeyPart(window.getAppId()))
-                .eq(ChannelTaskPO::getChatScope, window.getChatScope())
-                .eq(ChannelTaskPO::getExternalChatId, window.getExternalChatId())
-                .eq(ChannelTaskPO::getTaskSeq, taskSeq)
-                .eq(ChannelTaskPO::getArchived, Boolean.FALSE));
+        return taskMapper.selectOne(buildTaskQueryWrapper(ChannelTaskQueryParam.builder()
+                .window(window)
+                .taskSeq(taskSeq)
+                .archived(Boolean.FALSE)
+                .build()));
     }
 
     /**
@@ -148,104 +155,99 @@ public class ChannelTaskManager {
         if (conversationId == null || conversationId <= 0L) {
             return null;
         }
-        return taskMapper.selectOne(new LambdaQueryWrapper<ChannelTaskPO>()
-                .eq(ChannelTaskPO::getConversationId, conversationId));
+        return taskMapper.selectOne(buildTaskQueryWrapper(ChannelTaskQueryParam.builder()
+                .conversationId(conversationId)
+                .build()));
     }
 
     /**
-     * 局部更新任务卡进度（仅更新非空字段，并显式刷新 {@code updatedAt}）。
+     * 统一局部更新任务卡：依托 MyBatis-Plus 默认 {@code FieldStrategy.NOT_NULL} 自动跳过 {@code null} 属性，
+     * 同时统一防无 WHERE 条件全表更新。
      */
-    public void updateTaskProgress(ChannelTaskUpdateParam param) {
-        if (param == null || param.getTaskId() == null || param.getTaskId() <= 0L) {
+    public int updateTaskProgress(ChannelTaskUpdateParam param) {
+        if (param == null) {
+            return 0;
+        }
+        LambdaUpdateWrapper<ChannelTaskPO> where = buildTaskUpdateWhereWrapper(param);
+        if (where.isEmptyOfWhere()) {
+            return 0;
+        }
+        ChannelTaskPO patch = BeanCopyUtils.copy(param, ChannelTaskPO::new);
+        patch.setId(null);
+        patch.setConversationId(null);
+        patch.setStatus(StringUtils.hasText(param.getStatus()) ? param.getStatus().trim() : null);
+        patch.setTitle(StringUtils.hasText(param.getTitle()) ? truncate(param.getTitle().trim(), MAX_TITLE_LENGTH) : null);
+        patch.setUpdatedAt(OffsetDateTime.now());
+        return taskMapper.update(patch, where);
+    }
+
+    /**
+     * 聚合回填分支任务里程碑并同步写入控制面活动事件（复用 {@link ChannelTaskUpdateParam}，异常静默兜底绝不中断 IM 交付）。
+     */
+    public void recordMilestone(ChannelTaskPO task, ChannelTaskUpdateParam param) {
+        if (param == null) {
             return;
         }
-        LambdaUpdateWrapper<ChannelTaskPO> wrapper = new LambdaUpdateWrapper<ChannelTaskPO>()
-                .eq(ChannelTaskPO::getId, param.getTaskId())
-                .set(ChannelTaskPO::getUpdatedAt, OffsetDateTime.now());
-        if (StringUtils.hasText(param.getStatus())) {
-            wrapper.set(ChannelTaskPO::getStatus, param.getStatus().trim());
-        }
-        if (StringUtils.hasText(param.getTitle())) {
-            wrapper.set(ChannelTaskPO::getTitle, truncate(param.getTitle().trim(), MAX_TITLE_LENGTH));
-        }
-        if (param.getLatestSummary() != null) {
-            wrapper.set(ChannelTaskPO::getLatestSummary, param.getLatestSummary());
-        }
-        if (param.getPublicUrl() != null) {
-            wrapper.set(ChannelTaskPO::getPublicUrl, param.getPublicUrl());
-        }
-        if (param.getLastTrunkMsgId() != null) {
-            wrapper.set(ChannelTaskPO::getLastTrunkMsgId, param.getLastTrunkMsgId());
-        }
-        if (param.getArchived() != null) {
-            wrapper.set(ChannelTaskPO::getArchived, param.getArchived());
-        }
-        taskMapper.update(null, wrapper);
-    }
-
-    /**
-     * 聚合回填分支任务里程碑并同步写入控制面活动事件（异常静默兜底，绝不中断 IM 交付主流程）。
-     */
-    public void recordMilestone(
-            ChannelTaskPO task,
-            Long branchConvId,
-            ChannelTaskStatusEnum newStatus,
-            String updatedTitle,
-            String latestSummary,
-            String publicUrl,
-            ChannelTaskEventTypeEnum eventType) {
         try {
             ChannelTaskPO targetTask = task != null
                     ? task
-                    : (branchConvId != null ? findByConversationId(branchConvId) : null);
+                    : (param.getConversationId() != null ? findByConversationId(param.getConversationId()) : null);
             if (targetTask == null || targetTask.getId() == null) {
                 return;
             }
-            updateTaskProgress(ChannelTaskUpdateParam.builder()
-                    .taskId(targetTask.getId())
-                    .status(newStatus != null ? newStatus.getCode() : null)
-                    .title(StringUtils.hasText(updatedTitle) ? updatedTitle.trim() : null)
-                    .latestSummary(latestSummary)
-                    .publicUrl(publicUrl)
-                    .build());
-            if (eventType != null && StringUtils.hasText(latestSummary)) {
-                insertEventForTask(targetTask, eventType, null, latestSummary);
+            param.setTaskId(targetTask.getId());
+            updateTaskProgress(param);
+            if (param.getEventType() != null && StringUtils.hasText(param.getLatestSummary())) {
+                insertEventForTask(targetTask, param.getEventType(), null, param.getLatestSummary());
             }
         } catch (Exception e) {
             log.warn("更新分支任务里程碑失败（已捕获不中断 IM 交付）：branchConvId={}, error={}",
-                    branchConvId, e.getMessage());
+                    param.getConversationId(), e.getMessage());
         }
     }
 
     /**
-     * 将指定窗口下所有未归档任务卡批量置为 {@code archived = true}（用于 {@code /new} 重置及 DM 解绑/换绑隔离）。
+     * 将指定窗口下所有未归档任务卡批量置为 {@code archived = true}（复用统一 {@link #updateTaskProgress}）。
      */
     public void archiveWindowTasks(ChannelTaskWindowParam window) {
         if (!isValidWindow(window)) {
             return;
         }
-        taskMapper.update(null, new LambdaUpdateWrapper<ChannelTaskPO>()
-                .eq(ChannelTaskPO::getChannelType, window.getChannelType())
-                .eq(ChannelTaskPO::getAppId, normalizeKeyPart(window.getAppId()))
-                .eq(ChannelTaskPO::getChatScope, window.getChatScope())
-                .eq(ChannelTaskPO::getExternalChatId, window.getExternalChatId())
-                .eq(ChannelTaskPO::getArchived, Boolean.FALSE)
-                .set(ChannelTaskPO::getArchived, Boolean.TRUE)
-                .set(ChannelTaskPO::getUpdatedAt, OffsetDateTime.now()));
+        updateTaskProgress(ChannelTaskUpdateParam.builder()
+                .matchWindow(window)
+                .matchArchived(Boolean.FALSE)
+                .archived(Boolean.TRUE)
+                .build());
+    }
+
+    /**
+     * 启动自愈：将进程重启前滞留 {@code RUNNING} 的未归档任务卡收敛为 {@code FAILED} 并补记一条失败事件。
+     */
+    public int reconcileOrphanRunningTasks() {
+        List<ChannelTaskPO> runningTasks = listTasks(ChannelTaskQueryParam.builder()
+                .status(ChannelTaskStatusEnum.RUNNING.getCode())
+                .archived(Boolean.FALSE)
+                .build());
+        if (runningTasks.isEmpty()) {
+            return 0;
+        }
+        for (ChannelTaskPO task : runningTasks) {
+            updateTaskProgress(ChannelTaskUpdateParam.builder()
+                    .taskId(task.getId())
+                    .matchStatus(ChannelTaskStatusEnum.RUNNING.getCode())
+                    .status(ChannelTaskStatusEnum.FAILED.getCode())
+                    .latestSummary("服务重启导致任务中断，请重新发起或继续指令")
+                    .build());
+            insertEventForTask(task, ChannelTaskEventTypeEnum.FAILED, "system", "服务重启中断，已自动收敛为失败态");
+        }
+        return runningTasks.size();
     }
 
     /**
      * 写入一条只追加的任务控制面活动事件；异常内部捕获打告警，确保绝不阻断 IM 主流程或交付回调。
      */
     public void insertEvent(ChannelTaskEventCreateParam param) {
-        if (param == null
-                || !StringUtils.hasText(param.getChannelType())
-                || !StringUtils.hasText(param.getChatScope())
-                || !StringUtils.hasText(param.getExternalChatId())
-                || param.getTaskId() == null
-                || param.getTaskSeq() == null
-                || param.getEventType() == null
-                || !StringUtils.hasText(param.getSummary())) {
+        if (param == null || !param.isValid()) {
             return;
         }
         try {
@@ -297,21 +299,12 @@ public class ChannelTaskManager {
             ChannelTaskWindowParam window,
             List<Long> activeTaskIds,
             int limit) {
-        if (!isValidWindow(window) || activeTaskIds == null || activeTaskIds.isEmpty()) {
+        if (!isValidWindow(window) || CollectionUtils.isEmpty(activeTaskIds)) {
             return Collections.emptyList();
         }
         int safeLimit = limit <= 0 ? DEFAULT_WINDOW_EVENT_LIMIT : Math.min(limit, MAX_EVENT_LIMIT);
-        List<ChannelTaskEventPO> rows = eventMapper.selectList(
-                new LambdaQueryWrapper<ChannelTaskEventPO>()
-                        .eq(ChannelTaskEventPO::getChannelType, window.getChannelType().trim())
-                        .eq(ChannelTaskEventPO::getAppId, normalizeKeyPart(window.getAppId()))
-                        .eq(ChannelTaskEventPO::getChatScope, window.getChatScope().trim())
-                        .eq(ChannelTaskEventPO::getExternalChatId, window.getExternalChatId().trim())
-                        .in(ChannelTaskEventPO::getTaskId, activeTaskIds)
-                        .orderByDesc(ChannelTaskEventPO::getCreatedAt)
-                        .orderByDesc(ChannelTaskEventPO::getId)
-                        .last("LIMIT " + safeLimit));
-        return reverseChronological(rows);
+        return reverseChronological(eventMapper.selectList(
+                buildEventQueryWrapper(window, null, activeTaskIds, safeLimit)));
     }
 
     /**
@@ -322,13 +315,99 @@ public class ChannelTaskManager {
             return Collections.emptyList();
         }
         int safeLimit = limit <= 0 ? DEFAULT_WINDOW_EVENT_LIMIT : Math.min(limit, MAX_EVENT_LIMIT);
-        List<ChannelTaskEventPO> rows = eventMapper.selectList(
-                new LambdaQueryWrapper<ChannelTaskEventPO>()
-                        .eq(ChannelTaskEventPO::getTaskId, taskId)
-                        .orderByDesc(ChannelTaskEventPO::getCreatedAt)
-                        .orderByDesc(ChannelTaskEventPO::getId)
-                        .last("LIMIT " + safeLimit));
-        return reverseChronological(rows);
+        return reverseChronological(eventMapper.selectList(
+                buildEventQueryWrapper(null, taskId, null, safeLimit)));
+    }
+
+    /**
+     * 判断近期活跃任务中是否存在尚未确认的 PPT 大纲草稿。
+     */
+    public static boolean hasAnyOutlineDraft(List<ChannelTaskPO> recentTasks) {
+        if (recentTasks == null) {
+            return false;
+        }
+        for (ChannelTaskPO task : recentTasks) {
+            if (task != null && !Boolean.TRUE.equals(task.getArchived())
+                    && AgentModeEnum.PPT.matches(task.getMode())
+                    && ChannelTaskStatusEnum.OUTLINE_DRAFT.matches(task.getStatus())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 在近期活跃任务列表中检索最近一条指定模式的任务卡。
+     */
+    public static ChannelTaskPO findLatestTaskByMode(List<ChannelTaskPO> recentTasks, AgentModeEnum mode) {
+        if (recentTasks == null || recentTasks.isEmpty() || mode == null) {
+            return null;
+        }
+        for (ChannelTaskPO task : recentTasks) {
+            if (task != null && !Boolean.TRUE.equals(task.getArchived()) && mode.matches(task.getMode())) {
+                return task;
+            }
+        }
+        return null;
+    }
+
+    // ======================== 统一 Query / Update Wrapper 构建器 ========================
+
+    private LambdaQueryWrapper<ChannelTaskPO> buildTaskQueryWrapper(ChannelTaskQueryParam q) {
+        ChannelTaskWindowParam w = q.getWindow();
+        boolean validWin = isValidWindow(w);
+        return Wrappers.<ChannelTaskPO>lambdaQuery()
+                .eq(validWin, ChannelTaskPO::getChannelType, validWin ? w.getChannelType() : null)
+                .eq(validWin, ChannelTaskPO::getAppId, validWin ? normalizeKeyPart(w.getAppId()) : null)
+                .eq(validWin, ChannelTaskPO::getChatScope, validWin ? w.getChatScope() : null)
+                .eq(validWin, ChannelTaskPO::getExternalChatId, validWin ? w.getExternalChatId() : null)
+                .eq(q.getTaskSeq() != null, ChannelTaskPO::getTaskSeq, q.getTaskSeq())
+                .eq(q.getConversationId() != null, ChannelTaskPO::getConversationId, q.getConversationId())
+                .eq(q.getArchived() != null, ChannelTaskPO::getArchived, q.getArchived())
+                .eq(StringUtils.hasText(q.getStatus()), ChannelTaskPO::getStatus, q.getStatus())
+                .orderByDesc(q.isOrderByTaskSeqDesc(), ChannelTaskPO::getTaskSeq)
+                .orderByDesc(q.isOrderByUpdatedDesc(), ChannelTaskPO::getUpdatedAt, ChannelTaskPO::getId)
+                .last(q.getLimit() != null && q.getLimit() > 0, "LIMIT " + q.getLimit());
+    }
+
+    private LambdaUpdateWrapper<ChannelTaskPO> buildTaskUpdateWhereWrapper(ChannelTaskUpdateParam u) {
+        ChannelTaskWindowParam w = u.getMatchWindow();
+        boolean validWin = isValidWindow(w);
+        return Wrappers.<ChannelTaskPO>lambdaUpdate()
+                .eq(u.getTaskId() != null && u.getTaskId() > 0L, ChannelTaskPO::getId, u.getTaskId())
+                .eq(validWin, ChannelTaskPO::getChannelType, validWin ? w.getChannelType() : null)
+                .eq(validWin, ChannelTaskPO::getAppId, validWin ? normalizeKeyPart(w.getAppId()) : null)
+                .eq(validWin, ChannelTaskPO::getChatScope, validWin ? w.getChatScope() : null)
+                .eq(validWin, ChannelTaskPO::getExternalChatId, validWin ? w.getExternalChatId() : null)
+                .eq(u.getMatchArchived() != null, ChannelTaskPO::getArchived, u.getMatchArchived())
+                .eq(StringUtils.hasText(u.getMatchStatus()), ChannelTaskPO::getStatus, u.getMatchStatus());
+    }
+
+    private LambdaQueryWrapper<ChannelTaskEventPO> buildEventQueryWrapper(
+            ChannelTaskWindowParam w, Long taskId, List<Long> taskIds, int limit) {
+        boolean validWin = isValidWindow(w);
+        return Wrappers.<ChannelTaskEventPO>lambdaQuery()
+                .eq(validWin, ChannelTaskEventPO::getChannelType, validWin ? w.getChannelType().trim() : null)
+                .eq(validWin, ChannelTaskEventPO::getAppId, validWin ? normalizeKeyPart(w.getAppId()) : null)
+                .eq(validWin, ChannelTaskEventPO::getChatScope, validWin ? w.getChatScope().trim() : null)
+                .eq(validWin, ChannelTaskEventPO::getExternalChatId, validWin ? w.getExternalChatId().trim() : null)
+                .eq(taskId != null, ChannelTaskEventPO::getTaskId, taskId)
+                .in(!CollectionUtils.isEmpty(taskIds), ChannelTaskEventPO::getTaskId, taskIds)
+                .orderByDesc(ChannelTaskEventPO::getCreatedAt, ChannelTaskEventPO::getId)
+                .last(limit > 0, "LIMIT " + limit);
+    }
+
+    private int findMaxTaskSeq(ChannelTaskWindowParam window) {
+        List<ChannelTaskPO> latest = taskMapper.selectList(
+                buildTaskQueryWrapper(ChannelTaskQueryParam.builder()
+                        .window(window)
+                        .orderByTaskSeqDesc(true)
+                        .limit(1)
+                        .build()).select(ChannelTaskPO::getTaskSeq));
+        if (latest == null || latest.isEmpty() || latest.get(0) == null || latest.get(0).getTaskSeq() == null) {
+            return 0;
+        }
+        return latest.get(0).getTaskSeq();
     }
 
     private static List<ChannelTaskEventPO> reverseChronological(List<ChannelTaskEventPO> rows) {
@@ -352,54 +431,6 @@ public class ChannelTaskManager {
             return text == null ? "" : text;
         }
         return text.substring(0, Math.max(1, maxLen - 1)) + "…";
-    }
-
-    /**
-     * 判断近期活跃任务中是否存在尚未确认的 PPT 大纲草稿。
-     */
-    public static boolean hasAnyOutlineDraft(List<ChannelTaskPO> recentTasks) {
-        if (recentTasks == null) {
-            return false;
-        }
-        for (ChannelTaskPO task : recentTasks) {
-            if (task != null && !Boolean.TRUE.equals(task.getArchived())
-                    && AgentModeEnum.PPT.matches(task.getMode())
-                    && ChannelTaskStatusEnum.OUTLINE_DRAFT.matches(task.getStatus())) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * 在近期活跃任务列表中检索最近一条指定模式（如 {@code WEB_APP}）的任务卡。
-     */
-    public static ChannelTaskPO findLatestTaskByMode(List<ChannelTaskPO> recentTasks, AgentModeEnum mode) {
-        if (recentTasks == null || recentTasks.isEmpty() || mode == null) {
-            return null;
-        }
-        for (ChannelTaskPO task : recentTasks) {
-            if (task != null && !Boolean.TRUE.equals(task.getArchived()) && mode.matches(task.getMode())) {
-                return task;
-            }
-        }
-        return null;
-    }
-
-    private int findMaxTaskSeq(ChannelTaskWindowParam window) {
-        List<ChannelTaskPO> latest = taskMapper.selectList(
-                new LambdaQueryWrapper<ChannelTaskPO>()
-                        .select(ChannelTaskPO::getTaskSeq)
-                        .eq(ChannelTaskPO::getChannelType, window.getChannelType())
-                        .eq(ChannelTaskPO::getAppId, normalizeKeyPart(window.getAppId()))
-                        .eq(ChannelTaskPO::getChatScope, window.getChatScope())
-                        .eq(ChannelTaskPO::getExternalChatId, window.getExternalChatId())
-                        .orderByDesc(ChannelTaskPO::getTaskSeq)
-                        .last("LIMIT 1"));
-        if (latest == null || latest.isEmpty() || latest.get(0) == null || latest.get(0).getTaskSeq() == null) {
-            return 0;
-        }
-        return latest.get(0).getTaskSeq();
     }
 
     private static boolean isValidWindow(ChannelTaskWindowParam window) {

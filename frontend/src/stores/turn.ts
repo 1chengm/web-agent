@@ -19,6 +19,7 @@ import type {
 import { parseSiteIdFromUrl, parseVersionFromUrl } from '@/utils/blocks';
 import { useAuthStore } from './auth';
 import { useConversationStore } from './conversation';
+import { useFileArtifactStore } from './fileArtifact';
 import { usePptStore } from './ppt';
 import { useSiteStore } from './site';
 
@@ -375,6 +376,9 @@ export const useTurnStore = defineStore('turn', () => {
         if (data.kind === 'web_app' && data.status === 'ready') {
           const authStore = useAuthStore();
           useSiteStore().onArtifactReady(data, authStore.user?.id ?? null);
+          useFileArtifactStore().setPreferredTaskView('web_app');
+        } else if (data.kind === 'workspace_file' && data.status === 'ready') {
+          useFileArtifactStore().onArtifactReady(data);
         } else if (data.kind === 'ppt') {
           usePptStore().onArtifactUpdate(data, activeConversationId.value);
         }

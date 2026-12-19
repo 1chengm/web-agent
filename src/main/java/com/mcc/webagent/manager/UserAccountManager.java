@@ -2,6 +2,7 @@ package com.mcc.webagent.manager;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.mcc.webagent.common.constant.ChatConstant;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.enums.RoleCodeEnum;
@@ -201,17 +202,28 @@ public class UserAccountManager {
     }
 
     /**
-     * 查询用户当前有效的第三方 OAuth 绑定列表。
+     * 判断指定活跃用户是否具备目标 RBAC 角色（实时查库，确保撤权即时生效）。
+     */
+    public boolean hasRole(Long userId, RoleCodeEnum targetRole) {
+        if (userId == null || targetRole == null) {
+            return false;
+        }
+        UserPO user = findActiveUserById(userId);
+        List<String> codes = listRoleCodesByUserId(user.getId());
+        for (String code : codes) {
+            if (targetRole.getCode().equalsIgnoreCase(code)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 查询用户当前有效的第三方 OAuth 绑定 VO 列表。
      */
     public List<OAuthBindingVO> listOAuthBindingsByUserId(Long userId) {
-        if (userId == null) {
-            return Collections.emptyList();
-        }
-        List<UserOAuthIdentityPO> identities = oauthIdentityMapper.selectList(
-                new LambdaQueryWrapper<UserOAuthIdentityPO>()
-                        .eq(UserOAuthIdentityPO::getUserId, userId)
-                        .orderByAsc(UserOAuthIdentityPO::getCreatedAt));
-        if (identities == null || identities.isEmpty()) {
+        List<UserOAuthIdentityPO> identities = listOAuthIdentitiesByUserId(userId);
+        if (identities.isEmpty()) {
             return Collections.emptyList();
         }
         return identities.stream()
@@ -221,5 +233,51 @@ public class UserAccountManager {
                     return vo;
                 })
                 .toList();
+    }
+
+    public List<UserOAuthIdentityPO> listOAuthIdentitiesByUserId(Long userId) {
+        if (userId == null) {
+            return Collections.emptyList();
+        }
+        List<UserOAuthIdentityPO> identities = oauthIdentityMapper.selectList(
+                buildOAuthIdentityQueryWrapper(userId, null, null, null, true));
+        return identities != null ? identities : Collections.emptyList();
+    }
+
+    public UserOAuthIdentityPO findOAuthIdentityByProviderUid(String provider, String appId, String providerUserId) {
+        return oauthIdentityMapper.selectOne(
+                buildOAuthIdentityQueryWrapper(null, provider, appId != null ? appId : "", providerUserId, false));
+    }
+
+    public UserOAuthIdentityPO findOAuthIdentityByUserAndProvider(Long userId, String provider, String appId) {
+        return oauthIdentityMapper.selectOne(
+                buildOAuthIdentityQueryWrapper(userId, provider, appId != null ? appId : "", null, false));
+    }
+
+    public void insertOAuthIdentity(UserOAuthIdentityPO po) {
+        oauthIdentityMapper.insert(po);
+    }
+
+    public void updateOAuthIdentityById(UserOAuthIdentityPO patch) {
+        oauthIdentityMapper.updateById(patch);
+    }
+
+    public void deleteOAuthIdentity(Long identityId, Long userId) {
+        UserOAuthIdentityPO patch = new UserOAuthIdentityPO();
+        patch.setDeleteFlag(ChatConstant.DELETE_FLAG_DELETED);
+        patch.setUpdatedAt(OffsetDateTime.now());
+        oauthIdentityMapper.update(patch, Wrappers.<UserOAuthIdentityPO>lambdaUpdate()
+                .eq(UserOAuthIdentityPO::getId, identityId)
+                .eq(UserOAuthIdentityPO::getUserId, userId));
+    }
+
+    private LambdaQueryWrapper<UserOAuthIdentityPO> buildOAuthIdentityQueryWrapper(
+            Long userId, String provider, String appId, String providerUserId, boolean orderByCreatedAsc) {
+        return Wrappers.<UserOAuthIdentityPO>lambdaQuery()
+                .eq(userId != null, UserOAuthIdentityPO::getUserId, userId)
+                .eq(StringUtils.hasText(provider), UserOAuthIdentityPO::getProvider, provider)
+                .eq(appId != null, UserOAuthIdentityPO::getProviderAppId, appId)
+                .eq(StringUtils.hasText(providerUserId), UserOAuthIdentityPO::getProviderUserId, providerUserId)
+                .orderByAsc(orderByCreatedAsc, UserOAuthIdentityPO::getCreatedAt);
     }
 }

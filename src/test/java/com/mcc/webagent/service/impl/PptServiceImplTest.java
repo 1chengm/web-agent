@@ -16,6 +16,7 @@ import com.mcc.webagent.common.enums.PptStageEnum;
 import com.mcc.webagent.common.enums.SseEventTypeEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.config.WebAgentProperties;
+import com.mcc.webagent.manager.ArtifactManager;
 import com.mcc.webagent.manager.ObjectStorageManager;
 import com.mcc.webagent.manager.PptDeckManager;
 import com.mcc.webagent.manager.TurnPersistenceManager;
@@ -139,10 +140,12 @@ class PptServiceImplTest {
         when(storageManager.isAvailable()).thenReturn(true);
 
         props.getPpt().getImage().setProvider(PlaceholderImageStrategy.CODE);
-        pptDeckManager = Mockito.spy(new PptDeckManager(pptDeckMapper, artifactMapper, storageManager, props));
+        ArtifactManager artifactManager = new ArtifactManager(artifactMapper, storageManager, props);
+        pptDeckManager = Mockito.spy(new PptDeckManager(pptDeckMapper, artifactManager, storageManager, props));
         imageStrategyExecutor = new PptImageStrategyExecutor(List.of(new PlaceholderImageStrategy()), props);
 
         when(modelFactory.hasSlot(ModelSlotEnum.PPT)).thenReturn(true);
+        when(modelFactory.resolveEffectiveSlot(any())).thenCallRealMethod();
         when(modelFactory.getModel(ModelSlotEnum.PPT)).thenReturn(mockModel);
 
         PptPipelineProcessorHelper helper = assembleHelper(imageStrategyExecutor);
@@ -318,7 +321,7 @@ class PptServiceImplTest {
 
         verify(storageManager).putBytes(eq("web-agent"), eq("ppt/1/100/v2.pptx"), any(byte[].class), contains("presentationml"));
         verify(artifactMapper, never()).insert(any(ArtifactPO.class));
-        verify(artifactMapper).updateById(any(ArtifactPO.class));
+        verify(artifactMapper).update(any(ArtifactPO.class), any());
 
         long slideReadyFrames = frames.stream()
                 .filter(f -> "slide_ready".equals(asMeta(f).get("stage")))

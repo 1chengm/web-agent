@@ -15,7 +15,7 @@ import java.util.Map;
 /**
  * PPT 内置视觉主题与 Flex 布局预设只读资产目录（纯静态类路径资源加载，零数据库/Bean 依赖）：
  * 后端为唯一真源（{@code classpath:ppt/themes/*.json} 与 {@code presets.json}），
- * 供渲染器、Prompt 提示词与前端 {@code GET /api/ppt/themes} 共享。
+ * 供渲染器、Prompt 提示词与前端 {@code GET /api/ppt-decks/themes} 共享。
  *
  * @author web-agent
  * @since 2026-12-06

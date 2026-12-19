@@ -15,6 +15,7 @@ import {
 } from 'lucide-vue-next';
 import { useAuthStore } from '@/stores/auth';
 import { useConversationStore } from '@/stores/conversation';
+import { useFileArtifactStore } from '@/stores/fileArtifact';
 import { usePptStore } from '@/stores/ppt';
 import { useSiteStore } from '@/stores/site';
 import { useTurnStore } from '@/stores/turn';
@@ -52,6 +53,7 @@ const authStore = useAuthStore();
 const conversationStore = useConversationStore();
 const turnStore = useTurnStore();
 const siteStore = useSiteStore();
+const fileArtifactStore = useFileArtifactStore();
 const pptStore = usePptStore();
 
 const scrollContainer = ref<HTMLElement | null>(null);
@@ -107,19 +109,19 @@ const lastInheritedMessageId = computed<number | null>(() => {
 });
 
 const starterPrompts = computed(() => {
-  if (conversationStore.currentMode === 'web_app') {
+  if (conversationStore.currentMode === 'task') {
     return [
       {
-        tag: '品牌官网',
+        tag: '网页应用',
         text: '做一个精品手冲咖啡馆官网，包含菜单卡片和门店预约表单',
+      },
+      {
+        tag: '数据分析',
+        text: '用 Python 生成一份季度营收模拟数据 CSV，并绘制中文高清趋势图表与 Markdown 分析报告',
       },
       {
         tag: '效率工具',
         text: '构建一个简洁美观的番茄钟与待办事项管理面板',
-      },
-      {
-        tag: '作品展示',
-        text: '创建一个个人摄影作品集网页，支持分类筛选与灯箱预览',
       },
     ];
   }
@@ -335,7 +337,12 @@ function handlePreviewArtifact(block: ArtifactBlock): void {
     void pptStore.openCanvasForArtifact(block, conversationStore.activeConversationId);
     return;
   }
+  if (block.kind === 'workspace_file') {
+    fileArtifactStore.openFromBlock(block);
+    return;
+  }
   if (block.version == null) return;
+  fileArtifactStore.setPreferredTaskView('web_app');
   siteStore.selectPreviewVersion(
     block.version,
     block.previewUrl,
@@ -465,8 +472,8 @@ watch(
             style="color: var(--wa-text-primary)"
           >
             {{
-              conversationStore.currentMode === 'web_app'
-                ? '今天想构建什么网页应用？'
+              conversationStore.currentMode === 'task'
+                ? '今天想完成什么工作任务？'
                 : conversationStore.currentMode === 'ppt'
                   ? '今天想制作什么演示文稿？'
                   : '你好，我能帮什么忙吗？'
@@ -480,8 +487,8 @@ watch(
           style="color: var(--wa-text-muted)"
         >
           {{
-            conversationStore.currentMode === 'web_app'
-              ? '主 Agent 会自动激活 Web 构建器 Sub-Agent，在独立沙箱中编写并打包 Vue 3 应用，生成实时预览。'
+            conversationStore.currentMode === 'task'
+              ? '内置隔离容器沙箱、Python/Node 运行时与平台技能库，既可开发 Vue 网页应用，也可上传数据分析制图与生成文档报告。'
               : conversationStore.currentMode === 'ppt'
                 ? '输入主题或上传参考文档（PDF/DOCX/MD/TXT），先共创清晰大纲，再逐页流式生成与导出可编辑 .pptx。'
                 : '支持深度思考、联网搜索、工具调用链路追踪与跨会话长期记忆，随时为你解答问题。'
@@ -552,6 +559,14 @@ watch(
               class="mt-2 rounded-xl bg-red-500/10 px-3 py-1.5 text-xs text-red-600 dark:text-red-400"
             >
               {{ editError }}
+            </p>
+
+            <p
+              v-if="conversationStore.isTaskMode"
+              class="mt-1.5 text-[11px]"
+              style="color: var(--wa-text-muted)"
+            >
+              提示：编辑重跑仅回滚对话上下文，不会回滚沙箱工作区中已落盘的文件。
             </p>
 
             <div class="mt-2.5 flex items-center justify-end gap-2">

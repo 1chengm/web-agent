@@ -5,6 +5,7 @@ import com.mcc.webagent.common.enums.ChannelChatScopeEnum;
 import com.mcc.webagent.common.enums.ChannelTypeEnum;
 import com.mcc.webagent.common.util.JsonUtils;
 import com.mcc.webagent.config.WebAgentProperties;
+import com.mcc.webagent.model.dto.ChannelInboundAttachmentDTO;
 import com.mcc.webagent.model.dto.ChannelInboundMessageDTO;
 import com.mcc.webagent.rpc.http.QqBotHttpClient;
 import com.mcc.webagent.service.ChannelIngressService;
@@ -261,7 +262,9 @@ public class QqWsGateway extends AbstractChannelWsGateway {
 
         String msgId = d.path("id").asText("").trim();
         String content = d.path("content").asText("").trim();
-        boolean unsupported = content.isEmpty() && d.path("attachments").isArray() && !d.path("attachments").isEmpty();
+        List<ChannelInboundAttachmentDTO> attachments = parseQqAttachments(d.path("attachments"));
+        boolean hasRawAttachments = d.path("attachments").isArray() && !d.path("attachments").isEmpty();
+        boolean unsupported = content.isEmpty() && attachments.isEmpty() && hasRawAttachments;
         String nickname = firstNonBlank(
                 isGroup ? author.path("member_nickname").asText("") : "",
                 author.path("username").asText(""), author.path("nickname").asText(""));
@@ -280,8 +283,57 @@ public class QqWsGateway extends AbstractChannelWsGateway {
                 .externalNickname(nickname.isEmpty() ? null : nickname)
                 .textContent(content)
                 .unsupportedMessageType(unsupported)
-                .rawMessageType(unsupported ? "attachment" : "text")
+                .rawMessageType(!attachments.isEmpty() ? "attachment" : (unsupported ? "attachment" : "text"))
+                .attachments(attachments)
                 .build());
+    }
+
+    private static List<ChannelInboundAttachmentDTO> parseQqAttachments(JsonNode arr) {
+        if (arr == null || !arr.isArray() || arr.isEmpty()) {
+            return List.of();
+        }
+        List<ChannelInboundAttachmentDTO> list = new java.util.ArrayList<>(arr.size());
+        for (JsonNode item : arr) {
+            if (item == null || !item.isObject()) {
+                continue;
+            }
+            String url = item.path("url").asText("").trim();
+            if (url.isEmpty()) {
+                continue;
+            }
+            if (url.startsWith("//")) {
+                url = "https:" + url;
+            }
+            String contentType = item.path("content_type").asText("").trim();
+            String filename = item.path("filename").asText("").trim();
+            if (filename.isEmpty()) {
+                String ext = guessExtFromContentType(contentType);
+                filename = "qq-attachment-" + (list.size() + 1) + ext;
+            }
+            Long size = item.has("size") && item.get("size").isNumber() ? item.get("size").asLong() : null;
+            list.add(ChannelInboundAttachmentDTO.builder()
+                    .filename(filename)
+                    .contentType(contentType.isEmpty() ? null : contentType)
+                    .resourceLocator(url)
+                    .resourceType("attachment")
+                    .sizeBytes(size)
+                    .build());
+        }
+        return list;
+    }
+
+    private static String guessExtFromContentType(String contentType) {
+        if (contentType == null) {
+            return ".bin";
+        }
+        String lower = contentType.toLowerCase(java.util.Locale.ROOT);
+        if (lower.contains("png")) return ".png";
+        if (lower.contains("jpeg") || lower.contains("jpg")) return ".jpg";
+        if (lower.contains("webp")) return ".webp";
+        if (lower.contains("gif")) return ".gif";
+        if (lower.contains("pdf")) return ".pdf";
+        if (lower.contains("csv")) return ".csv";
+        return ".bin";
     }
 
     private final class GatewaySocketListener extends WebSocketListener {

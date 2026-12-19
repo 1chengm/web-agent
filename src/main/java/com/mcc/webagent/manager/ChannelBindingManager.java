@@ -1,7 +1,7 @@
 package com.mcc.webagent.manager;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.mcc.webagent.common.constant.ChatConstant;
 import com.mcc.webagent.common.enums.ChannelChatScopeEnum;
 import com.mcc.webagent.common.enums.ChannelIdentityScopeEnum;
@@ -25,8 +25,8 @@ import java.util.List;
 
 /**
  * IM 渠道外部身份绑定与聊天窗口活跃会话指针聚合 Manager：
- * 严格遵循单向分层（严禁依赖 Service）、标准 CRUD 命名（{@code find*} / {@code list*} / {@code insert*} / {@code update*} / {@code delete*}）
- * 及逻辑删除显式更新 {@code updatedAt} 规约。
+ * 通过 {@link #buildIdentityQueryWrapper} 与 {@link #buildChatBindingQueryWrapper} 统一收敛查询条件，
+ * 局部更新依托 MyBatis-Plus 实体 patch 自动忽略 {@code null} 字段（仅显式置空字段使用 {@code set(..., null)}）。
  *
  * @author web-agent
  * @since 2026-12-05
@@ -49,20 +49,12 @@ public class ChannelBindingManager {
                 || !StringUtils.hasText(param.getExternalUserId())) {
             return null;
         }
-        return identityMapper.selectOne(new LambdaQueryWrapper<ChannelUserIdentityPO>()
-                .eq(ChannelUserIdentityPO::getChannelType, param.getChannelType())
-                .eq(ChannelUserIdentityPO::getAppId, normalizeKeyPart(param.getAppId()))
-                .eq(ChannelUserIdentityPO::getIdentityScope, param.getIdentityScope())
-                .eq(ChannelUserIdentityPO::getExternalGroupId, normalizeKeyPart(param.getExternalGroupId()))
-                .eq(ChannelUserIdentityPO::getExternalUserId, param.getExternalUserId()));
+        return identityMapper.selectOne(buildIdentityQueryWrapper(null, null, param, true, false));
     }
 
     /**
      * 群聊场景下解析发送者的有效绑定身份：
-     * <ul>
-     *   <li>{@code FEISHU} / 统一身份渠道：直接查 {@code (UNIFIED, "", externalUserId)}；</li>
-     *   <li>{@code QQ_BOT}：优先查 {@code (GROUP_MEMBER, externalGroupId, externalUserId)}，未命中时回退 {@code (DM, "", externalUserId)}。</li>
-     * </ul>
+     * {@code FEISHU} 查 {@code UNIFIED}；{@code QQ_BOT} 优先查 {@code GROUP_MEMBER}，未命中回退 {@code DM}。
      */
     public ChannelUserIdentityPO findActiveIdentityForGroup(ChannelIdentityQueryParam param) {
         if (param == null
@@ -113,12 +105,7 @@ public class ChannelBindingManager {
                 || !StringUtils.hasText(param.getIdentityScope())) {
             return null;
         }
-        return identityMapper.selectOne(new LambdaQueryWrapper<ChannelUserIdentityPO>()
-                .eq(ChannelUserIdentityPO::getUserId, userId)
-                .eq(ChannelUserIdentityPO::getChannelType, param.getChannelType())
-                .eq(ChannelUserIdentityPO::getAppId, normalizeKeyPart(param.getAppId()))
-                .eq(ChannelUserIdentityPO::getIdentityScope, param.getIdentityScope())
-                .eq(ChannelUserIdentityPO::getExternalGroupId, normalizeKeyPart(param.getExternalGroupId())));
+        return identityMapper.selectOne(buildIdentityQueryWrapper(null, userId, param, true, false));
     }
 
     /**
@@ -129,10 +116,7 @@ public class ChannelBindingManager {
             return Collections.emptyList();
         }
         List<ChannelUserIdentityPO> list = identityMapper.selectList(
-                new LambdaQueryWrapper<ChannelUserIdentityPO>()
-                        .eq(ChannelUserIdentityPO::getUserId, userId)
-                        .orderByAsc(ChannelUserIdentityPO::getCreatedAt)
-                        .orderByAsc(ChannelUserIdentityPO::getId));
+                buildIdentityQueryWrapper(null, userId, null, false, true));
         return list != null ? list : Collections.emptyList();
     }
 
@@ -143,9 +127,7 @@ public class ChannelBindingManager {
         if (id == null || userId == null) {
             return null;
         }
-        return identityMapper.selectOne(new LambdaQueryWrapper<ChannelUserIdentityPO>()
-                .eq(ChannelUserIdentityPO::getId, id)
-                .eq(ChannelUserIdentityPO::getUserId, userId));
+        return identityMapper.selectOne(buildIdentityQueryWrapper(id, userId, null, false, false));
     }
 
     /**
@@ -165,24 +147,24 @@ public class ChannelBindingManager {
     }
 
     /**
-     * 刷新已存在绑定记录的外部昵称、unionId 与最近活跃时间。
+     * 刷新已存在绑定记录的外部昵称、unionId 与最近活跃时间（实体 patch 自动忽略 {@code null} 字段）。
      */
     public void updateIdentityMetadata(Long identityId, ChannelBindUpsertParam param) {
         if (identityId == null || param == null) {
             return;
         }
         OffsetDateTime now = OffsetDateTime.now();
-        LambdaUpdateWrapper<ChannelUserIdentityPO> wrapper = new LambdaUpdateWrapper<ChannelUserIdentityPO>()
-                .eq(ChannelUserIdentityPO::getId, identityId)
-                .set(ChannelUserIdentityPO::getLastActiveAt, now)
-                .set(ChannelUserIdentityPO::getUpdatedAt, now);
+        ChannelUserIdentityPO patch = new ChannelUserIdentityPO();
+        patch.setLastActiveAt(now);
+        patch.setUpdatedAt(now);
         if (StringUtils.hasText(param.getExternalNickname())) {
-            wrapper.set(ChannelUserIdentityPO::getExternalNickname, param.getExternalNickname().trim());
+            patch.setExternalNickname(param.getExternalNickname().trim());
         }
         if (StringUtils.hasText(param.getUnionId())) {
-            wrapper.set(ChannelUserIdentityPO::getUnionId, param.getUnionId().trim());
+            patch.setUnionId(param.getUnionId().trim());
         }
-        identityMapper.update(null, wrapper);
+        identityMapper.update(patch, Wrappers.<ChannelUserIdentityPO>lambdaUpdate()
+                .eq(ChannelUserIdentityPO::getId, identityId));
     }
 
     /**
@@ -192,10 +174,11 @@ public class ChannelBindingManager {
         if (identityId == null) {
             return;
         }
-        identityMapper.update(null, new LambdaUpdateWrapper<ChannelUserIdentityPO>()
-                .eq(ChannelUserIdentityPO::getId, identityId)
-                .set(ChannelUserIdentityPO::getDeleteFlag, ChatConstant.DELETE_FLAG_DELETED)
-                .set(ChannelUserIdentityPO::getUpdatedAt, OffsetDateTime.now()));
+        ChannelUserIdentityPO patch = new ChannelUserIdentityPO();
+        patch.setDeleteFlag(ChatConstant.DELETE_FLAG_DELETED);
+        patch.setUpdatedAt(OffsetDateTime.now());
+        identityMapper.update(patch, Wrappers.<ChannelUserIdentityPO>lambdaUpdate()
+                .eq(ChannelUserIdentityPO::getId, identityId));
     }
 
     /**
@@ -208,11 +191,7 @@ public class ChannelBindingManager {
                 || !StringUtils.hasText(param.getExternalChatId())) {
             return null;
         }
-        return chatBindingMapper.selectOne(new LambdaQueryWrapper<ChannelConversationBindingPO>()
-                .eq(ChannelConversationBindingPO::getChannelType, param.getChannelType())
-                .eq(ChannelConversationBindingPO::getAppId, normalizeKeyPart(param.getAppId()))
-                .eq(ChannelConversationBindingPO::getChatScope, param.getChatScope())
-                .eq(ChannelConversationBindingPO::getExternalChatId, param.getExternalChatId()));
+        return chatBindingMapper.selectOne(buildChatBindingQueryWrapper(param, param.getChatScope()));
     }
 
     /**
@@ -246,13 +225,13 @@ public class ChannelBindingManager {
     }
 
     /**
-     * 清空指定聊天窗口绑定的常驻主干会话 ID（用于 {@code /new} 彻底重置及主干 404 自愈）。
+     * 清空指定聊天窗口绑定的常驻主干会话 ID（显式置 {@code null} 需走 {@code set(..., null)}）。
      */
     public void clearTrunkConversation(Long bindingId) {
         if (bindingId == null) {
             return;
         }
-        chatBindingMapper.update(null, new LambdaUpdateWrapper<ChannelConversationBindingPO>()
+        chatBindingMapper.update(null, Wrappers.<ChannelConversationBindingPO>lambdaUpdate()
                 .eq(ChannelConversationBindingPO::getId, bindingId)
                 .set(ChannelConversationBindingPO::getTrunkConversationId, null)
                 .set(ChannelConversationBindingPO::getUpdatedAt, OffsetDateTime.now()));
@@ -267,11 +246,36 @@ public class ChannelBindingManager {
                 || !StringUtils.hasText(param.getExternalChatId())) {
             return;
         }
-        chatBindingMapper.delete(new LambdaQueryWrapper<ChannelConversationBindingPO>()
+        chatBindingMapper.delete(buildChatBindingQueryWrapper(param, ChannelChatScopeEnum.DM.getCode()));
+    }
+
+    // ======================== 统一 Query Wrapper 构建器 ========================
+
+    private LambdaQueryWrapper<ChannelUserIdentityPO> buildIdentityQueryWrapper(
+            Long id, Long userId, ChannelIdentityQueryParam q, boolean includeScopeKeys, boolean orderByCreatedAsc) {
+        return Wrappers.<ChannelUserIdentityPO>lambdaQuery()
+                .eq(id != null, ChannelUserIdentityPO::getId, id)
+                .eq(userId != null, ChannelUserIdentityPO::getUserId, userId)
+                .eq(q != null && StringUtils.hasText(q.getChannelType()),
+                        ChannelUserIdentityPO::getChannelType, q != null ? q.getChannelType() : null)
+                .eq(includeScopeKeys && q != null,
+                        ChannelUserIdentityPO::getAppId, q != null ? normalizeKeyPart(q.getAppId()) : null)
+                .eq(q != null && StringUtils.hasText(q.getIdentityScope()),
+                        ChannelUserIdentityPO::getIdentityScope, q != null ? q.getIdentityScope() : null)
+                .eq(includeScopeKeys && q != null,
+                        ChannelUserIdentityPO::getExternalGroupId, q != null ? normalizeKeyPart(q.getExternalGroupId()) : null)
+                .eq(q != null && StringUtils.hasText(q.getExternalUserId()),
+                        ChannelUserIdentityPO::getExternalUserId, q != null ? q.getExternalUserId() : null)
+                .orderByAsc(orderByCreatedAsc, ChannelUserIdentityPO::getCreatedAt, ChannelUserIdentityPO::getId);
+    }
+
+    private LambdaQueryWrapper<ChannelConversationBindingPO> buildChatBindingQueryWrapper(
+            ChannelChatBindingParam param, String chatScope) {
+        return Wrappers.<ChannelConversationBindingPO>lambdaQuery()
                 .eq(ChannelConversationBindingPO::getChannelType, param.getChannelType())
                 .eq(ChannelConversationBindingPO::getAppId, normalizeKeyPart(param.getAppId()))
-                .eq(ChannelConversationBindingPO::getChatScope, ChannelChatScopeEnum.DM.getCode())
-                .eq(ChannelConversationBindingPO::getExternalChatId, param.getExternalChatId()));
+                .eq(ChannelConversationBindingPO::getChatScope, chatScope)
+                .eq(ChannelConversationBindingPO::getExternalChatId, param.getExternalChatId());
     }
 
     private void updateTrunkBindingRow(
@@ -279,11 +283,12 @@ public class ChannelBindingManager {
             Long ownerUserId,
             Long trunkConversationId,
             OffsetDateTime updatedAt) {
-        chatBindingMapper.update(null, new LambdaUpdateWrapper<ChannelConversationBindingPO>()
-                .eq(ChannelConversationBindingPO::getId, target.getId())
-                .set(ChannelConversationBindingPO::getOwnerUserId, ownerUserId)
-                .set(ChannelConversationBindingPO::getTrunkConversationId, trunkConversationId)
-                .set(ChannelConversationBindingPO::getUpdatedAt, updatedAt));
+        ChannelConversationBindingPO patch = new ChannelConversationBindingPO();
+        patch.setOwnerUserId(ownerUserId);
+        patch.setTrunkConversationId(trunkConversationId);
+        patch.setUpdatedAt(updatedAt);
+        chatBindingMapper.update(patch, Wrappers.<ChannelConversationBindingPO>lambdaUpdate()
+                .eq(ChannelConversationBindingPO::getId, target.getId()));
         target.setOwnerUserId(ownerUserId);
         target.setTrunkConversationId(trunkConversationId);
         target.setUpdatedAt(updatedAt);

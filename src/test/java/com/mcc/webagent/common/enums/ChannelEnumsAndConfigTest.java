@@ -61,7 +61,7 @@ class ChannelEnumsAndConfigTest {
         assertTrue(props.getChannel().isAllowUnboundGroupChat());
         assertEquals(60, props.getChannel().getGroupHourlyChatLimit());
         assertEquals(5, props.getChannel().getGroupHourlyPptLimit());
-        assertEquals(3, props.getChannel().getGroupHourlyWebLimit());
+        assertEquals(3, props.getChannel().getGroupHourlyTaskLimit());
         assertFalse(props.getChannel().getFeishu().isEnabled());
         assertFalse(props.getChannel().getQqBot().isEnabled());
 

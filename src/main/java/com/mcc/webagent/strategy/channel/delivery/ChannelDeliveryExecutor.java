@@ -5,6 +5,7 @@ import com.mcc.webagent.common.enums.ChannelTaskEventTypeEnum;
 import com.mcc.webagent.common.enums.ChannelTaskStatusEnum;
 import com.mcc.webagent.common.enums.TurnStatusEnum;
 import com.mcc.webagent.manager.ChannelTaskManager;
+import com.mcc.webagent.model.param.ChannelTaskUpdateParam;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -33,16 +34,22 @@ public class ChannelDeliveryExecutor {
             return;
         }
         if (ctx.result().finalStatus() == TurnStatusEnum.ERROR) {
-            channelTaskManager.recordMilestone(
-                    ctx.task(), ctx.result().conversationId(), ChannelTaskStatusEnum.FAILED,
-                    null, "任务执行异常", null, ChannelTaskEventTypeEnum.FAILED);
+            channelTaskManager.recordMilestone(ctx.task(), ChannelTaskUpdateParam.builder()
+                    .conversationId(ctx.result().conversationId())
+                    .status(ChannelTaskStatusEnum.FAILED.getCode())
+                    .latestSummary("任务执行异常")
+                    .eventType(ChannelTaskEventTypeEnum.FAILED)
+                    .build());
             ctx.replyText("处理请求时出现异常，请稍后重试。");
             return;
         }
         if (ctx.result().finalStatus() == TurnStatusEnum.STOPPED) {
-            channelTaskManager.recordMilestone(
-                    ctx.task(), ctx.result().conversationId(), ChannelTaskStatusEnum.STOPPED,
-                    null, "任务已停止", null, ChannelTaskEventTypeEnum.STOPPED);
+            channelTaskManager.recordMilestone(ctx.task(), ChannelTaskUpdateParam.builder()
+                    .conversationId(ctx.result().conversationId())
+                    .status(ChannelTaskStatusEnum.STOPPED.getCode())
+                    .latestSummary("任务已停止")
+                    .eventType(ChannelTaskEventTypeEnum.STOPPED)
+                    .build());
             ctx.replyText("当前任务已停止。");
             return;
         }

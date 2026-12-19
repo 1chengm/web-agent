@@ -44,11 +44,11 @@ describe('useConversationStore & conversation API normalizers', () => {
     expect(list1[0].mode).toBe('chat');
 
     fetchMock.mockResolvedValueOnce(
-      jsonRes(200, [{ id: 2, mode: 'web-app', title: 'App B' }]),
+      jsonRes(200, [{ id: 2, mode: 'task', title: 'App B' }]),
     );
     const list2 = await convStore.loadConversations();
     expect(list2).toHaveLength(1);
-    expect(list2[0].mode).toBe('web_app');
+    expect(list2[0].mode).toBe('task');
   });
 
   it('selectConversation() sorts descending messages ascending, deduplicates, and hydrates WebAppCanvas via latestArtifact', async () => {
@@ -60,7 +60,7 @@ describe('useConversationStore & conversation API normalizers', () => {
       if (url.endsWith('/api/chat/conversations/12')) {
         return Promise.resolve(
           jsonRes(200, {
-            conversation: { id: 12, mode: 'web_app', title: 'Coffee Shop', siteId: 15 },
+            conversation: { id: 12, mode: 'task', title: 'Coffee Shop', siteId: 15 },
             latestArtifact: {
               artifactId: 42,
               kind: 'web_app',
@@ -120,10 +120,10 @@ describe('useConversationStore & conversation API normalizers', () => {
 
   it('ensureConversationForSubmit() creates conversation once in draft mode and reuses it', async () => {
     const convStore = useConversationStore();
-    convStore.startNewDraft('web_app');
+    convStore.startNewDraft('task');
 
     fetchMock.mockResolvedValueOnce(
-      jsonRes(200, { id: 55, mode: 'web_app', title: 'New App', sessionId: 'chat-55' }),
+      jsonRes(200, { id: 55, mode: 'task', title: 'New App', sessionId: 'chat-55' }),
     );
 
     const first = await convStore.ensureConversationForSubmit('Build a todo app');
@@ -291,10 +291,10 @@ describe('useConversationStore & conversation API normalizers', () => {
       if (url.includes('/api/chat/conversations/77/messages')) {
         return Promise.resolve(jsonRes(200, { items: [], hasMore: false }));
       }
-      if (url.endsWith('/api/ppt/themes')) {
+      if (url.endsWith('/api/ppt-decks/themes')) {
         return Promise.resolve(jsonRes(200, { code: 0, data: [] }));
       }
-      if (url.endsWith('/api/ppt/by-conversation/77')) {
+      if (url.endsWith('/api/ppt-decks?conversationId=77')) {
         return Promise.resolve(
           jsonRes(200, {
             code: 0,

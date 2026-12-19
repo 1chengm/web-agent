@@ -7,6 +7,7 @@ import com.mcc.webagent.agent.event.TurnCompletionCallback;
 import com.mcc.webagent.agent.event.TurnCompletionResult;
 import com.mcc.webagent.agent.mode.AgentModeHandler;
 import com.mcc.webagent.agent.mode.AgentModeRegistry;
+import com.mcc.webagent.agent.mode.HarnessAgentExecutor;
 import com.mcc.webagent.agent.model.ModelFactory;
 import com.mcc.webagent.common.constant.ChatConstant;
 import com.mcc.webagent.common.constant.HttpHeaderConstant;
@@ -69,6 +70,7 @@ public class TurnServiceImpl implements TurnService {
     private final ConversationService conversationService;
     private final SiteService siteService;
     private final AgentModeRegistry modeRegistry;
+    private final HarnessAgentExecutor harnessAgentExecutor;
     private final ModelFactory modelFactory;
     private final TurnEventService turnEventService;
     private final TurnPersistenceManager persistenceManager;
@@ -136,10 +138,12 @@ public class TurnServiceImpl implements TurnService {
         AgentModeHandler handler = modeRegistry.requireHandler(mode);
         Map<String, Object> senderBlock = persistenceManager.buildSenderBlock(
                 param.getSenderLabel(), param.getSenderChannel());
+        List<Long> boundAttachments = persistenceManager.validateAndBindUploadAttachments(
+                param.getUserId(), convDTO.getId(), param.getAttachmentIds());
 
         return launchTurn(new TurnLaunchSpec(
                 param.getUserId(), convDTO, mode, handler, param.getContent(),
-                Collections.emptyList(), Collections.emptyList(), senderBlock,
+                List.copyOf(boundAttachments), Collections.emptyList(), senderBlock,
                 param.getEnableThinking() == null || param.getEnableThinking(),
                 param.getEnableWebSearch() == null || param.getEnableWebSearch(),
                 param.getPromptPrefix(), param.getCompletionCallback(), param.getChannelWindow()));
@@ -247,10 +251,7 @@ public class TurnServiceImpl implements TurnService {
 
     private SubmitTurnVO launchTurn(TurnLaunchSpec spec) {
         ConversationDTO convDTO = spec.conversation();
-        ModelSlotEnum preferredSlot = spec.handler().primaryModelSlot() != null
-                ? spec.handler().primaryModelSlot()
-                : ModelSlotEnum.CHAT;
-        ModelSlotEnum effectiveSlot = modelFactory.hasSlot(preferredSlot) ? preferredSlot : ModelSlotEnum.CHAT;
+        ModelSlotEnum effectiveSlot = modelFactory.resolveEffectiveSlot(spec.handler().primaryModelSlot());
         String modelId = modelFactory.hasSlot(effectiveSlot) ? modelFactory.getModelName(effectiveSlot) : null;
         int beforeContextSize = agentStateManager.getContextSize(
                 convDTO.resolveAgentUserKey(), convDTO.getSessionId());
@@ -424,7 +425,7 @@ public class TurnServiceImpl implements TurnService {
         String agentUserKey = convDTO.resolveAgentUserKey();
         agentStateManager.rewindStateBeforeLastTurn(
                 agentUserKey, convDTO.getSessionId(), beforeContextSize, remainingMessages);
-        handler.evictStateCache(agentUserKey, convDTO.getSessionId());
+        harnessAgentExecutor.evictStateCache(handler.mode(), agentUserKey, convDTO.getSessionId());
         persistenceManager.rewindMessagesFrom(convDTO, lastUserMsg.getId());
     }
 
@@ -444,14 +445,11 @@ public class TurnServiceImpl implements TurnService {
     }
 
     private Long resolveOrCreateSiteId(AgentModeEnum mode, Long userId, ConversationDTO convDTO) {
-        if (mode != AgentModeEnum.WEB_APP) {
+        if (mode != AgentModeEnum.TASK) {
             return null;
         }
         SiteDTO siteDTO = siteService.findByConversationId(convDTO.getId());
-        if (siteDTO == null) {
-            siteDTO = siteService.createForConversation(userId, convDTO.getId(), convDTO.getTitle());
-        }
-        return siteDTO.getId();
+        return siteDTO != null ? siteDTO.getId() : null;
     }
 
     private AgentModeEnum resolveMode(ConversationDTO convDTO) {

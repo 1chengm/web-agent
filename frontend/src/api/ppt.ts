@@ -386,7 +386,7 @@ export async function uploadArtifactAttachment(
 }
 
 export async function listPptThemes(): Promise<PptTheme[]> {
-  const raw = await apiRequest<unknown>('/api/ppt/themes');
+  const raw = await apiRequest<unknown>('/api/ppt-decks/themes');
   const list = Array.isArray(raw)
     ? raw
     : isRecord(raw) && Array.isArray(raw.items)
@@ -396,7 +396,7 @@ export async function listPptThemes(): Promise<PptTheme[]> {
 }
 
 export async function getPptByConversation(conversationId: number): Promise<PptDeck | null> {
-  const raw = await apiRequest<unknown>(`/api/ppt/by-conversation/${conversationId}`);
+  const raw = await apiRequest<unknown>(`/api/ppt-decks?conversationId=${conversationId}`);
   return normalizeDeck(raw);
 }
 
@@ -419,7 +419,7 @@ export async function updatePptOutline(
       })),
     },
   };
-  const raw = await apiRequest<unknown>(`/api/ppt/${deckId}/outline/update`, {
+  const raw = await apiRequest<unknown>(`/api/ppt-decks/${deckId}/outline/update`, {
     method: 'POST',
     body: wirePayload,
   });
@@ -455,7 +455,7 @@ export async function updatePptSlide(
       })),
     },
   };
-  const raw = await apiRequest<unknown>(`/api/ppt/${deckId}/slide/update`, {
+  const raw = await apiRequest<unknown>(`/api/ppt-decks/${deckId}/slides/update`, {
     method: 'POST',
     body: wirePayload,
   });
@@ -470,7 +470,7 @@ export async function switchPptTheme(
   deckId: number,
   payload: SwitchPptThemeRequest,
 ): Promise<PptDeck> {
-  const raw = await apiRequest<unknown>(`/api/ppt/${deckId}/theme`, {
+  const raw = await apiRequest<unknown>(`/api/ppt-decks/${deckId}/theme/update`, {
     method: 'POST',
     body: payload,
   });

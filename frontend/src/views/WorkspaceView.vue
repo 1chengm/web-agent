@@ -1,16 +1,18 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { AppWindow, PanelLeftOpen, PanelRight, Presentation } from 'lucide-vue-next';
+import { Layers, PanelLeftOpen, PanelRight, Presentation } from 'lucide-vue-next';
 import ArtifactCanvas from '@/components/ArtifactCanvas.vue';
 import ChatStream from '@/components/ChatStream.vue';
 import Composer from '@/components/Composer.vue';
 import IcpFooter from '@/components/IcpFooter.vue';
 import ProfileDialog from '@/components/ProfileDialog.vue';
 import Sidebar from '@/components/Sidebar.vue';
+import SkillManagerModal from '@/components/SkillManagerModal.vue';
 import ThemeToggle from '@/components/ThemeToggle.vue';
 import { useAuthStore } from '@/stores/auth';
 import { type DraftMode, useConversationStore } from '@/stores/conversation';
+import { useFileArtifactStore } from '@/stores/fileArtifact';
 import { usePptStore } from '@/stores/ppt';
 import { useSiteStore } from '@/stores/site';
 import { useTurnStore } from '@/stores/turn';
@@ -20,6 +22,7 @@ const router = useRouter();
 const authStore = useAuthStore();
 const conversationStore = useConversationStore();
 const siteStore = useSiteStore();
+const fileArtifactStore = useFileArtifactStore();
 const pptStore = usePptStore();
 const turnStore = useTurnStore();
 
@@ -29,12 +32,13 @@ function isMobileViewport(): boolean {
 
 const sidebarOpen = ref(!isMobileViewport());
 const profileOpen = ref(false);
+const skillManagerOpen = ref(false);
 const profileInitialTab = ref<'profile' | 'security' | 'memory'>('profile');
 const profileNotice = ref<string | null>(null);
 const composerRef = ref<InstanceType<typeof Composer> | null>(null);
 
 const isAnyCanvasOpen = computed(
-  () => siteStore.isCanvasOpen || pptStore.isCanvasOpen,
+  () => siteStore.isCanvasOpen || fileArtifactStore.isCanvasOpen || pptStore.isCanvasOpen,
 );
 
 const isEmptyCenteredLayout = computed(
@@ -52,20 +56,33 @@ const canShowCanvasToggle = computed(() => {
   if (conversationStore.isPptMode) {
     return pptStore.deck !== null;
   }
-  return (
-    conversationStore.isWebAppMode &&
+  if (!conversationStore.isTaskMode) return false;
+  const hasWebApp =
     siteStore.site !== null &&
     (siteStore.activePreviewVersion !== null ||
       siteStore.site.previewVersion !== null ||
-      siteStore.versions.length > 0)
-  );
+      siteStore.versions.length > 0);
+  return hasWebApp || fileArtifactStore.hasFiles;
 });
 
 function toggleActiveCanvas(): void {
-  if (conversationStore.isPptMode || (pptStore.deck !== null && !conversationStore.isWebAppMode)) {
+  if (conversationStore.isPptMode || (pptStore.deck !== null && !conversationStore.isTaskMode)) {
     pptStore.toggleCanvas();
+    return;
+  }
+  if (isAnyCanvasOpen.value) {
+    siteStore.toggleCanvas(false);
+    fileArtifactStore.toggleCanvas(false);
+    return;
+  }
+  if (fileArtifactStore.preferredTaskView === 'files' && fileArtifactStore.hasFiles) {
+    fileArtifactStore.toggleCanvas(true);
+  } else if (siteStore.site !== null && siteStore.activePreviewVersion !== null) {
+    siteStore.toggleCanvas(true);
+  } else if (fileArtifactStore.hasFiles) {
+    fileArtifactStore.toggleCanvas(true);
   } else {
-    siteStore.toggleCanvas();
+    siteStore.toggleCanvas(true);
   }
 }
 
@@ -259,6 +276,7 @@ function handleUsePrompt(prompt: string): void {
         profileNotice = null;
         profileOpen = true;
       "
+      @open-skill-manager="skillManagerOpen = true"
     />
 
     <ProfileDialog
@@ -271,6 +289,8 @@ function handleUsePrompt(prompt: string): void {
       "
       @logout="handleLogout"
     />
+
+    <SkillManagerModal v-if="skillManagerOpen" :open="skillManagerOpen" @close="skillManagerOpen = false" />
 
     <!-- Main Workspace Area -->
     <div class="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -298,12 +318,13 @@ function handleUsePrompt(prompt: string): void {
           </h1>
 
           <span
-            v-if="conversationStore.activeConversation && conversationStore.isWebAppMode"
+            v-if="conversationStore.activeConversation && conversationStore.isTaskMode"
+            data-testid="header-task-badge"
             class="hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium xl:inline-flex"
             style="background-color: var(--wa-emerald-soft); color: var(--wa-emerald-text)"
           >
-            <AppWindow class="h-3 w-3" aria-hidden="true" />
-            <span>Web 应用构建</span>
+            <Layers class="h-3 w-3" aria-hidden="true" />
+            <span>Task 工作模式</span>
           </span>
 
           <span

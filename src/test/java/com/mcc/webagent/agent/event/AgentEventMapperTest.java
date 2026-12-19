@@ -53,29 +53,29 @@ class AgentEventMapperTest {
                 ModelSlotEnum.CHAT);
         mapper.handleAgentEvent(
                 new ToolCallStartEvent("r1", "c1", "execute"),
-                EventSourceEnum.WEB_BUILDER,
-                ModelSlotEnum.BUILDER);
-        mapper.registerToolArgs(EventSourceEnum.WEB_BUILDER, "c1", "execute", Map.of("cmd", "pnpm run build"));
+                EventSourceEnum.MAIN,
+                ModelSlotEnum.TASK);
+        mapper.registerToolArgs(EventSourceEnum.MAIN, "c1", "execute", Map.of("cmd", "pnpm run build"));
         mapper.handleAgentEvent(
                 new ToolCallEndEvent("r1", "c1", "execute"),
-                EventSourceEnum.WEB_BUILDER,
-                ModelSlotEnum.BUILDER);
+                EventSourceEnum.MAIN,
+                ModelSlotEnum.TASK);
         mapper.handleAgentEvent(
                 new ToolResultTextDeltaEvent("r1", "c1", "execute", "vite build succeeded in 1.2s"),
-                EventSourceEnum.WEB_BUILDER,
-                ModelSlotEnum.BUILDER);
+                EventSourceEnum.MAIN,
+                ModelSlotEnum.TASK);
         mapper.handleAgentEvent(
                 new ToolResultEndEvent("r1", "c1", "execute", ToolResultState.SUCCESS),
-                EventSourceEnum.WEB_BUILDER,
-                ModelSlotEnum.BUILDER);
+                EventSourceEnum.MAIN,
+                ModelSlotEnum.TASK);
         mapper.handleAgentEvent(
                 new ModelCallEndEvent("r1", new ChatUsage(200, 50, 1.0)),
                 EventSourceEnum.MAIN,
                 ModelSlotEnum.CHAT);
         mapper.handleAgentEvent(
                 new ModelCallEndEvent("r2", new ChatUsage(800, 150, 2.0)),
-                EventSourceEnum.WEB_BUILDER,
-                ModelSlotEnum.BUILDER);
+                EventSourceEnum.MAIN,
+                ModelSlotEnum.TASK);
         mapper.emitArtifactUpdate(
                 42L,
                 ArtifactKindEnum.WEB_APP,
@@ -100,18 +100,18 @@ class AgentEventMapperTest {
 
         // 校验工具调用来源与输出结果
         assertThat(emitted.get(1).data())
-                .containsEntry("source", EventSourceEnum.WEB_BUILDER.getCode())
+                .containsEntry("source", EventSourceEnum.MAIN.getCode())
                 .containsEntry("name", "execute");
         assertThat(String.valueOf(emitted.get(2).data().get("tail"))).contains("vite build succeeded");
 
-        // 校验 chat / builder 双槽位 Token 拆分聚合
+        // 校验 chat / task 双槽位 Token 拆分聚合
         Map<String, Object> usageData = mapper.usageAccumulator().toUsageFrameData(1500L);
         assertThat(usageData.get("promptTokens")).isEqualTo(1000);
         assertThat(usageData.get("completionTokens")).isEqualTo(200);
         @SuppressWarnings("unchecked")
         Map<String, Map<String, Integer>> detail = (Map<String, Map<String, Integer>>) usageData.get("detail");
         assertThat(detail.get(ModelSlotEnum.CHAT.getCode())).containsEntry("prompt", 200).containsEntry("completion", 50);
-        assertThat(detail.get(ModelSlotEnum.BUILDER.getCode()))
+        assertThat(detail.get(ModelSlotEnum.TASK.getCode()))
                 .containsEntry("prompt", 800)
                 .containsEntry("completion", 150);
 

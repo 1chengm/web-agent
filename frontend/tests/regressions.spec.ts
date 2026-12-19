@@ -838,11 +838,11 @@ describe('Iteration 2 Challenger & Reviewer Remediation Regression Suite', () =>
 
     const pubPromise = siteStore.publishVersion(2);
 
-    // Switch to another web_app conversation with site 99
+    // Switch to another task conversation with site 99
     siteStore.hydrateFromConversation(
       {
         id: 2,
-        mode: 'web_app',
+        mode: 'task',
         parentConversationId: null,
         forkFromMessageId: null,
         title: 'Conv 2',
@@ -947,7 +947,7 @@ describe('Iteration 2 Challenger & Reviewer Remediation Regression Suite', () =>
 
     fetchMock.mockImplementation((input) => {
       const url = String(input);
-      if (url.includes('/api/sites/15/file?version=2')) {
+      if (url.includes('/api/sites/15/files/content?version=2')) {
         return Promise.resolve(jsonRes(500, { message: 'Read App.vue failed' }));
       }
       if (url.includes('/api/sites/15/files?version=3')) {
@@ -1492,7 +1492,7 @@ describe('Iteration 3 Challenger 2 & Hardening Regression Suite', () => {
           jsonRes(200, {
             conversation: {
               id: 20,
-              mode: 'web_app',
+              mode: 'task',
               title: 'Conv 20 App',
               sessionId: 'c20',
               siteId: 99,

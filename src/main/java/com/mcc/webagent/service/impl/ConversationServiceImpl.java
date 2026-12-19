@@ -15,16 +15,17 @@ import com.mcc.webagent.common.util.BeanCopyUtils;
 import com.mcc.webagent.common.util.SitePathUtils;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.manager.AgentStateManager;
+import com.mcc.webagent.manager.ArtifactManager;
 import com.mcc.webagent.manager.ObjectStorageManager;
-import com.mcc.webagent.mapper.ArtifactMapper;
+import com.mcc.webagent.manager.PptDeckManager;
 import com.mcc.webagent.mapper.ChatConversationMapper;
 import com.mcc.webagent.mapper.ChatMessageMapper;
 import com.mcc.webagent.mapper.ChatTurnMapper;
-import com.mcc.webagent.mapper.PptDeckMapper;
 import com.mcc.webagent.mapper.SiteMapper;
 import com.mcc.webagent.model.dto.ConversationDTO;
 import com.mcc.webagent.model.dto.SiteDTO;
 import com.mcc.webagent.model.param.ConversationPageParam;
+import com.mcc.webagent.model.param.ArtifactQueryParam;
 import com.mcc.webagent.model.param.CreateChannelConversationParam;
 import com.mcc.webagent.model.param.MessageQueryParam;
 import com.mcc.webagent.model.po.ArtifactPO;
@@ -44,6 +45,7 @@ import com.mcc.webagent.model.vo.LatestArtifactVO;
 import com.mcc.webagent.model.vo.MessageListVO;
 import com.mcc.webagent.model.vo.MessageVO;
 import com.mcc.webagent.model.vo.SiteVO;
+import com.mcc.webagent.model.vo.WorkspaceFileArtifactVO;
 import com.mcc.webagent.service.ConversationService;
 import com.mcc.webagent.service.SiteService;
 import lombok.RequiredArgsConstructor;
@@ -78,13 +80,13 @@ public class ConversationServiceImpl implements ConversationService {
     private final ChatConversationMapper conversationMapper;
     private final ChatMessageMapper messageMapper;
     private final ChatTurnMapper turnMapper;
-    private final ArtifactMapper artifactMapper;
     private final SiteMapper siteMapper;
-    private final PptDeckMapper pptDeckMapper;
+    private final PptDeckManager pptDeckManager;
     private final SiteService siteService;
     private final WebAgentProperties properties;
     private final AgentStateManager agentStateManager;
     private final ObjectStorageManager storageManager;
+    private final ArtifactManager artifactManager;
 
     @Override
     public ConversationVO createConversation(Long userId, CreateConversationRequest request) {
@@ -93,13 +95,8 @@ public class ConversationServiceImpl implements ConversationService {
         ChatConversationPO convPO = insertConversationRecord(
                 userId, mode, null, null, 0, title,
                 ChannelTypeEnum.WEB.getCode(), ChannelChatScopeEnum.DM.getCode(), null);
-
-        Long siteId = null;
-        if (mode == AgentModeEnum.WEB_APP) {
-            SiteDTO siteDTO = siteService.createForConversation(userId, convPO.getId(), title);
-            siteId = siteDTO.getId();
-        }
-        return toConversationVO(convPO, siteId);
+        // Task 会话不再强绑定 site，仅在模型显式调用 init_web_app 时懒创建
+        return toConversationVO(convPO, null);
     }
 
     @Override
@@ -128,10 +125,6 @@ public class ConversationServiceImpl implements ConversationService {
                 sourceChannel.getCode(),
                 sourceScope.getCode(),
                 agentUserKey);
-
-        if (mode == AgentModeEnum.WEB_APP) {
-            siteService.createForConversation(param.getOwnerUserId(), convPO.getId(), title);
-        }
         return BeanCopyUtils.copy(convPO, ConversationDTO::new);
     }
 
@@ -179,8 +172,9 @@ public class ConversationServiceImpl implements ConversationService {
         SiteVO siteVO = siteService.toSiteVO(siteDTO);
         LatestArtifactVO latestArtifact = loadLatestArtifact(convPO, siteDTO);
         ActiveTurnVO activeTurn = loadActiveTurn(conversationId);
+        List<WorkspaceFileArtifactVO> workspaceFiles = artifactManager.listWorkspaceFilesByConversationId(conversationId);
         ConversationVO convVO = toConversationVO(convPO, siteDTO != null ? siteDTO.getId() : null);
-        return new ConversationDetailVO(convVO, latestArtifact, siteVO, activeTurn);
+        return new ConversationDetailVO(convVO, latestArtifact, siteVO, activeTurn, workspaceFiles);
     }
 
     @Override
@@ -222,6 +216,9 @@ public class ConversationServiceImpl implements ConversationService {
         ChatConversationPO source = findOwnedConversationPO(userId, sourceConversationId);
         ensureNoActiveTurn(source.getId(), "当前会话有正在运行的任务，请等待完成后再创建分支");
         AgentModeEnum sourceMode = resolveModeOrDefault(source.getMode());
+        if (sourceMode == AgentModeEnum.TASK) {
+            throw BusinessException.badRequest("Task 工作模式暂不支持 Fork 分支，请新建 Task 会话或从普通对话升格派生");
+        }
         Long anchorId = request != null ? request.getForkFromMessageId() : null;
         return cloneConversation(userId, source, sourceMode, anchorId, "（分支）", true);
     }
@@ -238,9 +235,9 @@ public class ConversationServiceImpl implements ConversationService {
         }
         AgentModeEnum targetMode = targetOpt.get();
         if (!sourceMode.canPromoteTo(targetMode)) {
-            throw BusinessException.badRequest("仅支持从普通对话升级派生为 Web 应用或 PPT 会话，应用与 PPT 之间不可互转或回退");
+            throw BusinessException.badRequest("仅支持从普通对话升级派生为 Task 或 PPT 会话，Task 与 PPT 之间不可互转或回退");
         }
-        String suffix = targetMode == AgentModeEnum.WEB_APP ? "（应用）" : "（PPT）";
+        String suffix = targetMode == AgentModeEnum.TASK ? "（Task）" : "（PPT）";
         Long anchorId = request != null ? request.getForkFromMessageId() : null;
         return cloneConversation(userId, source, targetMode, anchorId, suffix, false);
     }
@@ -316,14 +313,10 @@ public class ConversationServiceImpl implements ConversationService {
                     messagesToClone);
         }
 
-        Long siteId = null;
-        if (targetMode == AgentModeEnum.WEB_APP) {
-            SiteDTO siteDTO = siteService.createForConversation(userId, forked.getId(), forkedTitle);
-            siteId = siteDTO.getId();
-        } else if (sameModeFork && targetMode == AgentModeEnum.PPT) {
+        if (sameModeFork && targetMode == AgentModeEnum.PPT) {
             clonePptDeckForFork(userId, source.getId(), forked.getId());
         }
-        return toConversationVO(forked, siteId);
+        return toConversationVO(forked, null);
     }
 
     @Override
@@ -482,12 +475,7 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     private void clonePptDeckForFork(Long userId, Long sourceConversationId, Long forkedConversationId) {
-        if (pptDeckMapper == null) {
-            return;
-        }
-        PptDeckPO sourceDeck = pptDeckMapper.selectOne(new LambdaQueryWrapper<PptDeckPO>()
-                .eq(PptDeckPO::getConversationId, sourceConversationId)
-                .last("LIMIT 1"));
+        PptDeckPO sourceDeck = pptDeckManager.findByConversationId(sourceConversationId);
         if (sourceDeck == null) {
             return;
         }
@@ -508,12 +496,12 @@ public class ConversationServiceImpl implements ConversationService {
         copiedDeck.setRevision(1);
         copiedDeck.setCreatedAt(now);
         copiedDeck.setUpdatedAt(now);
-        pptDeckMapper.insert(copiedDeck);
+        pptDeckManager.insertDeck(copiedDeck);
 
-        if (sourceDeck.getArtifactId() == null || artifactMapper == null) {
+        if (sourceDeck.getArtifactId() == null) {
             return;
         }
-        ArtifactPO srcArtifact = artifactMapper.selectById(sourceDeck.getArtifactId());
+        ArtifactPO srcArtifact = artifactManager.findById(sourceDeck.getArtifactId());
         if (srcArtifact == null) {
             return;
         }
@@ -563,11 +551,9 @@ public class ConversationServiceImpl implements ConversationService {
             newArtifact.setSha256(srcArtifact.getSha256());
         }
 
-        artifactMapper.insert(newArtifact);
+        artifactManager.insert(newArtifact);
         copiedDeck.setArtifactId(newArtifact.getId());
-        pptDeckMapper.update(null, new LambdaUpdateWrapper<PptDeckPO>()
-                .eq(PptDeckPO::getId, copiedDeck.getId())
-                .set(PptDeckPO::getArtifactId, newArtifact.getId()));
+        pptDeckManager.updateArtifactId(copiedDeck.getId(), newArtifact.getId());
     }
 
     private ActiveTurnVO loadActiveTurn(Long conversationId) {
@@ -587,25 +573,19 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     private LatestArtifactVO loadLatestArtifact(ChatConversationPO convPO, SiteDTO siteDTO) {
-        if (artifactMapper == null) {
-            return null;
-        }
         if (AgentModeEnum.PPT.matches(convPO.getMode())) {
             return loadLatestPptArtifact(convPO);
         }
-        List<ArtifactPO> artifacts = artifactMapper.selectList(
-                new LambdaQueryWrapper<ArtifactPO>()
-                        .eq(ArtifactPO::getConversationId, convPO.getId())
-                        .eq(ArtifactPO::getKind, ArtifactKindEnum.SITE_DIST.getCode())
-                        .eq(ArtifactPO::getStatus, ArtifactStatusEnum.READY.getDbCode())
-                        .orderByDesc(ArtifactPO::getCreatedAt)
-                        .orderByDesc(ArtifactPO::getId)
-                        .last("LIMIT 1"));
-
-        if (artifacts.isEmpty()) {
+        ArtifactPO artifactPO = artifactManager.findOne(ArtifactQueryParam.builder()
+                .conversationId(convPO.getId())
+                .kind(ArtifactKindEnum.SITE_DIST.getCode())
+                .status(ArtifactStatusEnum.READY.getDbCode())
+                .orderByIdAsc(Boolean.FALSE)
+                .limit(1)
+                .build());
+        if (artifactPO == null) {
             return null;
         }
-        ArtifactPO artifactPO = artifacts.get(0);
         LatestArtifactVO vo = BeanCopyUtils.copy(artifactPO, LatestArtifactVO::new);
         vo.setArtifactId(artifactPO.getId());
         vo.setKind(ArtifactKindEnum.WEB_APP.getCode());
@@ -642,20 +622,18 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     private LatestArtifactVO loadLatestPptArtifact(ChatConversationPO convPO) {
-        List<ArtifactPO> artifacts = artifactMapper.selectList(
-                new LambdaQueryWrapper<ArtifactPO>()
-                        .eq(ArtifactPO::getConversationId, convPO.getId())
-                        .eq(ArtifactPO::getKind, ArtifactKindEnum.PPT_FILE.getCode())
-                        .in(ArtifactPO::getStatus, List.of(
-                                ArtifactStatusEnum.GENERATING.getDbCode(),
-                                ArtifactStatusEnum.READY.getDbCode()))
-                        .orderByDesc(ArtifactPO::getCreatedAt)
-                        .orderByDesc(ArtifactPO::getId)
-                        .last("LIMIT 1"));
-        if (artifacts.isEmpty()) {
+        ArtifactPO artifactPO = artifactManager.findOne(ArtifactQueryParam.builder()
+                .conversationId(convPO.getId())
+                .kind(ArtifactKindEnum.PPT_FILE.getCode())
+                .statuses(List.of(
+                        ArtifactStatusEnum.GENERATING.getDbCode(),
+                        ArtifactStatusEnum.READY.getDbCode()))
+                .orderByIdAsc(Boolean.FALSE)
+                .limit(1)
+                .build());
+        if (artifactPO == null) {
             return null;
         }
-        ArtifactPO artifactPO = artifacts.get(0);
         LatestArtifactVO vo = BeanCopyUtils.copy(artifactPO, LatestArtifactVO::new);
         vo.setArtifactId(artifactPO.getId());
         vo.setKind(ArtifactKindEnum.PPT.getCode());
@@ -665,18 +643,14 @@ public class ConversationServiceImpl implements ConversationService {
         if (artifactPO.getMeta() != null) {
             meta.putAll(artifactPO.getMeta());
         }
-        if (pptDeckMapper != null) {
-            PptDeckPO deck = pptDeckMapper.selectOne(new LambdaQueryWrapper<PptDeckPO>()
-                    .eq(PptDeckPO::getConversationId, convPO.getId())
-                    .last("LIMIT 1"));
-            if (deck != null) {
-                meta.put("deckId", deck.getId());
-                meta.put("deckStatus", deck.getStatus());
-                meta.put("stage", deck.getStage());
-                meta.put("themeId", deck.getThemeId());
-                meta.put("revision", deck.getRevision());
-                vo.setVersion(deck.getRevision());
-            }
+        PptDeckPO deck = pptDeckManager.findByConversationId(convPO.getId());
+        if (deck != null) {
+            meta.put("deckId", deck.getId());
+            meta.put("deckStatus", deck.getStatus());
+            meta.put("stage", deck.getStage());
+            meta.put("themeId", deck.getThemeId());
+            meta.put("revision", deck.getRevision());
+            vo.setVersion(deck.getRevision());
         }
         if (vo.getVersion() == null && meta.get("revision") instanceof Number n) {
             vo.setVersion(n.intValue());
@@ -702,17 +676,17 @@ public class ConversationServiceImpl implements ConversationService {
         if (convs == null || convs.isEmpty()) {
             return Collections.emptyMap();
         }
-        List<Long> webAppConvIds = convs.stream()
-                .filter(c -> AgentModeEnum.WEB_APP.matches(c.getMode()))
+        List<Long> taskConvIds = convs.stream()
+                .filter(c -> AgentModeEnum.TASK.matches(c.getMode()))
                 .map(ChatConversationPO::getId)
                 .toList();
-        if (webAppConvIds.isEmpty()) {
+        if (taskConvIds.isEmpty()) {
             return Collections.emptyMap();
         }
         List<SitePO> sites = siteMapper.selectList(
                 new LambdaQueryWrapper<SitePO>()
                         .select(SitePO::getId, SitePO::getConversationId)
-                        .in(SitePO::getConversationId, webAppConvIds));
+                        .in(SitePO::getConversationId, taskConvIds));
         Map<Long, Long> map = new HashMap<>((int) (sites.size() / 0.75f) + 1);
         for (SitePO s : sites) {
             if (s.getConversationId() != null) {

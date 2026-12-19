@@ -1,7 +1,5 @@
 package com.mcc.webagent.service.impl;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.mcc.webagent.cache.CacheService;
 import com.mcc.webagent.common.constant.ChatConstant;
 import com.mcc.webagent.common.constant.RedisKeyConstant;
@@ -18,7 +16,6 @@ import com.mcc.webagent.common.util.JwtUtils;
 import com.mcc.webagent.common.util.UserValidationUtils;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.manager.UserAccountManager;
-import com.mcc.webagent.mapper.UserOAuthIdentityMapper;
 import com.mcc.webagent.model.dto.OAuthStateDTO;
 import com.mcc.webagent.model.dto.OAuthUserProfileDTO;
 import com.mcc.webagent.model.dto.UserCreateDTO;
@@ -75,7 +72,6 @@ public class OAuthServiceImpl implements OAuthService {
 
     private final OAuthProviderExecutor providerExecutor;
     private final UserAccountManager userAccountManager;
-    private final UserOAuthIdentityMapper identityMapper;
     private final ExternalAvatarHttpClient externalAvatarHttpClient;
     private final FileStorageService fileStorageService;
     private final JwtUtils jwtUtils;
@@ -139,10 +135,8 @@ public class OAuthServiceImpl implements OAuthService {
         UserPO user = userAccountManager.findActiveUserById(userId);
         OAuthProviderEnum providerEnum = providerExecutor.parseProvider(provider);
 
-        List<UserOAuthIdentityPO> userIdentities = identityMapper.selectList(
-                new LambdaQueryWrapper<UserOAuthIdentityPO>()
-                        .eq(UserOAuthIdentityPO::getUserId, userId));
-        if (userIdentities == null || userIdentities.isEmpty()) {
+        List<UserOAuthIdentityPO> userIdentities = userAccountManager.listOAuthIdentitiesByUserId(userId);
+        if (userIdentities.isEmpty()) {
             throw BusinessException.notFound("未绑定该第三方账号");
         }
         UserOAuthIdentityPO target = userIdentities.stream()
@@ -327,7 +321,7 @@ public class OAuthServiceImpl implements OAuthService {
         po.setCreatedAt(now);
         po.setUpdatedAt(now);
         try {
-            identityMapper.insert(po);
+            userAccountManager.insertOAuthIdentity(po);
         } catch (DuplicateKeyException e) {
             throw BusinessException.of(ErrorCodeEnum.OAUTH_IDENTITY_CONFLICT, "该第三方账号已被绑定");
         }
@@ -350,29 +344,19 @@ public class OAuthServiceImpl implements OAuthService {
         if (updateLastLogin) {
             patch.setLastLoginAt(now);
         }
-        identityMapper.updateById(patch);
+        userAccountManager.updateOAuthIdentityById(patch);
     }
 
     private void deleteIdentity(Long identityId, Long userId) {
-        identityMapper.update(null, new LambdaUpdateWrapper<UserOAuthIdentityPO>()
-                .eq(UserOAuthIdentityPO::getId, identityId)
-                .eq(UserOAuthIdentityPO::getUserId, userId)
-                .set(UserOAuthIdentityPO::getDeleteFlag, ChatConstant.DELETE_FLAG_DELETED)
-                .set(UserOAuthIdentityPO::getUpdatedAt, OffsetDateTime.now()));
+        userAccountManager.deleteOAuthIdentity(identityId, userId);
     }
 
     private UserOAuthIdentityPO findIdentityByProviderUid(String provider, String appId, String providerUserId) {
-        return identityMapper.selectOne(new LambdaQueryWrapper<UserOAuthIdentityPO>()
-                .eq(UserOAuthIdentityPO::getProvider, provider)
-                .eq(UserOAuthIdentityPO::getProviderAppId, appId != null ? appId : "")
-                .eq(UserOAuthIdentityPO::getProviderUserId, providerUserId));
+        return userAccountManager.findOAuthIdentityByProviderUid(provider, appId, providerUserId);
     }
 
     private UserOAuthIdentityPO findIdentityByUserAndProvider(Long userId, String provider, String appId) {
-        return identityMapper.selectOne(new LambdaQueryWrapper<UserOAuthIdentityPO>()
-                .eq(UserOAuthIdentityPO::getUserId, userId)
-                .eq(UserOAuthIdentityPO::getProvider, provider)
-                .eq(UserOAuthIdentityPO::getProviderAppId, appId != null ? appId : ""));
+        return userAccountManager.findOAuthIdentityByUserAndProvider(userId, provider, appId);
     }
 
     private void saveStateDTO(String state, OAuthStateDTO payload) {

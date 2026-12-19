@@ -5,11 +5,15 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.mcc.webagent.common.enums.ArtifactKindEnum;
+import com.mcc.webagent.common.enums.ChannelTaskStatusEnum;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.enums.PptDeckStatusEnum;
 import com.mcc.webagent.common.enums.PptSlideStatusEnum;
 import com.mcc.webagent.common.exception.BusinessException;
+import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.mapper.ArtifactMapper;
+import com.mcc.webagent.mapper.ChannelTaskEventMapper;
+import com.mcc.webagent.mapper.ChannelTaskMapper;
 import com.mcc.webagent.mapper.ChatConversationMapper;
 import com.mcc.webagent.mapper.ChatMessageMapper;
 import com.mcc.webagent.mapper.ChatTurnMapper;
@@ -19,6 +23,8 @@ import com.mcc.webagent.model.dto.PptOutlineDTO;
 import com.mcc.webagent.model.dto.PptSlideDTO;
 import com.mcc.webagent.model.param.MessageDeltaQueryParam;
 import com.mcc.webagent.model.po.ArtifactPO;
+import com.mcc.webagent.model.po.ChannelTaskEventPO;
+import com.mcc.webagent.model.po.ChannelTaskPO;
 import com.mcc.webagent.model.po.ChatConversationPO;
 import com.mcc.webagent.model.po.ChatMessagePO;
 import com.mcc.webagent.model.po.ChatTurnPO;
@@ -46,6 +52,8 @@ class TurnPersistenceManagerTest {
     private ChatMessageMapper msgMapper;
     private ArtifactMapper artifactMapper;
     private PptDeckMapper pptDeckMapper;
+    private ChannelTaskMapper channelTaskMapper;
+    private ChannelTaskEventMapper channelTaskEventMapper;
     private TurnPersistenceManager manager;
 
     @BeforeAll
@@ -56,6 +64,8 @@ class TurnPersistenceManagerTest {
         TableInfoHelper.initTableInfo(assistant, ChatTurnPO.class);
         TableInfoHelper.initTableInfo(assistant, ArtifactPO.class);
         TableInfoHelper.initTableInfo(assistant, PptDeckPO.class);
+        TableInfoHelper.initTableInfo(assistant, ChannelTaskPO.class);
+        TableInfoHelper.initTableInfo(assistant, ChannelTaskEventPO.class);
     }
 
     @BeforeEach
@@ -66,7 +76,15 @@ class TurnPersistenceManagerTest {
         ToolCallLogMapper logMapper = Mockito.mock(ToolCallLogMapper.class);
         artifactMapper = Mockito.mock(ArtifactMapper.class);
         pptDeckMapper = Mockito.mock(PptDeckMapper.class);
-        manager = new TurnPersistenceManager(convMapper, turnMapper, msgMapper, logMapper, artifactMapper, pptDeckMapper);
+        channelTaskMapper = Mockito.mock(ChannelTaskMapper.class);
+        channelTaskEventMapper = Mockito.mock(ChannelTaskEventMapper.class);
+        WebAgentProperties props = new WebAgentProperties();
+        ObjectStorageManager storageManager = Mockito.mock(ObjectStorageManager.class);
+        ArtifactManager artifactManager = new ArtifactManager(artifactMapper, storageManager, props);
+        PptDeckManager pptDeckManager = new PptDeckManager(pptDeckMapper, artifactManager, storageManager, props);
+        ChannelTaskManager channelTaskManager = new ChannelTaskManager(channelTaskMapper, channelTaskEventMapper);
+        manager = new TurnPersistenceManager(
+                convMapper, turnMapper, msgMapper, logMapper, artifactManager, pptDeckManager, channelTaskManager);
     }
 
     @Test
@@ -93,14 +111,29 @@ class TurnPersistenceManagerTest {
         emptyDeck.setId(3L);
         emptyDeck.setStatus(PptDeckStatusEnum.RUNNING.getCode());
 
-        when(turnMapper.update(isNull(), any(LambdaUpdateWrapper.class))).thenReturn(1);
+        ChannelTaskPO orphanTask = new ChannelTaskPO();
+        orphanTask.setId(901L);
+        orphanTask.setChannelType("feishu");
+        orphanTask.setAppId("cli_1");
+        orphanTask.setChatScope("dm");
+        orphanTask.setExternalChatId("ou_1");
+        orphanTask.setTaskSeq(3);
+        orphanTask.setMode("task");
+        orphanTask.setStatus(ChannelTaskStatusEnum.RUNNING.getCode());
+        orphanTask.setArchived(Boolean.FALSE);
+
+        when(turnMapper.update(any(ChatTurnPO.class), any(LambdaUpdateWrapper.class))).thenReturn(1);
         when(pptDeckMapper.selectList(any(LambdaQueryWrapper.class)))
                 .thenReturn(List.of(withSlides, withOutlineOnly, emptyDeck));
+        when(channelTaskMapper.selectList(any(LambdaQueryWrapper.class)))
+                .thenReturn(List.of(orphanTask));
 
         manager.reconcileOrphanTurns();
+        verify(channelTaskMapper, times(1)).update(any(ChannelTaskPO.class), any(LambdaUpdateWrapper.class));
+        verify(channelTaskEventMapper, times(1)).insert(any(ChannelTaskEventPO.class));
 
-        verify(turnMapper).update(isNull(), any(LambdaUpdateWrapper.class));
-        verify(pptDeckMapper, times(3)).update(isNull(), any(LambdaUpdateWrapper.class));
+        verify(turnMapper).update(any(ChatTurnPO.class), any(LambdaUpdateWrapper.class));
+        verify(pptDeckMapper, times(3)).update(any(PptDeckPO.class), any(LambdaUpdateWrapper.class));
     }
 
     @Test
@@ -114,7 +147,7 @@ class TurnPersistenceManagerTest {
 
         List<Long> bound = manager.validateAndBindUploadAttachments(1L, 100L, List.of(10L));
         assertThat(bound).containsExactly(10L);
-        verify(artifactMapper).update(isNull(), any(LambdaUpdateWrapper.class));
+        verify(artifactMapper).update(any(ArtifactPO.class), any(LambdaUpdateWrapper.class));
 
         ArtifactPO otherUser = new ArtifactPO();
         otherUser.setId(11L);

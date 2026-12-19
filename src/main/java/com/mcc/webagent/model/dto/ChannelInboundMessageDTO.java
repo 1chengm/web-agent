@@ -7,6 +7,8 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.util.List;
+
 /**
  * 统一标准化 IM 渠道入站消息 DTO（由各渠道长连接网关解析后交由 {@code ChannelIngressService} 编排）。
  *
@@ -80,9 +82,14 @@ public class ChannelInboundMessageDTO {
     private boolean unsupportedMessageType;
 
     /**
-     * 原始平台消息类型名称（用于日志排查，如 {@code text} / {@code image}）。
+     * 原始平台消息类型名称（用于日志排查，如 {@code text} / {@code image} / {@code file}）。
      */
     private String rawMessageType;
+
+    /**
+     * 随消息携带的入站文件/图片附件元数据列表（飞书 {@code file/image} 或 QQ {@code attachments}）。
+     */
+    private List<ChannelInboundAttachmentDTO> attachments;
 
     /**
      * 解析用于 {@code channel_conversation_binding} 指针表及窗口串行锁的规范窗口标识：

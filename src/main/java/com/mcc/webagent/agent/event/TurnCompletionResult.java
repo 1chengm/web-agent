@@ -7,6 +7,8 @@ import com.mcc.webagent.common.enums.EventSourceEnum;
 import com.mcc.webagent.common.enums.MessageBlockTypeEnum;
 import com.mcc.webagent.common.enums.TurnStatusEnum;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -14,16 +16,6 @@ import java.util.Map;
 /**
  * 内部轮次执行终态回调结果载体（仅基于本轮 {@code blocks} 扫描提取产物状态，杜绝跨轮误发旧产物）。
  *
- * @param conversationId         会话 ID
- * @param turnId                 轮次 ID
- * @param mode                   会话执行模式枚举
- * @param finalStatus            轮次终态（{@code DONE / STOPPED / ERROR}）
- * @param errorCode              异常类型简称（正常结束为 {@code null}）
- * @param assistantText          本轮助手主文本回复内容拼接
- * @param builtSiteIdInTurn      本轮成功构建就绪的站点 ID（仅本轮产出 {@code web_app && ready} 时非空）
- * @param builtSiteVersionInTurn 本轮成功构建就绪的预览版本号（仅本轮产出 {@code web_app && ready} 时非空）
- * @param pptArtifactIdInTurn    本轮触发大纲或成品渲染的 PPT 产物 ID（仅本轮产出 {@code ppt} 块时非空）
- * @param pptStageInTurn         本轮 PPT 产物阶段（严格区分 {@code "outline"} 与 {@code "ready"}；纯文字追问为 {@code null}）
  * @author web-agent
  * @since 2026-12-05
  */
@@ -37,10 +29,41 @@ public record TurnCompletionResult(
         Long builtSiteIdInTurn,
         Integer builtSiteVersionInTurn,
         Long pptArtifactIdInTurn,
-        String pptStageInTurn) {
+        String pptStageInTurn,
+        List<PublishedWorkspaceFile> publishedWorkspaceFilesInTurn) {
+
+    public record PublishedWorkspaceFile(
+            Long artifactId,
+            String title,
+            String filename,
+            String contentType,
+            Long sizeBytes) {
+    }
+
+    public TurnCompletionResult {
+        publishedWorkspaceFilesInTurn = publishedWorkspaceFilesInTurn != null
+                ? List.copyOf(publishedWorkspaceFilesInTurn)
+                : Collections.emptyList();
+    }
+
+    public TurnCompletionResult(
+            Long conversationId,
+            Long turnId,
+            AgentModeEnum mode,
+            TurnStatusEnum finalStatus,
+            String errorCode,
+            String assistantText,
+            Long builtSiteIdInTurn,
+            Integer builtSiteVersionInTurn,
+            Long pptArtifactIdInTurn,
+            String pptStageInTurn) {
+        this(conversationId, turnId, mode, finalStatus, errorCode, assistantText,
+                builtSiteIdInTurn, builtSiteVersionInTurn, pptArtifactIdInTurn, pptStageInTurn,
+                Collections.emptyList());
+    }
 
     /**
-     * 仅扫描本轮 {@code blocks} 快照提取正文与本轮新产出的站点/PPT 产物标识，确保后续纯文字追问不重复触发产物回推。
+     * 仅扫描本轮 {@code blocks} 快照提取正文与本轮新产出的站点、PPT 及工作区文件产物标识。
      */
     public static TurnCompletionResult fromBlocks(
             Long conversationId,
@@ -56,6 +79,7 @@ public record TurnCompletionResult(
         Integer builtSiteVersion = null;
         Long pptArtifactId = null;
         String pptStage = null;
+        List<PublishedWorkspaceFile> workspaceFiles = new ArrayList<>();
 
         if (blocks != null) {
             for (Map<String, Object> block : blocks) {
@@ -95,6 +119,18 @@ public record TurnCompletionResult(
                     if (version != null) {
                         builtSiteVersion = version;
                     }
+                } else if (ArtifactKindEnum.WORKSPACE_FILE.getCode().equalsIgnoreCase(kind)
+                        && ArtifactStatusEnum.READY.getStreamCode().equals(status)) {
+                    Long artifactId = parseLongOrNull(block.get("artifactId"));
+                    if (artifactId != null && artifactId > 0L) {
+                        String title = block.get("title") != null ? String.valueOf(block.get("title")) : null;
+                        String filename = meta != null && meta.get("filename") != null
+                                ? String.valueOf(meta.get("filename")) : title;
+                        String contentType = meta != null && meta.get("contentType") != null
+                                ? String.valueOf(meta.get("contentType")) : null;
+                        Long sizeBytes = meta != null ? parseLongOrNull(meta.get("sizeBytes")) : null;
+                        workspaceFiles.add(new PublishedWorkspaceFile(artifactId, title, filename, contentType, sizeBytes));
+                    }
                 } else if (ArtifactKindEnum.PPT.getCode().equalsIgnoreCase(kind)) {
                     String metaStage = meta != null && meta.get("stage") != null
                             ? String.valueOf(meta.get("stage")).trim().toLowerCase(Locale.ROOT)
@@ -114,7 +150,7 @@ public record TurnCompletionResult(
         String assistantText = !mainText.isEmpty() ? mainText.toString().trim() : fallbackText.toString().trim();
         return new TurnCompletionResult(
                 conversationId, turnId, mode, finalStatus, errorCode,
-                assistantText, builtSiteId, builtSiteVersion, pptArtifactId, pptStage);
+                assistantText, builtSiteId, builtSiteVersion, pptArtifactId, pptStage, workspaceFiles);
     }
 
     private static <T> T firstNonNull(T first, T second) {

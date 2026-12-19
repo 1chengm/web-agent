@@ -10,6 +10,8 @@ import com.lark.oapi.service.im.v1.model.CreateFileResp;
 import com.lark.oapi.service.im.v1.model.CreateMessageReq;
 import com.lark.oapi.service.im.v1.model.CreateMessageReqBody;
 import com.lark.oapi.service.im.v1.model.CreateMessageResp;
+import com.lark.oapi.service.im.v1.model.GetMessageResourceReq;
+import com.lark.oapi.service.im.v1.model.GetMessageResourceResp;
 import com.lark.oapi.service.im.v1.model.ReplyMessageReq;
 import com.lark.oapi.service.im.v1.model.ReplyMessageReqBody;
 import com.lark.oapi.service.im.v1.model.ReplyMessageResp;
@@ -17,6 +19,7 @@ import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.common.util.JsonUtils;
 import com.mcc.webagent.config.WebAgentProperties;
+import com.mcc.webagent.model.param.FeishuDownloadResourceParam;
 import com.mcc.webagent.model.param.FeishuSendMessageParam;
 import com.mcc.webagent.model.param.FeishuUploadFileParam;
 import lombok.RequiredArgsConstructor;
@@ -171,6 +174,42 @@ public class FeishuBotHttpClient {
                     // 临时文件清理失败不阻断主流程
                 }
             }
+        }
+    }
+
+    /**
+     * 下载飞书入站消息中的文件或图片资源（{@code GET /open-apis/im/v1/messages/{message_id}/resources/{file_key}}）。
+     */
+    public byte[] downloadMessageResource(FeishuDownloadResourceParam param) {
+        if (param == null || !StringUtils.hasText(param.getMessageId()) || !StringUtils.hasText(param.getFileKey())) {
+            throw BusinessException.badRequest("飞书下载消息资源缺少 messageId 或 fileKey");
+        }
+        String messageId = param.getMessageId().trim();
+        String fileKey = param.getFileKey().trim();
+        String safeType = StringUtils.hasText(param.getResourceType()) ? param.getResourceType().trim() : "file";
+        Client client = getOrCreateClient();
+        try {
+            GetMessageResourceReq req = GetMessageResourceReq.newBuilder()
+                    .messageId(messageId)
+                    .fileKey(fileKey)
+                    .type(safeType)
+                    .build();
+            GetMessageResourceResp resp = client.im().v1().messageResource().get(req);
+            if (resp == null || !resp.success() || resp.getData() == null) {
+                log.warn("下载飞书消息资源失败：messageId={}, fileKey={}, code={}, msg={}",
+                        messageId, fileKey, resp != null ? resp.getCode() : -1, resp != null ? resp.getMsg() : "null");
+                throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "下载飞书附件失败");
+            }
+            byte[] data = resp.getData().toByteArray();
+            if (param.getMaxBytes() > 0L && data.length > param.getMaxBytes()) {
+                throw BusinessException.of(ErrorCodeEnum.FILE_SIZE_EXCEEDED, "附件超过大小限制");
+            }
+            return data;
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            log.warn("下载飞书消息资源异常：messageId={}, fileKey={}, error={}", messageId, fileKey, e.getMessage());
+            throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "下载飞书附件异常", e);
         }
     }
 

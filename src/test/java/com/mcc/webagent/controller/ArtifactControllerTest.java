@@ -27,7 +27,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * {@link ArtifactController#publicSignedDownload} 无状态 HMAC 验签下载端点单元测试。
+ * {@link ArtifactController#publicPathSignedDownload} 无状态 HMAC 验签下载端点单元测试。
  *
  * @author web-agent
  * @since 2026-12-05
@@ -75,38 +75,28 @@ class ArtifactControllerTest {
                 .contains("UTF-8''");
         assertThat(response.getBody()).isNotNull();
         assertThat(response.getBody().getContentAsByteArray()).isEqualTo(payload);
-
-        // 兼容历史查询参数签名格式
-        when(artifactService.openPublicSignedDownload(42L)).thenReturn(new ArtifactDownloadDTO(
-                42L,
-                "年度复盘.pptx",
-                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-                (long) payload.length,
-                new ByteArrayInputStream(payload)));
-        ResponseEntity<Resource> legacyResp = controller.publicSignedDownload(42L, "deck-42.pptx", exp, sig);
-        assertThat(legacyResp.getStatusCode()).isEqualTo(HttpStatus.OK);
     }
 
     @Test
-    void publicSignedDownloadRejectsInvalidOrExpiredSignatureWithoutTouchingService() {
+    void publicPathSignedDownloadRejectsInvalidOrExpiredSignatureWithoutTouchingService() {
         long past = Instant.now().getEpochSecond() - 10L;
         String effectiveSecret = ArtifactDownloadSignUtils.resolveEffectiveSecret(
                 properties.getChannel().getDownloadSignSecret(),
                 jwtUtils.getEffectiveSecretRaw());
         String expiredSig = ArtifactDownloadSignUtils.sign(42L, past, effectiveSecret);
 
-        assertThatThrownBy(() -> controller.publicSignedDownload(42L, "deck-42.pptx", past, expiredSig))
+        assertThatThrownBy(() -> controller.publicPathSignedDownload(42L, past, expiredSig, "deck-42.pptx"))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCodeEnum.ARTIFACT_DOWNLOAD_SIGN_INVALID);
 
         long future = Instant.now().getEpochSecond() + 3600L;
-        assertThatThrownBy(() -> controller.publicSignedDownload(42L, "deck-42.pptx", future, "tampered-sig"))
+        assertThatThrownBy(() -> controller.publicPathSignedDownload(42L, future, "tampered-sig", "deck-42.pptx"))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCodeEnum.ARTIFACT_DOWNLOAD_SIGN_INVALID);
 
-        assertThatThrownBy(() -> controller.publicSignedDownload(42L, "deck-42.pptx", null, null))
+        assertThatThrownBy(() -> controller.publicPathSignedDownload(42L, null, null, "deck-42.pptx"))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCodeEnum.ARTIFACT_DOWNLOAD_SIGN_INVALID);

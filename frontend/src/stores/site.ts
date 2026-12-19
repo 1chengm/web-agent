@@ -244,7 +244,7 @@ export const useSiteStore = defineStore('site', () => {
     siteInfo: SiteInfo | null,
     currentUserId?: number | null,
   ): void {
-    if (conversation.mode !== 'web_app') {
+    if (conversation.mode !== 'task') {
       resetCanvas();
       return;
     }

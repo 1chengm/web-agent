@@ -69,7 +69,7 @@ class TurnServiceCursorAndSandboxTest {
 
         assertThat(env).containsEntry("CI", "1").containsEntry("CUSTOM_SAFE_FLAG", "yes");
         assertThat(env).doesNotContainKeys("NODE_ENV", "DASHSCOPE_API_KEY", "OPENAI-API", "SPRING_DATASOURCE_PASSWORD");
-        assertThat(SandboxProfileEnum.WEB_APP.deriveSessionId(42L)).isEqualTo("webapp:site-42");
+        assertThat(SandboxProfileEnum.TASK.deriveSessionId(42L)).isEqualTo("task:conv-42");
     }
 
     @Test

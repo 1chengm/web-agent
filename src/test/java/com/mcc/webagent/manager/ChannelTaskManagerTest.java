@@ -158,24 +158,20 @@ class ChannelTaskManagerTest {
                 .lastTrunkMsgId(95L)
                 .build());
 
-        ArgumentCaptor<LambdaUpdateWrapper<ChannelTaskPO>> updateCaptor =
-                ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
-        verify(taskMapper, times(1)).update(isNull(), updateCaptor.capture());
-        String progressSqlSet = updateCaptor.getValue().getSqlSet();
-        assertNotNull(progressSqlSet);
-        assertTrue(progressSqlSet.contains("status"));
-        assertTrue(progressSqlSet.contains("public_url"));
-        assertTrue(progressSqlSet.contains("last_trunk_msg_id"));
-        assertTrue(progressSqlSet.contains("updated_at"));
+        ArgumentCaptor<ChannelTaskPO> patchCaptor = ArgumentCaptor.forClass(ChannelTaskPO.class);
+        verify(taskMapper, times(1)).update(patchCaptor.capture(), any(LambdaUpdateWrapper.class));
+        ChannelTaskPO patch = patchCaptor.getValue();
+        assertEquals(ChannelTaskStatusEnum.PUBLISHED.getCode(), patch.getStatus());
+        assertEquals("https://www.epsilon.beauty/sites/900/15/", patch.getPublicUrl());
+        assertEquals(95L, patch.getLastTrunkMsgId());
+        assertNotNull(patch.getUpdatedAt());
 
         manager.archiveWindowTasks(ChannelTaskWindowParam.of("qq_bot", "app1", "group", "grp9"));
-        ArgumentCaptor<LambdaUpdateWrapper<ChannelTaskPO>> archiveCaptor =
-                ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
-        verify(taskMapper, times(2)).update(isNull(), archiveCaptor.capture());
-        String archiveSqlSet = archiveCaptor.getValue().getSqlSet();
-        assertNotNull(archiveSqlSet);
-        assertTrue(archiveSqlSet.contains("archived"));
-        assertTrue(archiveSqlSet.contains("updated_at"));
+        ArgumentCaptor<ChannelTaskPO> archivePatchCaptor = ArgumentCaptor.forClass(ChannelTaskPO.class);
+        verify(taskMapper, times(2)).update(archivePatchCaptor.capture(), any(LambdaUpdateWrapper.class));
+        ChannelTaskPO archivePatch = archivePatchCaptor.getValue();
+        assertEquals(Boolean.TRUE, archivePatch.getArchived());
+        assertNotNull(archivePatch.getUpdatedAt());
     }
 
     @Test

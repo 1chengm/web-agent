@@ -529,6 +529,30 @@ create index if not exists idx_channel_task_event_task_time
     on channel_task_event (task_id, created_at desc, id desc);
 
 -- =====================================================================
+-- 3.10 AgentScope Skill 仓库官方表（关闭框架自动 DDL，纳入 schema.sql 统一管控）
+-- =====================================================================
+create table if not exists public.agentscope_skills (
+    id            bigserial    primary key,
+    name          varchar(255) not null unique,
+    description   text         not null,
+    skill_content text         not null,
+    source        varchar(255) not null,
+    metadata_json text         null,
+    created_at    timestamp    default current_timestamp,
+    updated_at    timestamp    default current_timestamp
+);
+
+create table if not exists public.agentscope_skill_resources (
+    id               bigint       not null,
+    resource_path    varchar(500) not null,
+    resource_content text         not null,
+    created_at       timestamp    default current_timestamp,
+    updated_at       timestamp    default current_timestamp,
+    primary key (id, resource_path),
+    foreign key (id) references public.agentscope_skills (id) on delete cascade
+);
+
+-- =====================================================================
 -- 4. M4 扩展表（MVP 暂不启用，保留设计供后续按需放开）
 -- =====================================================================
 --
@@ -572,3 +596,29 @@ create index if not exists idx_channel_task_event_task_time
 -- ALTER TABLE chat_turn ADD COLUMN IF NOT EXISTS after_context_size int;
 -- -- 可选：确认旧数据不再依赖 seed_context 后手动回收列
 -- -- ALTER TABLE chat_conversation DROP COLUMN IF EXISTS seed_context;
+--
+-- =====================================================================
+-- 6. v0.7.0 迁移脚本：web_app 全链路重命名为 task（幂等，上线前人工执行）
+-- =====================================================================
+-- begin;
+--
+-- update chat_conversation
+--    set mode = 'task',
+--        agent_id = 'task',
+--        updated_at = now()
+--  where mode = 'web_app' or agent_id = 'web-app';
+--
+-- update chat_turn
+--    set mode = 'task'
+--  where mode = 'web_app';
+--
+-- update channel_task
+--    set mode = 'task',
+--        updated_at = now()
+--  where mode = 'web_app';
+--
+-- update channel_task_event
+--    set mode = 'task'
+--  where mode = 'web_app';
+--
+-- commit;
