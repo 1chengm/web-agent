@@ -100,8 +100,15 @@ class PptLayoutAndJsonUtilsTest {
 
         assertThat(PptLayoutUtils.checkOverflow(slide)).isNotEmpty();
 
-        assertThat(PptThemeCatalog.listThemes()).hasSize(4);
-        assertThat(PptThemeCatalog.listPresets()).hasSize(12);
-        assertThat(PptThemeCatalog.getThemeOrDefault("unknown").getId()).isEqualTo("editorial");
+        // 模拟 Spring Boot Fat JAR 下 Reactor boundedElastic 线程 TCCL 看不到 BOOT-INF/classes 的场景
+        ClassLoader originalTccl = Thread.currentThread().getContextClassLoader();
+        try {
+            Thread.currentThread().setContextClassLoader(ClassLoader.getPlatformClassLoader());
+            assertThat(PptThemeCatalog.listThemes()).hasSize(4);
+            assertThat(PptThemeCatalog.listPresets()).hasSize(12);
+            assertThat(PptThemeCatalog.getThemeOrDefault("unknown").getId()).isEqualTo("editorial");
+        } finally {
+            Thread.currentThread().setContextClassLoader(originalTccl);
+        }
     }
 }

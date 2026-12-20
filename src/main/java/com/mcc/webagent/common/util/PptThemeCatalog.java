@@ -81,7 +81,7 @@ public final class PptThemeCatalog {
         Map<String, PptThemeDTO> loaded = new LinkedHashMap<>(8);
         for (String id : THEME_IDS) {
             String path = "ppt/themes/" + id + ".json";
-            try (InputStream in = new ClassPathResource(path).getInputStream()) {
+            try (InputStream in = new ClassPathResource(path, PptThemeCatalog.class.getClassLoader()).getInputStream()) {
                 PptThemeDTO theme = JsonUtils.fromJson(in, PptThemeDTO.class);
                 if (theme != null && theme.getId() != null) {
                     loaded.put(theme.getId(), theme);
@@ -95,7 +95,7 @@ public final class PptThemeCatalog {
     }
 
     private static List<FlexPreset> loadPresets() {
-        try (InputStream in = new ClassPathResource(PRESETS_PATH).getInputStream()) {
+        try (InputStream in = new ClassPathResource(PRESETS_PATH, PptThemeCatalog.class.getClassLoader()).getInputStream()) {
             List<FlexPreset> loaded = JsonUtils.fromJson(in, new TypeReference<>() {});
             return loaded != null ? List.copyOf(loaded) : Collections.emptyList();
         } catch (Exception e) {

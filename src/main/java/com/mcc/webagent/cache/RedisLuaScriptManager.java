@@ -29,7 +29,9 @@ public class RedisLuaScriptManager {
     public <T> DefaultRedisScript<T> getScript(LuaScriptTypeEnum scriptType) {
         return (DefaultRedisScript<T>) scriptCache.computeIfAbsent(scriptType, type -> {
             DefaultRedisScript<Object> script = new DefaultRedisScript<>();
-            script.setLocation(new ClassPathResource(LUA_CLASSPATH_PREFIX + type.getScriptName()));
+            script.setLocation(new ClassPathResource(
+                    LUA_CLASSPATH_PREFIX + type.getScriptName(),
+                    RedisLuaScriptManager.class.getClassLoader()));
             script.setResultType((Class<Object>) type.getResultType());
             return script;
         });
