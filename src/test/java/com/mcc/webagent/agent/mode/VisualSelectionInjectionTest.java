@@ -40,6 +40,7 @@ import org.mockito.Mockito;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -88,8 +89,8 @@ class VisualSelectionInjectionTest {
 
         when(modeRegistry.requireHandler(AgentModeEnum.TASK)).thenReturn(webAppHandler);
         when(webAppHandler.primaryModelSlot()).thenReturn(ModelSlotEnum.CHAT);
-        when(modelFactory.hasSlot(ModelSlotEnum.CHAT)).thenReturn(true);
-        when(modelFactory.getModelName(ModelSlotEnum.CHAT)).thenReturn("qwen-plus");
+        when(modelFactory.resolveOptional(any()))
+                .thenReturn(Optional.of(new ModelFactory.ResolvedModel(ModelSlotEnum.CHAT, "chat", "qwen-plus", null)));
         doAnswer(inv -> {
             Runnable task = inv.getArgument(0);
             task.run();
@@ -213,9 +214,10 @@ class VisualSelectionInjectionTest {
         String webCtx = selectionContextManager.buildWebElementsContext(1L, 15L, List.of(webSel));
         TaskModeHandler realTaskHandler = new TaskModeHandler(
                 new WebAgentProperties(), null, null, null, null, null, selectionContextManager, null);
-        TurnExecutionContext webTurnCtx = new TurnExecutionContext(
-                1L, 20L, 101L, "chat-20", AgentModeEnum.TASK, 15L,
-                "把按钮文字改成立即购买", List.of(), List.of(webSel), null, new AtomicBoolean(false));
+        TurnExecutionContext webTurnCtx = TurnExecutionContext.builder()
+                .userId(1L).conversationId(20L).turnId(101L).sessionId("chat-20")
+                .mode(AgentModeEnum.TASK).siteId(15L)
+                .userContent("把按钮文字改成立即购买").selections(List.of(webSel)).build();
         String webEffective = realTaskHandler.buildEffectiveUserPrompt(
                 webTurnCtx, webCtx, List.of("/workspace/uploads/sales.csv"));
         assertThat(webEffective)
@@ -265,9 +267,10 @@ class VisualSelectionInjectionTest {
                 new PptAgentToolFactory(pptWorkflowService),
                 pptWorkflowService,
                 selectionContextManager);
-        TurnExecutionContext pptTurnCtx = new TurnExecutionContext(
-                1L, 30L, 201L, "chat-30", AgentModeEnum.PPT, null,
-                "把这个图表改成折线图", List.of(), List.of(pptSel), null, new AtomicBoolean(false));
+        TurnExecutionContext pptTurnCtx = TurnExecutionContext.builder()
+                .userId(1L).conversationId(30L).turnId(201L).sessionId("chat-30")
+                .mode(AgentModeEnum.PPT).userContent("把这个图表改成折线图")
+                .selections(List.of(pptSel)).build();
         String pptEffective = realPptHandler.buildEffectiveUserPrompt(pptTurnCtx);
         assertThat(pptEffective)
                 .contains("<current_ppt_deck_state>")

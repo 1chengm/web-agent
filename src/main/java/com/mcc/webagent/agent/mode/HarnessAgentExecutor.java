@@ -13,11 +13,16 @@ import com.mcc.webagent.common.enums.AgentModeEnum;
 import com.mcc.webagent.common.enums.EventSourceEnum;
 import com.mcc.webagent.common.enums.ModelSlotEnum;
 import com.mcc.webagent.config.WebAgentProperties;
+import com.mcc.webagent.manager.ArtifactManager;
 import io.agentscope.core.agent.AgentRun;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
+import io.agentscope.core.message.Base64Source;
+import io.agentscope.core.message.ContentBlock;
+import io.agentscope.core.message.ImageBlock;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
+import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.model.ExecutionConfig;
 import io.agentscope.core.permission.PermissionContextState;
 import io.agentscope.core.permission.PermissionMode;
@@ -38,6 +43,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -67,6 +74,7 @@ public class HarnessAgentExecutor {
     private final ModelFactory modelFactory;
     private final DistributedStore distributedStore;
     private final SharedUserMemoryStore sharedUserMemoryStore;
+    private final ArtifactManager artifactManager;
 
     private final Map<AgentCacheKey, HarnessAgent> cachedAgents = new ConcurrentHashMap<>(8);
 
@@ -107,7 +115,7 @@ public class HarnessAgentExecutor {
         String effectiveInput = (spec.effectiveUserInput() != null && !spec.effectiveUserInput().isBlank())
                 ? spec.effectiveUserInput()
                 : ctx.buildPrefixedUserContent();
-        ModelSlotEnum usageSlot = modelFactory.resolveEffectiveSlot(spec.primaryModelSlot());
+        ModelSlotEnum usageSlot = modelFactory.resolve(spec.primaryModelSlot()).getSlot();
         Consumer<RuntimeContext> contextCustomizer = spec.contextCustomizer();
         Runnable extraInterruptHook = spec.extraInterruptHook();
 
@@ -123,10 +131,31 @@ public class HarnessAgentExecutor {
             contextCustomizer.accept(runtimeContext);
         }
 
-        Msg inputMsg = Msg.builder()
-                .role(MsgRole.USER)
-                .textContent(effectiveInput)
-                .build();
+        List<ArtifactManager.StagedUploadFile> turnImages = (artifactManager != null)
+                ? artifactManager.listTurnImageFiles(ctx.userId(), ctx.attachmentIds())
+                : List.of();
+        Msg inputMsg;
+        if (turnImages.isEmpty()) {
+            inputMsg = Msg.builder()
+                    .role(MsgRole.USER)
+                    .textContent(effectiveInput)
+                    .build();
+        } else {
+            List<ContentBlock> blocks = new ArrayList<>(1 + turnImages.size());
+            blocks.add(TextBlock.builder().text(effectiveInput).build());
+            for (ArtifactManager.StagedUploadFile img : turnImages) {
+                blocks.add(ImageBlock.builder()
+                        .source(Base64Source.builder()
+                                .mediaType(img.contentType())
+                                .data(Base64.getEncoder().encodeToString(img.bytes()))
+                                .build())
+                        .build());
+            }
+            inputMsg = Msg.builder()
+                    .role(MsgRole.USER)
+                    .content(blocks)
+                    .build();
+        }
 
         AgentRun<AgentEvent> run = agent.prepareRun(List.of(inputMsg), runtimeContext);
         if (onHandleReady != null) {
@@ -167,7 +196,7 @@ public class HarnessAgentExecutor {
                 .agentId(agentId)
                 .name(agentId)
                 .workspace(workspaceDir)
-                .model(modelFactory.getModelOrFallback(spec.primaryModelSlot()))
+                .model(modelFactory.resolve(spec.primaryModelSlot()).getModel())
                 .sysPrompt(spec.systemPrompt())
                 .distributedStore(distributedStore)
                 .maxIters(spec.maxIters())

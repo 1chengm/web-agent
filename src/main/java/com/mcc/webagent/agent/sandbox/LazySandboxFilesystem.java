@@ -38,6 +38,20 @@ public class LazySandboxFilesystem extends SandboxBackedFilesystem {
         return super.execute(ctx, command, timeoutSeconds);
     }
 
+    /**
+     * 构建期 {@code WorkspaceManager.validate()} 会传入空 {@link RuntimeContext} 探测 {@code AGENTS.md}；
+     * 在容器尚未启动时直接返回 {@code false}，避免 {@code HarnessAgent.build()} 提前拉起容器并破坏
+     * {@code .skills-cache} 落盘时序。
+     */
+    @Override
+    public boolean exists(RuntimeContext ctx, String path) {
+        if (!session.isStarted()
+                && (ctx == null || ctx.getSessionId() == null || ctx.getSessionId().isBlank())) {
+            return false;
+        }
+        return super.exists(ctx, path);
+    }
+
     @Override
     public ExecuteResponse execute(RuntimeContext ctx, String command, Integer timeoutSeconds) {
         return super.execute(session.sandboxRuntimeContext(), command, timeoutSeconds);

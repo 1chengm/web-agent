@@ -9,6 +9,7 @@ import lombok.extern.slf4j.Slf4j;
 import javax.sql.DataSource;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * 延迟初始化的 PostgreSQL Skill 仓库包装器：
@@ -29,6 +30,7 @@ public class LazyPostgresSkillRepository implements AgentSkillRepository {
     private final String skillsTableName;
     private final String resourcesTableName;
 
+    private final ReentrantLock initLock = new ReentrantLock();
     private volatile PostgresSkillRepository delegate;
 
     public LazyPostgresSkillRepository(
@@ -57,7 +59,8 @@ public class LazyPostgresSkillRepository implements AgentSkillRepository {
             }
             return null;
         }
-        synchronized (this) {
+        initLock.lock();
+        try {
             if (this.delegate != null) {
                 return this.delegate;
             }
@@ -79,6 +82,8 @@ public class LazyPostgresSkillRepository implements AgentSkillRepository {
                 log.warn("PostgreSQL Skill 仓库尚未就绪（降级返回空 Skill 列表）：{}", e.getMessage());
                 return null;
             }
+        } finally {
+            initLock.unlock();
         }
     }
 

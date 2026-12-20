@@ -163,18 +163,18 @@ class GroupSpeakerLabelAndOutlineFormatterTest {
         assertEquals("背景", node.path("outline").get(0).path("keyPoints").get(0).asText());
 
         // 非 Web 渠道注入 <im_channel_hint>，Web 渠道不注入
-        TurnExecutionContext imCtx = new TurnExecutionContext(
-                1L, 10L, 20L, "chat-10", AgentModeEnum.PPT, null,
-                "帮我做一份 PPT", Collections.emptyList(), Collections.emptyList(),
-                true, false, null, new AtomicBoolean(false),
-                "1", ChannelTypeEnum.FEISHU, ChannelChatScopeEnum.DM, false, null);
+        TurnExecutionContext imCtx = TurnExecutionContext.builder()
+                .userId(1L).conversationId(10L).turnId(20L).sessionId("chat-10")
+                .mode(AgentModeEnum.PPT).userContent("帮我做一份 PPT")
+                .enableThinking(true).agentUserKey("1")
+                .sourceChannel(ChannelTypeEnum.FEISHU).sourceScope(ChannelChatScopeEnum.DM).build();
         String imPrompt = modeHandler.buildEffectiveUserPrompt(imCtx);
         assertTrue(imPrompt.contains("<im_channel_hint>"));
         assertTrue(imPrompt.contains("generate_ppt_deck"));
 
-        TurnExecutionContext webCtx = new TurnExecutionContext(
-                1L, 10L, 20L, "chat-10", AgentModeEnum.PPT, null,
-                "帮我做一份 PPT", null, new AtomicBoolean(false));
+        TurnExecutionContext webCtx = TurnExecutionContext.builder()
+                .userId(1L).conversationId(10L).turnId(20L).sessionId("chat-10")
+                .mode(AgentModeEnum.PPT).userContent("帮我做一份 PPT").build();
         String webPrompt = modeHandler.buildEffectiveUserPrompt(webCtx);
         assertFalse(webPrompt.contains("<im_channel_hint>"));
     }

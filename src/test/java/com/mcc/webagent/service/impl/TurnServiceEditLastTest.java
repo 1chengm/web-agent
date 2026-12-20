@@ -77,9 +77,8 @@ class TurnServiceEditLastTest {
 
         when(chatHandler.mode()).thenReturn(AgentModeEnum.CHAT);
         when(modeRegistry.requireHandler(AgentModeEnum.CHAT)).thenReturn(chatHandler);
-        when(modelFactory.hasSlot(ModelSlotEnum.CHAT)).thenReturn(true);
-        when(modelFactory.resolveEffectiveSlot(any())).thenCallRealMethod();
-        when(modelFactory.getModelName(ModelSlotEnum.CHAT)).thenReturn("qwen-plus");
+        when(modelFactory.resolveOptional(any()))
+                .thenReturn(java.util.Optional.of(new ModelFactory.ResolvedModel(ModelSlotEnum.CHAT, "chat", "qwen-plus", null)));
 
         turnService = new TurnServiceImpl(
                 props,

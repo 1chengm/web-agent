@@ -78,6 +78,7 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Optional;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -160,8 +161,7 @@ class ChannelIngressServiceImplTest {
 
         adapterExecutor = new ChannelAdapterExecutor(List.of(qqStrategy, feishuStrategy), properties);
         modelFactory = mock(ModelFactory.class);
-        when(modelFactory.hasSlot(anyString())).thenReturn(false);
-        when(modelFactory.resolveFirstAvailableSlot(any(String[].class))).thenCallRealMethod();
+        when(modelFactory.resolveFirstAvailable(any(String[].class))).thenReturn(Optional.empty());
         SkillRepositoryManager skillRepositoryManager = mock(SkillRepositoryManager.class);
         when(skillRepositoryManager.listEnabledSkills()).thenReturn(List.of());
         channelRouter = spy(new ChannelRouter(modelFactory, properties, skillRepositoryManager));
@@ -1553,9 +1553,9 @@ class ChannelIngressServiceImplTest {
         java.util.concurrent.ExecutorService directExecutor = mock(java.util.concurrent.ExecutorService.class);
 
         when(modeRegistry.requireHandler(AgentModeEnum.CHAT)).thenReturn(chatHandler);
-        when(modelFactory.hasSlot(com.mcc.webagent.common.enums.ModelSlotEnum.CHAT)).thenReturn(true);
-        when(modelFactory.resolveEffectiveSlot(any())).thenCallRealMethod();
-        when(modelFactory.getModelName(com.mcc.webagent.common.enums.ModelSlotEnum.CHAT)).thenReturn("qwen-plus");
+        when(modelFactory.resolveOptional(any())).thenReturn(Optional.of(
+                new com.mcc.webagent.agent.model.ModelFactory.ResolvedModel(
+                        com.mcc.webagent.common.enums.ModelSlotEnum.CHAT, "chat", "qwen-plus", null)));
 
         ConversationDTO conv = groupConv(999L, AgentModeEnum.CHAT, "group:feishu:oc_1");
         when(conversationService.findOwnedConversation(GROUP_BOT_USER_ID, 999L)).thenReturn(conv);
@@ -1821,9 +1821,9 @@ class ChannelIngressServiceImplTest {
         java.util.concurrent.ExecutorService manualExecutor = mock(java.util.concurrent.ExecutorService.class);
 
         when(modeRegistry.requireHandler(AgentModeEnum.TASK)).thenReturn(webHandler);
-        when(localModelFactory.hasSlot(com.mcc.webagent.common.enums.ModelSlotEnum.CHAT)).thenReturn(true);
-        when(localModelFactory.resolveEffectiveSlot(any())).thenCallRealMethod();
-        when(localModelFactory.getModelName(com.mcc.webagent.common.enums.ModelSlotEnum.CHAT)).thenReturn("qwen-plus");
+        when(localModelFactory.resolveOptional(any())).thenReturn(Optional.of(
+                new com.mcc.webagent.agent.model.ModelFactory.ResolvedModel(
+                        com.mcc.webagent.common.enums.ModelSlotEnum.CHAT, "chat", "qwen-plus", null)));
 
         ConversationDTO conv = dmConv(950L, 18L, AgentModeEnum.TASK);
         when(conversationService.findOwnedConversation(18L, 950L)).thenReturn(conv);

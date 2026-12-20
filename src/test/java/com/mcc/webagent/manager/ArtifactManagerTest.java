@@ -101,4 +101,37 @@ class ArtifactManagerTest {
         assertEquals("csv", ArtifactFileUtils.resolvePreviewMode("csv"));
         assertTrue(ArtifactFileUtils.sanitizeFilename("../../bad:name?.txt", null).endsWith(".txt"));
     }
+
+    @Test
+    void listTurnImageBlocksShouldEncodeOnlySafeImagesAndSkipDocuments() {
+        ArtifactPO img = new ArtifactPO();
+        img.setId(21L);
+        img.setFilename("question.JPG");
+        img.setContentType("image/jpeg");
+        img.setBucket("web-agent");
+        img.setObjectKey("attachments/1/question.jpg");
+        img.setSizeBytes(4L);
+        img.setKind(ArtifactKindEnum.UPLOAD.getCode());
+        img.setStatus(ArtifactStatusEnum.READY.getDbCode());
+
+        ArtifactPO pdf = new ArtifactPO();
+        pdf.setId(22L);
+        pdf.setFilename("report.pdf");
+        pdf.setContentType("application/pdf");
+        pdf.setBucket("web-agent");
+        pdf.setObjectKey("attachments/1/report.pdf");
+        pdf.setSizeBytes(128L);
+        pdf.setKind(ArtifactKindEnum.UPLOAD.getCode());
+        pdf.setStatus(ArtifactStatusEnum.READY.getDbCode());
+
+        when(artifactMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(img, pdf));
+        when(storageManager.getObject("web-agent", "attachments/1/question.jpg"))
+                .thenReturn(new ByteArrayInputStream(new byte[]{1, 2, 3, 4}));
+
+        List<ArtifactManager.StagedUploadFile> images = artifactManager.listTurnImageFiles(1L, List.of(21L, 22L));
+        assertEquals(1, images.size());
+        assertEquals("image/jpeg", images.get(0).contentType());
+        assertEquals(4L, images.get(0).sizeBytes());
+        assertEquals("question.JPG", images.get(0).safeFilename());
+    }
 }

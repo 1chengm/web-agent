@@ -24,7 +24,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * 基于 Stdin 管道传参的 Docker 沙箱实现，解决官方 {@link DockerSandbox} 的三项核心缺陷：
@@ -118,6 +121,18 @@ public class StdinDockerSandbox extends DockerSandbox {
      * 容器内默认工作区根路径兜底值。
      */
     private static final String DEFAULT_WORKSPACE_ROOT = "/workspace";
+
+    private static final AtomicLong IO_THREAD_SEQ = new AtomicLong(1);
+
+    /**
+     * 专用守护平台线程池：承载 {@link Process} 的阻塞式 OS 管道读写（stdin/stdout/stderr），
+     * 避免 JDK 21 虚拟线程在原生管道 I/O 与锁竞争下发生载体线程钉死与饿死死锁。
+     */
+    private static final ExecutorService PROCESS_IO_EXECUTOR = Executors.newCachedThreadPool(runnable -> {
+        Thread thread = new Thread(runnable, "docker-process-io-" + IO_THREAD_SEQ.getAndIncrement());
+        thread.setDaemon(true);
+        return thread;
+    });
 
     private final DockerSandboxState stateRef;
 
@@ -391,9 +406,9 @@ public class StdinDockerSandbox extends DockerSandbox {
             String displayCommand) throws Exception {
         Process process = new ProcessBuilder(argv).start();
 
+        CompletableFuture<Void> stdinFuture = writeStdinAsync(process.getOutputStream(), stdinBytes);
         CompletableFuture<StreamCapture> stdoutFuture = readStreamAsync(process.getInputStream());
         CompletableFuture<StreamCapture> stderrFuture = readStreamAsync(process.getErrorStream());
-        CompletableFuture<Void> stdinFuture = writeStdinAsync(process.getOutputStream(), stdinBytes);
 
         try {
             boolean finished = process.waitFor(Math.max(1, timeoutSeconds), TimeUnit.SECONDS);
@@ -420,8 +435,7 @@ public class StdinDockerSandbox extends DockerSandbox {
     }
 
     private static CompletableFuture<Void> writeStdinAsync(OutputStream out, byte[] data) {
-        CompletableFuture<Void> future = new CompletableFuture<>();
-        Thread.ofVirtual().name("docker-stdin-writer").start(() -> {
+        return CompletableFuture.runAsync(() -> {
             try (OutputStream stream = out) {
                 if (data != null && data.length > 0) {
                     stream.write(data);
@@ -429,16 +443,12 @@ public class StdinDockerSandbox extends DockerSandbox {
                 }
             } catch (IOException ignored) {
                 // 容器提前退出关闭管道属于正常竞态，最终状态由进程退出码与 stderr 决定
-            } finally {
-                future.complete(null);
             }
-        });
-        return future;
+        }, PROCESS_IO_EXECUTOR);
     }
 
     private static CompletableFuture<StreamCapture> readStreamAsync(InputStream in) {
-        CompletableFuture<StreamCapture> future = new CompletableFuture<>();
-        Thread.ofVirtual().name("docker-stream-reader").start(() -> {
+        return CompletableFuture.supplyAsync(() -> {
             try (InputStream stream = in) {
                 ByteArrayOutputStream buffer = new ByteArrayOutputStream(1024);
                 byte[] chunk = new byte[IO_BUFFER_SIZE];
@@ -453,12 +463,11 @@ public class StdinDockerSandbox extends DockerSandbox {
                         truncated = true;
                     }
                 }
-                future.complete(new StreamCapture(buffer.toString(StandardCharsets.UTF_8), truncated));
+                return new StreamCapture(buffer.toString(StandardCharsets.UTF_8), truncated);
             } catch (IOException e) {
-                future.complete(new StreamCapture("", false));
+                return new StreamCapture("", false);
             }
-        });
-        return future;
+        }, PROCESS_IO_EXECUTOR);
     }
 
     private static StreamCapture getCapture(CompletableFuture<StreamCapture> future)

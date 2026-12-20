@@ -76,7 +76,7 @@ watch(
 
 const canSend = computed(
   () =>
-    inputText.value.trim().length > 0 &&
+    (inputText.value.trim().length > 0 || uploadedAttachments.value.length > 0) &&
     !isSubmitting.value &&
     !uploadingFiles.value &&
     !turnStore.isRunning &&
@@ -95,34 +95,50 @@ const isDraftPpt = computed(
     conversationStore.selectedDraftMode === 'ppt',
 );
 
+const MODE_COMPOSER_CONFIG: Record<
+  DraftMode,
+  { accept: string; uploadTitle: string; placeholder: string; emptySubmitText: string }
+> = {
+  chat: {
+    accept: '.png,.jpg,.jpeg,.webp,.gif',
+    uploadTitle: '上传图片提问（支持 PNG / JPG / WEBP / GIF，上限 10MB）',
+    placeholder: '给 Epsilon 发送消息…',
+    emptySubmitText: '请帮我查看并分析这张图片',
+  },
+  task: {
+    accept: '.csv,.xlsx,.xls,.json,.pdf,.docx,.doc,.txt,.md,.markdown,.zip,.png,.jpg,.jpeg,.webp,.gif',
+    uploadTitle: '上传文件或图片到沙箱（支持 CSV/XLSX/PDF/DOCX/JSON/MD/TXT/ZIP/图片，上限 20MB）',
+    placeholder: '描述你想完成的任务（构建网页应用、数据分析图表、PDF/Word 报告或脚本处理），支持上传文件…',
+    emptySubmitText: '请帮我分析处理刚上传的文件',
+  },
+  ppt: {
+    accept: '.pdf,.docx,.md,.markdown,.txt',
+    uploadTitle: '上传参考文档（支持 PDF / DOCX / MD / TXT）',
+    placeholder: '输入演示主题或上传参考文档（PDF/DOCX/MD/TXT），先共创大纲再逐页生成…',
+    emptySubmitText: '请根据上传的参考文档生成演示文稿',
+  },
+};
+
+const activeModeConfig = computed(
+  () => MODE_COMPOSER_CONFIG[conversationStore.currentMode as DraftMode] ?? MODE_COMPOSER_CONFIG.chat,
+);
+
 const showFileUpload = computed(
-  () => conversationStore.currentMode === 'task' || conversationStore.currentMode === 'ppt',
+  () =>
+    conversationStore.currentMode === 'chat' ||
+    conversationStore.currentMode === 'task' ||
+    conversationStore.currentMode === 'ppt',
 );
 
-const fileAcceptTypes = computed(() =>
-  conversationStore.currentMode === 'task'
-    ? '.csv,.xlsx,.xls,.json,.pdf,.docx,.doc,.txt,.md,.markdown,.zip,.png,.jpg,.jpeg,.webp,.gif'
-    : '.pdf,.docx,.md,.markdown,.txt',
-);
+const fileAcceptTypes = computed(() => activeModeConfig.value.accept);
 
-const uploadButtonTitle = computed(() =>
-  conversationStore.currentMode === 'task'
-    ? '上传文件或图片到沙箱（支持 CSV/XLSX/PDF/DOCX/JSON/MD/TXT/ZIP/图片，上限 20MB）'
-    : '上传参考文档（支持 PDF / DOCX / MD / TXT）',
-);
+const uploadButtonTitle = computed(() => activeModeConfig.value.uploadTitle);
 
-const composerPlaceholder = computed(() => {
-  if (selectionStore.hasTargets) {
-    return '描述你希望如何修改上方选中的元素或区块，例如：调整配色、改文案或优化间距…';
-  }
-  if (conversationStore.currentMode === 'task') {
-    return '描述你想完成的任务（构建网页应用、数据分析图表、PDF/Word 报告或脚本处理），支持上传文件…';
-  }
-  if (conversationStore.currentMode === 'ppt') {
-    return '输入演示主题或上传参考文档（PDF/DOCX/MD/TXT），先共创大纲再逐页生成…';
-  }
-  return '给 Epsilon 发送消息…';
-});
+const composerPlaceholder = computed(() =>
+  selectionStore.hasTargets
+    ? '描述你希望如何修改上方选中的元素或区块，例如：调整配色、改文案或优化间距…'
+    : activeModeConfig.value.placeholder,
+);
 
 function toggleDraftMode(target: Exclude<DraftMode, 'chat'>): void {
   conversationStore.selectedDraftMode =
@@ -204,9 +220,10 @@ function handleCompositionEnd(event: CompositionEvent): void {
 }
 
 async function handleSubmit(): Promise<void> {
-  const trimmed = inputText.value.trim();
+  const rawTrimmed = inputText.value.trim();
+  const hasAttachments = uploadedAttachments.value.length > 0;
   if (
-    !trimmed ||
+    (!rawTrimmed && !hasAttachments) ||
     isSubmitting.value ||
     uploadingFiles.value ||
     turnStore.isRunning ||
@@ -214,6 +231,7 @@ async function handleSubmit(): Promise<void> {
   ) {
     return;
   }
+  const trimmed = rawTrimmed || activeModeConfig.value.emptySubmitText;
 
   const capturedSelectionNonce = conversationStore.selectionNonce;
   const wasDraft = conversationStore.activeConversation === null;

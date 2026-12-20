@@ -1,5 +1,7 @@
 package com.mcc.webagent.common.enums;
 
+import java.util.Optional;
+
 /**
  * {@code webagent.models.slots} 中内置的 MVP 模型槽位枚举。
  *
@@ -41,5 +43,18 @@ public enum ModelSlotEnum {
 
     public String getCode() {
         return code;
+    }
+
+    public static Optional<ModelSlotEnum> fromCode(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return Optional.empty();
+        }
+        String normalized = raw.trim();
+        for (ModelSlotEnum slot : values()) {
+            if (slot.code.equalsIgnoreCase(normalized)) {
+                return Optional.of(slot);
+            }
+        }
+        return Optional.empty();
     }
 }

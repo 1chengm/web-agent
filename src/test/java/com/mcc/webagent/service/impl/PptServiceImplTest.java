@@ -144,9 +144,8 @@ class PptServiceImplTest {
         pptDeckManager = Mockito.spy(new PptDeckManager(pptDeckMapper, artifactManager, storageManager, props));
         imageStrategyExecutor = new PptImageStrategyExecutor(List.of(new PlaceholderImageStrategy()), props);
 
-        when(modelFactory.hasSlot(ModelSlotEnum.PPT)).thenReturn(true);
-        when(modelFactory.resolveEffectiveSlot(any())).thenCallRealMethod();
-        when(modelFactory.getModel(ModelSlotEnum.PPT)).thenReturn(mockModel);
+        when(modelFactory.resolve(any()))
+                .thenReturn(new ModelFactory.ResolvedModel(ModelSlotEnum.PPT, "ppt", "qwen4-max", mockModel));
 
         PptPipelineProcessorHelper helper = assembleHelper(imageStrategyExecutor);
         service = new PptServiceImpl(pptDeckManager, turnPersistenceManager, helper, props);

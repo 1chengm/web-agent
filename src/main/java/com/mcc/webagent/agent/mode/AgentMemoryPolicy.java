@@ -23,7 +23,7 @@ public enum AgentMemoryPolicy {
     ENABLED {
         @Override
         public void apply(HarnessAgent.Builder builder, ModelFactory modelFactory, WebAgentProperties.Memory memoryProps) {
-            Model memoryModel = modelFactory.getModelOrFallback(ModelSlotEnum.MEMORY);
+            Model memoryModel = modelFactory.resolve(ModelSlotEnum.MEMORY).getModel();
             MemoryConfig memoryConfig = MemoryConfig.builder()
                     .model(memoryModel)
                     .flushTrigger(memoryProps.isFlushEnabled()

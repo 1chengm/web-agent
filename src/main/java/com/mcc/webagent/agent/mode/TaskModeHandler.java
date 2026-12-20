@@ -9,6 +9,7 @@ import com.mcc.webagent.agent.sandbox.UserSandboxLock;
 import com.mcc.webagent.agent.tool.TaskAgentToolFactory;
 import com.mcc.webagent.common.constant.AgentPromptConstant;
 import com.mcc.webagent.common.enums.AgentModeEnum;
+import com.mcc.webagent.common.enums.ChannelTypeEnum;
 import com.mcc.webagent.common.enums.EventSourceEnum;
 import com.mcc.webagent.common.enums.ModelSlotEnum;
 import com.mcc.webagent.config.WebAgentProperties;
@@ -68,6 +69,9 @@ public class TaskModeHandler implements AgentModeHandler {
             TurnExecutionContext ctx, String selectedElementsContext, List<String> uploadedPaths) {
         StringBuilder sb = new StringBuilder(256);
         boolean hasSelection = selectedElementsContext != null && !selectedElementsContext.isBlank();
+        if (ctx.sourceChannel() != ChannelTypeEnum.WEB) {
+            sb.append(AgentPromptConstant.TASK_IM_OUTPUT_GUIDE).append("\n\n");
+        }
         if (ctx.siteId() != null || hasSelection) {
             sb.append(AgentPromptConstant.VUE_VISUAL_EDIT_GUIDE).append("\n\n");
         }

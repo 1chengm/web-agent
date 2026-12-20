@@ -129,8 +129,10 @@ class TurnServiceCursorAndSandboxTest {
 
         MockEnvironment env = new MockEnvironment().withProperty("OPENAI-API", "sk-dev-test-token-123456");
         ModelFactory modelFactory = new ModelFactory(props, env);
-        assertThat(modelFactory.hasSlot(ModelSlotEnum.CHAT)).isTrue();
-        assertThat(modelFactory.hasSlot(ModelSlotEnum.PPT)).isFalse();
-        assertThat(modelFactory.getModel(ModelSlotEnum.CHAT)).isInstanceOf(OpenAIChatModel.class);
+        ModelFactory.ResolvedModel chatResolved = modelFactory.resolve(ModelSlotEnum.CHAT);
+        assertThat(chatResolved.getSlot()).isEqualTo(ModelSlotEnum.CHAT);
+        assertThat(chatResolved.getModel()).isInstanceOf(OpenAIChatModel.class);
+        // PPT 占位槽位未配密钥时自动降级到 CHAT
+        assertThat(modelFactory.resolve(ModelSlotEnum.PPT).getSlot()).isEqualTo(ModelSlotEnum.CHAT);
     }
 }

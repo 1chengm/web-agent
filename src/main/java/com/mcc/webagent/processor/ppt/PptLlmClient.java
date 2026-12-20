@@ -58,8 +58,9 @@ public class PptLlmClient {
             String userPrompt,
             AgentEventMapper eventMapper) {
 
-        ModelSlotEnum effectiveSlot = modelFactory.resolveEffectiveSlot(preferredSlot);
-        Model model = modelFactory.getModel(effectiveSlot);
+        ModelFactory.ResolvedModel resolved = modelFactory.resolve(preferredSlot);
+        ModelSlotEnum effectiveSlot = resolved.getSlot();
+        Model model = resolved.getModel();
 
         List<Msg> messages = List.of(
                 Msg.builder().role(MsgRole.SYSTEM).textContent(systemPrompt).build(),

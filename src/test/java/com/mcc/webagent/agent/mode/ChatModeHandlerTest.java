@@ -98,9 +98,20 @@ class ChatModeHandlerTest {
             ChannelChatScopeEnum scope,
             boolean disableLtm,
             ChannelTaskWindowParam window) {
-        return new TurnExecutionContext(
-                18L, 100L, 200L, "chat-100", AgentModeEnum.CHAT, null,
-                "你好", List.of(), List.of(), true, true, null, new AtomicBoolean(false),
-                disableLtm ? "group:qq_bot:g1" : "18", channel, scope, disableLtm, null, window);
+        return TurnExecutionContext.builder()
+                .userId(18L)
+                .conversationId(100L)
+                .turnId(200L)
+                .sessionId("chat-100")
+                .mode(AgentModeEnum.CHAT)
+                .userContent("你好")
+                .enableThinking(true)
+                .enableWebSearch(true)
+                .agentUserKey(disableLtm ? "group:qq_bot:g1" : "18")
+                .sourceChannel(channel)
+                .sourceScope(scope)
+                .disableLongTermMemory(disableLtm)
+                .channelWindow(window)
+                .build();
     }
 }

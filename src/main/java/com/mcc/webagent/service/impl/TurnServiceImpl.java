@@ -251,8 +251,9 @@ public class TurnServiceImpl implements TurnService {
 
     private SubmitTurnVO launchTurn(TurnLaunchSpec spec) {
         ConversationDTO convDTO = spec.conversation();
-        ModelSlotEnum effectiveSlot = modelFactory.resolveEffectiveSlot(spec.handler().primaryModelSlot());
-        String modelId = modelFactory.hasSlot(effectiveSlot) ? modelFactory.getModelName(effectiveSlot) : null;
+        String modelId = modelFactory.resolveOptional(spec.handler().primaryModelSlot())
+                .map(ModelFactory.ResolvedModel::getModelName)
+                .orElse(null);
         int beforeContextSize = agentStateManager.getContextSize(
                 convDTO.resolveAgentUserKey(), convDTO.getSessionId());
         ChatTurnPO turnPO = persistenceManager.insertRunningTurn(
@@ -293,12 +294,27 @@ public class TurnServiceImpl implements TurnService {
         ConversationDTO convDTO = spec.conversation();
 
         try {
-            TurnExecutionContext execCtx = new TurnExecutionContext(
-                    turnPO.getUserId(), convDTO.getId(), turnPO.getId(), convDTO.getSessionId(),
-                    spec.mode(), siteId, spec.content(), spec.attachmentIds(), spec.selections(),
-                    spec.enableThinking(), spec.enableWebSearch(), mapper, state.stopRequested,
-                    convDTO.resolveAgentUserKey(), convDTO.resolveSourceChannel(), convDTO.resolveSourceScope(),
-                    convDTO.isGroupScope(), spec.promptPrefix(), spec.channelWindow());
+            TurnExecutionContext execCtx = TurnExecutionContext.builder()
+                    .userId(turnPO.getUserId())
+                    .conversationId(convDTO.getId())
+                    .turnId(turnPO.getId())
+                    .sessionId(convDTO.getSessionId())
+                    .mode(spec.mode())
+                    .siteId(siteId)
+                    .userContent(spec.content())
+                    .attachmentIds(spec.attachmentIds())
+                    .selections(spec.selections())
+                    .enableThinking(spec.enableThinking())
+                    .enableWebSearch(spec.enableWebSearch())
+                    .eventMapper(mapper)
+                    .stopRequested(state.stopRequested)
+                    .agentUserKey(convDTO.resolveAgentUserKey())
+                    .sourceChannel(convDTO.resolveSourceChannel())
+                    .sourceScope(convDTO.resolveSourceScope())
+                    .disableLongTermMemory(convDTO.isGroupScope())
+                    .promptPrefix(spec.promptPrefix())
+                    .channelWindow(spec.channelWindow())
+                    .build();
             spec.handler().execute(execCtx, state::bindHandle);
             if (state.stopRequested.get()) {
                 finalStatus = TurnStatusEnum.STOPPED;

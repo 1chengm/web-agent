@@ -409,46 +409,20 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
                 resetWindowTrunkAndTasks(ctx);
             }
 
-            case START_PPT -> {
-                String arg = StringUtils.hasText(decision.argument())
-                        ? decision.argument()
-                        : (!ctx.attachmentFilenames().isEmpty() ? "请根据上传的参考文档生成演示文稿" : "");
-                if (!StringUtils.hasText(arg)) {
-                    ctx.reply("请在 /ppt 后附上演示主题，例如：/ppt 2026 年度工作总结");
-                    return;
-                }
-                if (checkGroupLimitForMode(ctx, AgentModeEnum.PPT)) {
-                    executeNewBranchTask(ctx, AgentModeEnum.PPT, arg);
-                }
-            }
+            case START_PPT -> dispatchNewBranchTask(ctx, decision, AgentModeEnum.PPT);
 
-            case START_TASK -> {
-                String arg = StringUtils.hasText(decision.argument())
-                        ? decision.argument()
-                        : (!ctx.attachmentFilenames().isEmpty()
-                                ? "请帮我分析处理刚上传的文件：" + String.join("、", ctx.attachmentFilenames()) : "");
-                if (!StringUtils.hasText(arg)) {
-                    ctx.reply("请在 /task 后附上任务需求，例如：/task 做一个极简咖啡店官网，或分析数据并生成图表");
-                    return;
-                }
-                if (checkGroupLimitForMode(ctx, AgentModeEnum.TASK)) {
-                    executeNewBranchTask(ctx, AgentModeEnum.TASK, arg);
-                }
-            }
+            case START_TASK -> dispatchNewBranchTask(ctx, decision, AgentModeEnum.TASK);
 
             case CONTINUE_TASK -> {
                 ChannelTaskPO targetTask = taskCoordinator.findTaskBySeq(
                         ctx.window(), ctx.recentTasks(), decision.targetTaskSeq());
                 if (targetTask == null) {
                     if (checkGroupLimit(ctx, GroupLimitKind.CHAT)) {
-                        executeTrunkChat(ctx, rawText);
+                        executeTrunkChat(ctx, ChannelRouteActionEnum.DIRECT_CHAT.resolvePrompt(rawText, ctx.attachmentFilenames()));
                     }
                     return;
                 }
-                String arg = StringUtils.hasText(decision.argument())
-                        ? decision.argument()
-                        : (!ctx.attachmentFilenames().isEmpty()
-                                ? "请结合新上传的文件继续处理：" + String.join("、", ctx.attachmentFilenames()) : "");
+                String arg = ChannelRouteActionEnum.CONTINUE_TASK.resolvePrompt(decision.argument(), ctx.attachmentFilenames());
                 if (!StringUtils.hasText(arg)) {
                     ctx.reply(ChannelReplyTemplates.bareTaskSeqUsageHint(targetTask));
                     return;
@@ -475,9 +449,20 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
                     return;
                 }
                 if (checkGroupLimit(ctx, GroupLimitKind.CHAT)) {
-                    executeTrunkChat(ctx, rawText);
+                    executeTrunkChat(ctx, ChannelRouteActionEnum.DIRECT_CHAT.resolvePrompt(rawText, ctx.attachmentFilenames()));
                 }
             }
+        }
+    }
+
+    private void dispatchNewBranchTask(WindowContext ctx, ChannelRouteDecision decision, AgentModeEnum mode) {
+        String arg = decision.action().resolvePrompt(decision.argument(), ctx.attachmentFilenames());
+        if (!StringUtils.hasText(arg)) {
+            ctx.reply(decision.action().getMissingArgHint());
+            return;
+        }
+        if (checkGroupLimitForMode(ctx, mode)) {
+            executeNewBranchTask(ctx, mode, arg);
         }
     }
 

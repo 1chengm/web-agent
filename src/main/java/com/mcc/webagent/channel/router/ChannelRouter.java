@@ -261,17 +261,22 @@ public class ChannelRouter {
             ChannelRouteParam param,
             WebAgentProperties.Channel.Router routerCfg,
             Map<Integer, ChannelTaskPO> tasksBySeq) {
-        String slotName = resolveRouterSlot(routerCfg);
-        if (slotName == null) {
+        ModelFactory.ResolvedModel resolved = modelFactory.resolveFirstAvailable(
+                        routerCfg.getModelSlot(),
+                        ModelSlotEnum.MEMORY.getCode(),
+                        ModelSlotEnum.CHAT.getCode())
+                .orElse(null);
+        if (resolved == null) {
             log.warn("未找到可用 IM Router 模型槽位，降级 DIRECT_CHAT");
             return ChannelRouteDecision.directChat(userText);
         }
 
+        String slotName = resolved.getSlotName();
         int timeoutSec = Math.max(1, routerCfg.getTimeoutSeconds());
         String skillsSection = formatAvailableSkillsForRouter();
         String rawOutput;
         try {
-            Model model = modelFactory.getModel(slotName);
+            Model model = resolved.getModel();
             List<Msg> messages = List.of(
                     Msg.builder().role(MsgRole.SYSTEM).textContent(AgentPromptConstant.CHANNEL_ROUTER_SYSTEM_PROMPT).build(),
                     Msg.builder().role(MsgRole.USER).textContent(buildUserPrompt(userText, param, skillsSection)).build());
@@ -308,13 +313,6 @@ public class ChannelRouter {
                 decision.action(),
                 decision.targetTaskSeq());
         return decision;
-    }
-
-    private String resolveRouterSlot(WebAgentProperties.Channel.Router routerCfg) {
-        return modelFactory.resolveFirstAvailableSlot(
-                routerCfg.getModelSlot(),
-                ModelSlotEnum.MEMORY.getCode(),
-                ModelSlotEnum.CHAT.getCode());
     }
 
     private static String buildUserPrompt(String userText, ChannelRouteParam param, String skillsSection) {

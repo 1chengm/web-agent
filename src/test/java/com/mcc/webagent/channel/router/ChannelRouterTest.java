@@ -56,9 +56,8 @@ class ChannelRouterTest {
         properties.getChannel().getRouter().setModelSlot("router");
         properties.getChannel().getRouter().setTimeoutSeconds(2);
 
-        when(modelFactory.hasSlot("router")).thenReturn(true);
-        when(modelFactory.resolveFirstAvailableSlot(any(String[].class))).thenCallRealMethod();
-        when(modelFactory.getModel("router")).thenReturn(mockModel);
+        when(modelFactory.resolveFirstAvailable(any(String[].class)))
+                .thenReturn(java.util.Optional.of(new ModelFactory.ResolvedModel(null, "router", "router-model", mockModel)));
 
         skillRepositoryManager = mock(SkillRepositoryManager.class);
         when(skillRepositoryManager.listEnabledSkills()).thenReturn(List.of());
@@ -183,9 +182,9 @@ class ChannelRouterTest {
     @Test
     @SuppressWarnings("unchecked")
     void llmRouterShouldDisableThinkingAndSearchUseCentralPromptAndFallbackSlot() {
-        when(modelFactory.hasSlot("router")).thenReturn(false);
-        when(modelFactory.hasSlot("memory")).thenReturn(true);
-        when(modelFactory.getModel("memory")).thenReturn(mockModel);
+        when(modelFactory.resolveFirstAvailable(any(String[].class)))
+                .thenReturn(java.util.Optional.of(new ModelFactory.ResolvedModel(
+                        com.mcc.webagent.common.enums.ModelSlotEnum.MEMORY, "memory", "memory-model", mockModel)));
 
         stubModelJson("{\"action\":\"START_PPT\",\"targetTaskSeq\":null,\"confidence\":\"high\",\"clarifyCandidates\":[],\"clarifyQuestion\":null}");
 

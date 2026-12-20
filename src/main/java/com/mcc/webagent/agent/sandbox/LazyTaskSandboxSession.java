@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Stream;
 
 /**
@@ -65,7 +66,7 @@ public class LazyTaskSandboxSession implements AutoCloseable {
     private final DistributedStore distributedStore;
     private final ArtifactManager artifactManager;
 
-    private final Object startLock = new Object();
+    private final ReentrantLock startLock = new ReentrantLock();
     private final AtomicBoolean started = new AtomicBoolean(false);
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final AtomicBoolean skipSnapshot = new AtomicBoolean(false);
@@ -153,13 +154,16 @@ public class LazyTaskSandboxSession implements AutoCloseable {
             throw new IllegalStateException("Task 沙箱会话已关闭");
         }
         if (!started.get() || sandbox == null) {
-            synchronized (startLock) {
+            startLock.lock();
+            try {
                 if (closed.get()) {
                     throw new IllegalStateException("Task 沙箱会话已关闭");
                 }
                 if (!started.get() || sandbox == null) {
                     startInternal();
                 }
+            } finally {
+                startLock.unlock();
             }
         }
         return sandboxRuntimeCtx;

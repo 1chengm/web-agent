@@ -55,9 +55,10 @@ class PptAgentToolsTest {
         when(pptWorkflowService.buildAgentDeckSummary(1L, 42L))
                 .thenReturn("deckId=9, title=年度汇报, status=OUTLINE_DRAFT, stage=OUTLINE, themeId=dark, revision=2");
 
-        TurnExecutionContext ctx = new TurnExecutionContext(
-                1L, 42L, 100L, "chat-42", AgentModeEnum.PPT, null,
-                "请帮我确认大纲并开始生成", List.of(7L), null, new AtomicBoolean(false));
+        TurnExecutionContext ctx = TurnExecutionContext.builder()
+                .userId(1L).conversationId(42L).turnId(100L).sessionId("chat-42")
+                .mode(AgentModeEnum.PPT).userContent("请帮我确认大纲并开始生成")
+                .attachmentIds(List.of(7L)).build();
 
         String effectivePrompt = modeHandler.buildEffectiveUserPrompt(ctx);
         assertThat(effectivePrompt)

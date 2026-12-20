@@ -90,6 +90,16 @@ public final class AgentPromptConstant {
             </web_app_edit_rules>""";
 
     /**
+     * IM 渠道（飞书 / QQ）Task 模式专属精简输出与成果交付规范（仅非 Web 渠道按需注入，不影响 Web 工作台展示全部工作区文件）。
+     */
+    public static final String TASK_IM_OUTPUT_GUIDE = """
+            <im_output_rules>
+            当前任务来自 IM 聊天窗口（飞书/QQ），请严格遵守：
+            1. 仅交付最终结果文件：调用 `publish_workspace_files` 时，只提交用户真正需要的最终成果文件（如最终图表 PNG、最终文档 PDF/DOCX、最终表格）；严禁把分析过程中生成的中间 CSV、临时数据或 Python 脚本一并交付，除非用户明确要求「把原始数据/CSV/代码也发给我」。
+            2. 精简纯文本回复：IM 窗口不渲染 Markdown，禁止使用 **加粗**、### 标题、`代码`、代码块围栏或 Markdown 表格；直接用自然纯文本、数字序号或 • 给出核心结论与关键数据（控制在 3~8 行），不赘述中间排查或脚本执行细节。
+            </im_output_rules>""";
+
+    /**
      * 通用 Task 工作模式（{@code task}）单层沙箱 Agent 系统提示词（精简聚焦，按需渐进式披露 Vue 骨架与 Skill 指南）。
      */
     public static final String TASK_SYSTEM_PROMPT = """
@@ -151,10 +161,10 @@ public final class AgentPromptConstant {
             1. 仅输出严格单行 JSON，不输出 Markdown 代码块、解释或多余文字：
                {"action":"DIRECT_CHAT|START_PPT|START_TASK|CONTINUE_TASK|PUBLISH_WEB_APP|STOP_TASK|CLARIFY","targetTaskSeq":null,"confidence":"high|medium|low","clarifyCandidates":[],"clarifyQuestion":null,"clarifyAction":null}
             2. 停止任务（STOP_TASK）：当用户明确要求停止、关闭、取消、暂停或终止某项后台任务时，优先输出 STOP_TASK 并填写对应整数 targetTaskSeq；若存在多个 RUNNING 任务且未指明目标，输出 CLARIFY（clarifyCandidates 填运行中任务编号，"clarifyAction":"STOP_TASK"）。
-            3. 日常对话与进度咨询（DIRECT_CHAT）：日常问答、概念解释、讨论方案、总结前文，以及查询任务进度、状态、配图情况或询问刚才修改了什么，一律输出 DIRECT_CHAT（留在轻量无沙箱主干）。
+            3. 日常对话与进度咨询（DIRECT_CHAT）：日常问答、概念解释、讨论方案、总结前文，仅发送图片要求识别/看图问答/解题（无需编写脚本、生成文件或编辑处理图片），以及查询任务进度、状态、配图情况或询问刚才修改了什么，一律输出 DIRECT_CHAT（留在轻量无沙箱主干）。
             4. 新建任务（START_PPT / START_TASK）：
                - 明确制作演示文稿/PPT → START_PPT（targetTaskSeq 置为 null）；
-               - 明确构建网页应用、上传了需要程序分析/处理的文件（<attached_files>）、需要运行脚本产出图表/文档，或请求明显匹配 <available_skills> 中的某个技能 SOP → START_TASK（targetTaskSeq 置为 null）。
+               - 明确构建网页应用、上传了文档/数据类文件（PDF/Word/Excel/CSV/ZIP 等 <attached_files>）或要求对图片做脚本处理/产出新文件、需要运行脚本产出图表/文档，或请求明显匹配 <available_skills> 中的某个技能 SOP → START_TASK（targetTaskSeq 置为 null）。
             5. 续接或发布已有任务（CONTINUE_TASK / PUBLISH_WEB_APP）：仅当用户明确指代某条已有任务（如编号、标题关键词，或结合「近期分支活动」中刚刚完成/正在处理的唯一目标发出确认、修改、补图、换主题、发布指令）时，输出对应动作与整数 targetTaskSeq；PUBLISH_WEB_APP 仅适用于已产出网页预览的 TASK 任务。
             6. 指代歧义（CLARIFY）：存在多个同类型候选任务且用户指代不明确时，输出 CLARIFY，在 clarifyCandidates 中列出候选编号，在 clarifyQuestion 中简短反问，并将 clarifyAction 设为 "CONTINUE_TASK"、"PUBLISH_WEB_APP" 或 "STOP_TASK"。""";
 

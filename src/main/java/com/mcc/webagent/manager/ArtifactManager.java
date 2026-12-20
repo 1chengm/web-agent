@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.mcc.webagent.common.constant.FileConstant;
 import com.mcc.webagent.common.enums.ArtifactKindEnum;
 import com.mcc.webagent.common.enums.ArtifactStatusEnum;
+import com.mcc.webagent.common.enums.FileSceneEnum;
 import com.mcc.webagent.common.util.ArtifactFileUtils;
 import com.mcc.webagent.common.util.BeanCopyUtils;
 import com.mcc.webagent.config.WebAgentProperties;
@@ -29,6 +30,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -50,6 +52,7 @@ import java.util.UUID;
 public class ArtifactManager {
 
     private static final int MAX_STAGED_UPLOAD_FILES = 20;
+    private static final int MAX_MULTIMODAL_IMAGES_PER_TURN = 8;
     private static final long DEFAULT_MAX_WORKSPACE_FILE_BYTES = 20L * 1024 * 1024;
 
     private final ArtifactMapper artifactMapper;
@@ -57,9 +60,15 @@ public class ArtifactManager {
     private final WebAgentProperties properties;
 
     /**
-     * 待灌入沙箱 {@code /workspace/uploads/} 的用户上传文件条目。
+     * 待灌入沙箱工作区或模型多模态输入的已就绪上传文件条目（纯存储层值载体，零 AI 框架依赖）。
      */
-    public record StagedUploadFile(Long artifactId, String safeFilename, String containerPath, long sizeBytes, byte[] bytes) {
+    public record StagedUploadFile(
+            Long artifactId,
+            String safeFilename,
+            String containerPath,
+            String contentType,
+            long sizeBytes,
+            byte[] bytes) {
     }
 
     // ======================== 标准原子 CRUD ========================
@@ -259,14 +268,94 @@ public class ArtifactManager {
             }
             String safeName = ArtifactFileUtils.deduplicateFilename(
                     ArtifactFileUtils.sanitizeFilename(art.getFilename(), art.getId()), usedNames);
+            String resolvedType = StringUtils.hasText(art.getContentType())
+                    ? art.getContentType().trim()
+                    : FileSceneEnum.resolveContentTypeByExtension(ArtifactFileUtils.extractExtension(safeName));
             staged.add(new StagedUploadFile(
                     art.getId(),
                     safeName,
                     "/workspace/uploads/" + safeName,
+                    resolvedType,
                     bytes.length,
                     bytes));
         }
         return staged;
+    }
+
+    /**
+     * 读取本轮 {@code turnAttachmentIds} 中已就绪的安全图片文件字节与 MIME（仅处理当轮图片附件，
+     * 文档类附件自动跳过并交由 Task 沙箱解析；单张上限 {@value FileConstant#DEFAULT_MAX_BYTES} 字节，单轮最多 {@value #MAX_MULTIMODAL_IMAGES_PER_TURN} 张）。
+     */
+    public List<StagedUploadFile> listTurnImageFiles(Long userId, List<Long> turnAttachmentIds) {
+        if (userId == null || CollectionUtils.isEmpty(turnAttachmentIds) || !storageManager.isAvailable()) {
+            return Collections.emptyList();
+        }
+        List<Long> validIds = turnAttachmentIds.stream()
+                .filter(id -> id != null && id > 0L)
+                .distinct()
+                .limit(MAX_STAGED_UPLOAD_FILES)
+                .toList();
+        if (validIds.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<ArtifactPO> rows = list(ArtifactQueryParam.builder()
+                .ids(validIds)
+                .userId(userId)
+                .kind(ArtifactKindEnum.UPLOAD.getCode())
+                .status(ArtifactStatusEnum.READY.getDbCode())
+                .orderByIdAsc(Boolean.TRUE)
+                .build());
+        if (rows.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<StagedUploadFile> images = new ArrayList<>();
+        for (ArtifactPO art : rows) {
+            if (images.size() >= MAX_MULTIMODAL_IMAGES_PER_TURN) {
+                break;
+            }
+            String imageMime = resolveSafeImageMimeType(art);
+            if (imageMime == null) {
+                continue;
+            }
+            if (art.getSizeBytes() != null && art.getSizeBytes() > FileConstant.DEFAULT_MAX_BYTES) {
+                log.warn("跳过超大图片多模态读取：artifactId={}, sizeBytes={}", art.getId(), art.getSizeBytes());
+                continue;
+            }
+            byte[] bytes = readObjectBytes(art);
+            if (bytes == null || bytes.length == 0 || bytes.length > FileConstant.DEFAULT_MAX_BYTES) {
+                continue;
+            }
+            String safeName = ArtifactFileUtils.sanitizeFilename(art.getFilename(), art.getId());
+            images.add(new StagedUploadFile(
+                    art.getId(), safeName, "/workspace/uploads/" + safeName, imageMime, bytes.length, bytes));
+        }
+        return images;
+    }
+
+    private static String resolveSafeImageMimeType(ArtifactPO art) {
+        if (art == null) {
+            return null;
+        }
+        String ext = ArtifactFileUtils.extractExtension(art.getFilename());
+        if (FileSceneEnum.isSafeInlineImageExtension(ext)) {
+            return FileSceneEnum.resolveContentTypeByExtension(ext);
+        }
+        String ct = art.getContentType();
+        if (StringUtils.hasText(ct)) {
+            String lower = ct.trim().toLowerCase(Locale.ROOT);
+            int semi = lower.indexOf(';');
+            if (semi > 0) {
+                lower = lower.substring(0, semi).trim();
+            }
+            if ("image/png".equals(lower) || "image/jpeg".equals(lower)
+                    || "image/webp".equals(lower) || "image/gif".equals(lower)) {
+                return lower;
+            }
+            if ("image/jpg".equals(lower)) {
+                return "image/jpeg";
+            }
+        }
+        return null;
     }
 
     /**

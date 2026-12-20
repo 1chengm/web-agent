@@ -48,12 +48,20 @@ class HarnessAgentExecutorMemoryIsolationTest {
 
     @Test
     void shouldUseGroupScopedKeyAndDisableMemoryForGroupConversations() {
-        TurnExecutionContext groupCtx = new TurnExecutionContext(
-                900L, 99L, 1001L, "chat-99", AgentModeEnum.CHAT, null,
-                "你好", Collections.emptyList(), Collections.emptyList(),
-                true, false, null, new AtomicBoolean(false),
-                "group:qq_bot:grp-88", ChannelTypeEnum.QQ_BOT, ChannelChatScopeEnum.GROUP, true,
-                "[发言人: 群友#a3f9] ");
+        TurnExecutionContext groupCtx = TurnExecutionContext.builder()
+                .userId(900L)
+                .conversationId(99L)
+                .turnId(1001L)
+                .sessionId("chat-99")
+                .mode(AgentModeEnum.CHAT)
+                .userContent("你好")
+                .enableThinking(true)
+                .agentUserKey("group:qq_bot:grp-88")
+                .sourceChannel(ChannelTypeEnum.QQ_BOT)
+                .sourceScope(ChannelChatScopeEnum.GROUP)
+                .disableLongTermMemory(true)
+                .promptPrefix("[发言人: 群友#a3f9] ")
+                .build();
 
         assertEquals("group:qq_bot:grp-88", groupCtx.resolveAgentUserKey());
         assertTrue(groupCtx.disableLongTermMemory());
@@ -71,9 +79,14 @@ class HarnessAgentExecutorMemoryIsolationTest {
         assertNotEquals(imDmChatKey, imGroupChatKey);
         assertNotEquals(webChatKey, imGroupChatKey);
 
-        TurnExecutionContext dmCtx = new TurnExecutionContext(
-                7L, 12L, 1002L, "chat-12", AgentModeEnum.CHAT, null,
-                "你好", null, new AtomicBoolean(false));
+        TurnExecutionContext dmCtx = TurnExecutionContext.builder()
+                .userId(7L)
+                .conversationId(12L)
+                .turnId(1002L)
+                .sessionId("chat-12")
+                .mode(AgentModeEnum.CHAT)
+                .userContent("你好")
+                .build();
         assertEquals("7", dmCtx.resolveAgentUserKey());
         assertFalse(dmCtx.disableLongTermMemory());
         assertEquals("你好", dmCtx.buildPrefixedUserContent());
@@ -86,10 +99,8 @@ class HarnessAgentExecutorMemoryIsolationTest {
         WebAgentProperties props = new WebAgentProperties();
         ModelFactory modelFactory = Mockito.mock(ModelFactory.class);
         Model chatModel = Mockito.mock(Model.class);
-        when(modelFactory.hasSlot(ModelSlotEnum.CHAT)).thenReturn(true);
-        when(modelFactory.resolveEffectiveSlot(any())).thenCallRealMethod();
-        when(modelFactory.getModelOrFallback(any())).thenCallRealMethod();
-        when(modelFactory.getModel(ModelSlotEnum.CHAT)).thenReturn(chatModel);
+        when(modelFactory.resolve(any()))
+                .thenReturn(new ModelFactory.ResolvedModel(ModelSlotEnum.CHAT, "chat", "qwen4-max", chatModel));
 
         DistributedStore distributedStore = Mockito.mock(DistributedStore.class);
         AgentStateStore stateStore = Mockito.mock(AgentStateStore.class);
@@ -98,7 +109,7 @@ class HarnessAgentExecutorMemoryIsolationTest {
         when(distributedStore.baseStore()).thenReturn(baseStore);
 
         HarnessAgentExecutor executor = new HarnessAgentExecutor(
-                props, modelFactory, distributedStore, null);
+                props, modelFactory, distributedStore, null, null);
 
         HarnessRunSpec groupSpec = HarnessRunSpec.simple(
                 AgentModeEnum.CHAT,
@@ -126,12 +137,20 @@ class HarnessAgentExecutorMemoryIsolationTest {
                 new WebChatSceneStrategy()));
         ChatModeHandler handler = new ChatModeHandler(executor, sceneExecutor);
 
-        TurnExecutionContext groupCtx = new TurnExecutionContext(
-                900L, 99L, 1001L, "chat-99", AgentModeEnum.CHAT, null,
-                "帮我总结一下", Collections.emptyList(), Collections.emptyList(),
-                true, false, null, new AtomicBoolean(false),
-                "group:feishu:oc_1", ChannelTypeEnum.FEISHU, ChannelChatScopeEnum.GROUP, true,
-                "[发言人: 张三] ");
+        TurnExecutionContext groupCtx = TurnExecutionContext.builder()
+                .userId(900L)
+                .conversationId(99L)
+                .turnId(1001L)
+                .sessionId("chat-99")
+                .mode(AgentModeEnum.CHAT)
+                .userContent("帮我总结一下")
+                .enableThinking(true)
+                .agentUserKey("group:feishu:oc_1")
+                .sourceChannel(ChannelTypeEnum.FEISHU)
+                .sourceScope(ChannelChatScopeEnum.GROUP)
+                .disableLongTermMemory(true)
+                .promptPrefix("[发言人: 张三] ")
+                .build();
 
         handler.execute(groupCtx, null);
 

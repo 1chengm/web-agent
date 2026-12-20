@@ -89,9 +89,9 @@ class TaskSandboxAndToolsTest {
         ArtifactManager artifactManager = mock(ArtifactManager.class);
         AgentEventMapper mapper = mock(AgentEventMapper.class);
 
-        TurnExecutionContext ctx = new TurnExecutionContext(
-                10L, 20L, 30L, "task-20", AgentModeEnum.TASK, null,
-                "我们讨论一下需求方案", mapper, new AtomicBoolean(false));
+        TurnExecutionContext ctx = TurnExecutionContext.builder()
+                .userId(10L).conversationId(20L).turnId(30L).sessionId("task-20")
+                .mode(AgentModeEnum.TASK).userContent("我们讨论一下需求方案").eventMapper(mapper).build();
 
         WebAgentProperties props = new WebAgentProperties();
         props.getSkill().setCacheRootDir(tempDir.toString());
@@ -115,9 +115,9 @@ class TaskSandboxAndToolsTest {
         ArtifactManager artifactManager = mock(ArtifactManager.class);
         AgentEventMapper eventMapper = mock(AgentEventMapper.class);
 
-        TurnExecutionContext ctx = new TurnExecutionContext(
-                10L, 20L, 30L, "task-20", AgentModeEnum.TASK, null,
-                "画图", eventMapper, new AtomicBoolean(false));
+        TurnExecutionContext ctx = TurnExecutionContext.builder()
+                .userId(10L).conversationId(20L).turnId(30L).sessionId("task-20")
+                .mode(AgentModeEnum.TASK).userContent("画图").eventMapper(eventMapper).build();
 
         when(session.turnContext()).thenReturn(ctx);
 
@@ -187,14 +187,25 @@ class TaskSandboxAndToolsTest {
 
     @Test
     void modelFactoryShouldCentralizeModelSlotFallbackFromTaskToChat() {
-        ModelFactory modelFactory = mock(ModelFactory.class);
-        when(modelFactory.resolveEffectiveSlot(any())).thenCallRealMethod();
+        WebAgentProperties props = new WebAgentProperties();
+        WebAgentProperties.ModelSlot chatSlot = new WebAgentProperties.ModelSlot();
+        chatSlot.setProvider("openai");
+        chatSlot.setModel("qwen4-max");
+        chatSlot.setApiKey("sk-test");
+        props.getModels().getSlots().put("chat", chatSlot);
 
-        when(modelFactory.hasSlot(ModelSlotEnum.TASK)).thenReturn(true);
-        assertEquals(ModelSlotEnum.TASK, modelFactory.resolveEffectiveSlot(ModelSlotEnum.TASK));
+        ModelFactory factoryWithoutTask = new ModelFactory(props, null);
+        assertEquals(ModelSlotEnum.CHAT, factoryWithoutTask.resolve(ModelSlotEnum.TASK).getSlot());
 
-        when(modelFactory.hasSlot(ModelSlotEnum.TASK)).thenReturn(false);
-        assertEquals(ModelSlotEnum.CHAT, modelFactory.resolveEffectiveSlot(ModelSlotEnum.TASK));
+        WebAgentProperties.ModelSlot taskSlot = new WebAgentProperties.ModelSlot();
+        taskSlot.setProvider("openai");
+        taskSlot.setModel("qwen4-task");
+        taskSlot.setApiKey("sk-test-task");
+        props.getModels().getSlots().put("task", taskSlot);
+
+        ModelFactory factoryWithTask = new ModelFactory(props, null);
+        assertEquals(ModelSlotEnum.TASK, factoryWithTask.resolve(ModelSlotEnum.TASK).getSlot());
+        assertEquals("qwen4-task", factoryWithTask.resolve(ModelSlotEnum.TASK).getModelName());
     }
 
     @Test
@@ -203,9 +214,10 @@ class TaskSandboxAndToolsTest {
                 new WebAgentProperties(), null, null, null, null, null, null, null);
 
         // 1. 纯脚本/数据分析任务（无 siteId、无选区）→ 不注入 Vue 网页规则，保持提示词清爽
-        TurnExecutionContext scriptCtx = new TurnExecutionContext(
-                10L, 20L, 30L, "task-20", AgentModeEnum.TASK, null,
-                "帮我把图表画出来", mock(AgentEventMapper.class), new AtomicBoolean(false));
+        TurnExecutionContext scriptCtx = TurnExecutionContext.builder()
+                .userId(10L).conversationId(20L).turnId(30L).sessionId("task-20")
+                .mode(AgentModeEnum.TASK).userContent("帮我把图表画出来")
+                .eventMapper(mock(AgentEventMapper.class)).build();
         String scriptPrompt = handler.buildEffectiveUserPrompt(
                 scriptCtx, "", List.of("/workspace/uploads/sales.csv"));
         assertFalse(scriptPrompt.contains("<web_app_edit_rules>"));
@@ -214,9 +226,10 @@ class TaskSandboxAndToolsTest {
         assertTrue(scriptPrompt.endsWith("帮我把图表画出来"));
 
         // 2. 已绑定站点或存在选区时 → 按需注入 <web_app_edit_rules> 与 <selected_elements>
-        TurnExecutionContext siteCtx = new TurnExecutionContext(
-                10L, 20L, 31L, "task-20", AgentModeEnum.TASK, 55L,
-                "修改按钮颜色", mock(AgentEventMapper.class), new AtomicBoolean(false));
+        TurnExecutionContext siteCtx = TurnExecutionContext.builder()
+                .userId(10L).conversationId(20L).turnId(31L).sessionId("task-20")
+                .mode(AgentModeEnum.TASK).siteId(55L).userContent("修改按钮颜色")
+                .eventMapper(mock(AgentEventMapper.class)).build();
         String sitePrompt = handler.buildEffectiveUserPrompt(
                 siteCtx, "<selected_elements>HeroButton</selected_elements>", List.of());
         assertTrue(sitePrompt.contains("<web_app_edit_rules>"));
