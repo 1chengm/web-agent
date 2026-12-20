@@ -41,8 +41,8 @@ import java.util.regex.Pattern;
 /**
  * IM 渠道唯一统一路由器（0ms 扁平指令 / 显式 {@code #编号} / 唯一大纲确认 + Slow Path 轻量非思考 LLM 意图分类）：
  * <ul>
- *   <li>仅保留 7 个扁平一级指令：{@code /bind}、{@code /help}、{@code /new}、{@code /tasks}、{@code /ppt}、{@code /web}、{@code /publish}；</li>
- *   <li>显式 {@code #编号} 指向活跃 {@code WEB_APP} 且附简洁发布意图时直通 {@code PUBLISH_WEB_APP}，避免误触发耗时重建；</li>
+ *   <li>仅保留 7 个扁平一级指令：{@code /bind}、{@code /help}、{@code /new}、{@code /tasks}、{@code /ppt}、{@code /task}、{@code /stop}；</li>
+ *   <li>显式 {@code #编号} 指向活跃任务时按指令直通 {@code STOP_TASK} 或 {@code CONTINUE_TASK}；</li>
  *   <li>Slow Path 使用 {@link AgentPromptConstant#CHANNEL_ROUTER_SYSTEM_PROMPT}，显式关闭思考与联网，所有建议均由程序硬校验。</li>
  * </ul>
  *
@@ -189,7 +189,6 @@ public class ChannelRouter {
             case "/tasks" -> ChannelRouteDecision.of(ChannelRouteActionEnum.LIST_TASKS);
             case "/ppt" -> ChannelRouteDecision.of(ChannelRouteActionEnum.START_PPT, arg);
             case "/task" -> ChannelRouteDecision.of(ChannelRouteActionEnum.START_TASK, arg);
-            case "/publish" -> ChannelRouteDecision.publishWebApp(parseOptionalTaskSeq(arg), arg);
             case "/stop" -> ChannelRouteDecision.stopTask(parseOptionalTaskSeq(arg), arg);
             default -> null;
         };
@@ -206,9 +205,6 @@ public class ChannelRouter {
         if (!remainder.isEmpty() && isShortStopIntent(remainder)) {
             return ChannelRouteDecision.stopTask(seq, "");
         }
-        if (!remainder.isEmpty() && isPublishableSiteTask(target) && isShortPublishIntent(remainder)) {
-            return ChannelRouteDecision.publishWebApp(seq, "");
-        }
         return ChannelRouteDecision.continueTask(seq, remainder);
     }
 
@@ -219,15 +215,6 @@ public class ChannelRouter {
         String lower = text.trim().toLowerCase(Locale.ROOT);
         return STOP_INTENT_WORDS.stream().anyMatch(lower::contains)
                 && EDIT_OVERRIDE_WORDS.stream().noneMatch(lower::contains);
-    }
-
-    private static boolean isShortPublishIntent(String text) {
-        if (text == null || text.isBlank() || text.length() > SHORT_INTENT_MAX_CHARS) {
-            return false;
-        }
-        String lower = text.trim().toLowerCase(Locale.ROOT);
-        boolean hasPublish = lower.contains("发布") || lower.contains("上线") || lower.contains("publish");
-        return hasPublish && EDIT_OVERRIDE_WORDS.stream().noneMatch(lower::contains);
     }
 
     private static boolean isExactOutlineConfirm(String trimmed) {
@@ -362,18 +349,15 @@ public class ChannelRouter {
         String rawQuestion = root.path("clarifyQuestion").asText(null);
         String clarifyQuestion = (rawQuestion == null || rawQuestion.isBlank()) ? null : rawQuestion.trim();
         String rawClarifyAction = root.path("clarifyAction").asText(null);
-        ChannelRouteActionEnum clarifyAction = ChannelRouteActionEnum.PUBLISH_WEB_APP.matches(rawClarifyAction)
-                ? ChannelRouteActionEnum.PUBLISH_WEB_APP
-                : (ChannelRouteActionEnum.STOP_TASK.matches(rawClarifyAction)
-                        ? ChannelRouteActionEnum.STOP_TASK
-                        : ChannelRouteActionEnum.CONTINUE_TASK);
+        ChannelRouteActionEnum clarifyAction = ChannelRouteActionEnum.STOP_TASK.matches(rawClarifyAction)
+                ? ChannelRouteActionEnum.STOP_TASK
+                : ChannelRouteActionEnum.CONTINUE_TASK;
 
         return switch (action) {
             case START_PPT, START_TASK -> lowConfidence
                     ? ChannelRouteDecision.directChat(userText) : ChannelRouteDecision.of(action, userText);
             case CONTINUE_TASK -> (!lowConfidence && targetSeq != null && tasksBySeq.containsKey(targetSeq))
                     ? ChannelRouteDecision.continueTask(targetSeq, userText) : ChannelRouteDecision.directChat(userText);
-            case PUBLISH_WEB_APP -> guardPublishDecision(lowConfidence, targetSeq, userText, tasksBySeq);
             case STOP_TASK -> guardStopDecision(lowConfidence, targetSeq, userText, tasksBySeq);
             case CLARIFY -> {
                 List<Integer> valid = rawCandidates.stream().filter(tasksBySeq::containsKey).distinct().toList();
@@ -422,42 +406,6 @@ public class ChannelRouter {
         return singleLine.length() <= MAX_RAW_JSON_LOG_CHARS
                 ? singleLine
                 : singleLine.substring(0, MAX_RAW_JSON_LOG_CHARS) + "…";
-    }
-
-    private static ChannelRouteDecision guardPublishDecision(
-            boolean lowConfidence, Integer targetSeq, String userText, Map<Integer, ChannelTaskPO> tasksBySeq) {
-        if (lowConfidence) {
-            return ChannelRouteDecision.directChat(userText);
-        }
-        if (targetSeq != null) {
-            ChannelTaskPO target = tasksBySeq.get(targetSeq);
-            if (target != null && isPublishableSiteTask(target)) {
-                return ChannelRouteDecision.publishWebApp(targetSeq, "");
-            }
-        }
-        List<Integer> publishableSeqs = tasksBySeq.values().stream()
-                .filter(ChannelRouter::isPublishableSiteTask)
-                .map(ChannelTaskPO::getTaskSeq)
-                .sorted()
-                .toList();
-        if (targetSeq == null && publishableSeqs.size() == 1) {
-            return ChannelRouteDecision.publishWebApp(publishableSeqs.get(0), "");
-        }
-        if (publishableSeqs.size() >= 2) {
-            return ChannelRouteDecision.clarify(publishableSeqs, "当前有多个网页应用任务，请问你要发布哪一个？", ChannelRouteActionEnum.PUBLISH_WEB_APP);
-        }
-        return ChannelRouteDecision.directChat(userText);
-    }
-
-    /**
-     * 仅将已进入网页预览或发布态的 {@code TASK} 分支视为可发布站点，避免把纯脚本/数据分析任务误判为建站任务。
-     */
-    private static boolean isPublishableSiteTask(ChannelTaskPO task) {
-        if (task == null || !AgentModeEnum.TASK.matches(task.getMode())) {
-            return false;
-        }
-        return ChannelTaskStatusEnum.PREVIEW.matches(task.getStatus())
-                || ChannelTaskStatusEnum.PUBLISHED.matches(task.getStatus());
     }
 
     private static Map<Integer, ChannelTaskPO> indexActiveTasks(List<ChannelTaskPO> tasks) {

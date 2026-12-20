@@ -83,7 +83,7 @@ class ChannelContextFormatterTest {
         assertTrue(routerView.contains("https://www.epsilon.beauty/sites/900/15/"));
 
         String userView = ChannelContextFormatter.formatTaskListForUser(List.of(pptTask, webTask));
-        assertTrue(userView.contains("/publish #编号 发布"));
+        assertTrue(userView.contains("可直接回复 #编号 续改"));
         assertTrue(userView.contains("#1 [PPT] 咖啡品牌发布会 · 已完成"));
         assertTrue(userView.contains("#2 [Task] 咖啡活动报名页 · 已发布"));
         assertTrue(userView.contains("公开链接：https://www.epsilon.beauty/sites/900/15/"));

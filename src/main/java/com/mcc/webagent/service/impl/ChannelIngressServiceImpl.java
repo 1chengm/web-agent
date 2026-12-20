@@ -3,7 +3,6 @@ package com.mcc.webagent.service.impl;
 import com.mcc.webagent.channel.router.ChannelRouteDecision;
 import com.mcc.webagent.channel.router.ChannelRouter;
 import com.mcc.webagent.channel.util.ChannelContextFormatter;
-import com.mcc.webagent.channel.util.ChannelReplySender;
 import com.mcc.webagent.channel.util.ChannelReplyTemplates;
 import com.mcc.webagent.channel.util.GroupSpeakerLabelUtils;
 import com.mcc.webagent.common.constant.ChatConstant;
@@ -16,7 +15,9 @@ import com.mcc.webagent.common.enums.ChannelTaskEventTypeEnum;
 import com.mcc.webagent.common.enums.ChannelTaskStatusEnum;
 import com.mcc.webagent.common.enums.ChannelTypeEnum;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
+import com.mcc.webagent.common.enums.FileSceneEnum;
 import com.mcc.webagent.common.exception.BusinessException;
+import com.mcc.webagent.common.util.ArtifactFileUtils;
 import com.mcc.webagent.common.util.ExpiringCache;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.manager.ChannelAttachmentManager;
@@ -43,19 +44,19 @@ import com.mcc.webagent.model.po.ChannelTaskPO;
 import com.mcc.webagent.model.po.ChannelUserIdentityPO;
 import com.mcc.webagent.model.po.ChatMessagePO;
 import com.mcc.webagent.model.po.UserPO;
+import com.mcc.webagent.model.vo.ArtifactUploadVO;
 import com.mcc.webagent.service.ChannelBindService;
 import com.mcc.webagent.cache.CacheService;
 import com.mcc.webagent.service.ChannelIngressService;
 import com.mcc.webagent.service.ConversationService;
 import com.mcc.webagent.service.TurnService;
 import com.mcc.webagent.strategy.channel.ChannelAdapterExecutor;
-import com.mcc.webagent.strategy.channel.ChannelAdapterStrategy;
 import com.mcc.webagent.strategy.channel.delivery.ChannelDeliveryContext;
 import com.mcc.webagent.strategy.channel.delivery.ChannelDeliveryExecutor;
-import lombok.Getter;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
 import lombok.RequiredArgsConstructor;
-import lombok.Setter;
-import lombok.experimental.Accessors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.util.CollectionUtils;
@@ -139,40 +140,50 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
         }
     }
 
-    private record PendingClarifyState(
-            String originalText,
-            ChannelRouteActionEnum originalAction,
-            List<Integer> candidateSeqs) {
+    @Data
+    @AllArgsConstructor
+    private static class PendingClarifyState {
+        private String originalText;
+        private ChannelRouteActionEnum originalAction;
+        private List<Integer> candidateSeqs;
     }
 
     /**
-     * 单条入站消息的扁平窗口上下文（Lombok {@code @Getter/@Setter + fluent} 零样板 getter）。
+     * 单条入站消息的窗口编排上下文（标准 Lombok {@code @Data @Builder}，仅保留不可派生的核心状态字段）。
      */
-    @Getter
-    @Accessors(fluent = true)
-    @RequiredArgsConstructor
-    private static final class WindowContext {
-        private final ChannelAdapterStrategy adapter;
-        private final ChannelInboundMessageDTO inbound;
-        private final ChannelChatScopeEnum scope;
-        private final ChannelTaskWindowParam window;
-        private final Long ownerUserId;
-        private final String agentUserKey;
-        private final boolean boundUser;
-        private final boolean boundAccountDisabled;
-        private final String speakerLabel;
+    @Data
+    @Builder
+    private static class WindowContext {
+        private ChannelInboundMessageDTO inbound;
+        private ChannelTaskWindowParam window;
+        private Long ownerUserId;
+        private boolean boundUser;
+        private boolean boundAccountDisabled;
+        private String speakerLabel;
+        private ChannelConversationBindingPO trunkBinding;
+        private ConversationDTO trunkConv;
+        @Builder.Default
+        private List<ChannelTaskPO> recentTasks = List.of();
+        @Builder.Default
+        private List<ChannelTaskEventPO> recentEvents = List.of();
+        @Builder.Default
+        private List<ArtifactUploadVO> attachments = List.of();
 
-        @Setter private ChannelConversationBindingPO trunkBinding;
-        @Setter private ConversationDTO trunkConv;
-        @Setter private List<ChannelTaskPO> recentTasks = List.of();
-        @Setter private List<ChannelTaskPO> enrichedTasks = List.of();
-        @Setter private List<ChannelTaskEventPO> recentEvents = List.of();
-        @Setter private List<Long> attachmentIds = List.of();
-        @Setter private List<String> attachmentFilenames = List.of();
+        boolean isGroup() {
+            return inbound.getChatScope() == ChannelChatScopeEnum.GROUP;
+        }
 
-        String appId() { return window.getAppId(); }
-        String bindingChatId() { return window.getExternalChatId(); }
-        boolean isGroup() { return scope == ChannelChatScopeEnum.GROUP; }
+        String resolveAgentUserKey() {
+            return isGroup()
+                    ? ("group:" + window.getChannelType() + ":" + window.getExternalChatId())
+                    : String.valueOf(ownerUserId);
+        }
+
+        List<String> attachmentFilenames() {
+            return attachments.isEmpty()
+                    ? List.of()
+                    : attachments.stream().map(ArtifactUploadVO::getFilename).toList();
+        }
 
         String speakerPromptPrefix() {
             return isGroup() && StringUtils.hasText(speakerLabel)
@@ -183,10 +194,6 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
         String senderLabelForTurn() {
             return isGroup() ? speakerLabel : null;
         }
-
-        void reply(String text) {
-            ChannelReplySender.safeReplyText(adapter, inbound, text);
-        }
     }
 
     @Override
@@ -194,8 +201,8 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
         if (inbound == null || inbound.getChannelType() == null || !inbound.getChannelType().isImChannel()) {
             return;
         }
-        ChannelAdapterStrategy adapter = adapterExecutor.findStrategy(inbound.getChannelType()).orElse(null);
-        if (adapter == null || !properties.getChannel().isChannelEnabled(inbound.getChannelType())) {
+        if (adapterExecutor.findStrategy(inbound.getChannelType()).isEmpty()
+                || !properties.getChannel().isChannelEnabled(inbound.getChannelType())) {
             log.debug("忽略未注册或未启用的 IM 渠道消息：channel={}", inbound.getChannelType());
             return;
         }
@@ -205,64 +212,57 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
             return;
         }
         if (inbound.isUnsupportedMessageType()) {
-            ChannelReplySender.safeReplyText(adapter, inbound, "当前支持文字、常见文件与图片消息，暂不支持语音/卡片类型（回复 /help 查看帮助）。");
+            adapterExecutor.replyText(inbound, "当前支持文字、常见文件与图片消息，暂不支持语音/卡片类型（回复 /help 查看帮助）。");
             return;
         }
 
-        String appId = resolveEffectiveAppId(inbound);
-        String bindingChatId = inbound.resolveBindingChatId();
-        ChannelChatScopeEnum scope = inbound.getChatScope() != null ? inbound.getChatScope() : ChannelChatScopeEnum.DM;
+        // 入口一次归一化 appId 与 chatScope，下游所有方法只传 inbound
+        inbound.setAppId(resolveEffectiveAppId(inbound));
+        if (inbound.getChatScope() == null) {
+            inbound.setChatScope(ChannelChatScopeEnum.DM);
+        }
         try {
-            processInbound(adapter, inbound, appId, bindingChatId, scope);
+            processInbound(inbound);
         } catch (Exception e) {
             log.error("处理 IM 入站消息未捕获异常：channel={}, scope={}, eventId={}, error={}",
-                    inbound.getChannelType().getCode(), scope.getCode(), inbound.getEventId(), e.getMessage(), e);
-            ChannelReplySender.safeReplyText(adapter, inbound, "服务暂时开小差了，请稍后重试。");
+                    inbound.getChannelType().getCode(), inbound.getChatScope().getCode(), inbound.getEventId(), e.getMessage(), e);
+            adapterExecutor.replyText(inbound, "服务暂时开小差了，请稍后重试。");
         }
     }
 
-    private void processInbound(
-            ChannelAdapterStrategy adapter,
-            ChannelInboundMessageDTO inbound,
-            String appId,
-            String bindingChatId,
-            ChannelChatScopeEnum scope) {
+    private void processInbound(ChannelInboundMessageDTO inbound) {
         if (CollectionUtils.isEmpty(inbound.getAttachments())) {
             ChannelRouteDecision quick = channelRouter.parseQuickCommand(inbound.getTextContent());
             if (quick != null) {
                 if (quick.action() == ChannelRouteActionEnum.BIND) {
-                    handleBindCommand(adapter, inbound, appId, scope, quick.argument());
+                    handleBindCommand(inbound, quick.argument());
                 } else {
-                    ChannelReplySender.safeReplyText(adapter, inbound,
-                            ChannelReplyTemplates.helpText(scope, properties.getChannel().resolvePublicBaseUrl()));
+                    adapterExecutor.replyText(inbound,
+                            ChannelReplyTemplates.helpText(inbound.getChatScope(), properties.getChannel().resolvePublicBaseUrl()));
                 }
                 return;
             }
         }
 
-        WindowContext ctx = scope == ChannelChatScopeEnum.GROUP
-                ? resolveGroupContext(adapter, inbound, appId, bindingChatId)
-                : resolveDmContext(adapter, inbound, appId, bindingChatId);
+        WindowContext ctx = inbound.getChatScope() == ChannelChatScopeEnum.GROUP
+                ? resolveGroupContext(inbound)
+                : resolveDmContext(inbound);
         if (ctx != null) {
             orchestrateWindowMessage(ctx);
         }
     }
 
-    private WindowContext resolveDmContext(
-            ChannelAdapterStrategy adapter,
-            ChannelInboundMessageDTO inbound,
-            String appId,
-            String bindingChatId) {
+    private WindowContext resolveDmContext(ChannelInboundMessageDTO inbound) {
         String identityScope = resolveBindIdentityScope(inbound.getChannelType(), ChannelChatScopeEnum.DM);
         ChannelUserIdentityPO identity = channelBindingManager.findActiveIdentity(ChannelIdentityQueryParam.builder()
                 .channelType(inbound.getChannelType().getCode())
-                .appId(appId)
+                .appId(inbound.getAppId())
                 .identityScope(identityScope)
                 .externalGroupId("")
                 .externalUserId(inbound.getExternalUserId())
                 .build());
         if (identity == null || identity.getUserId() == null) {
-            ChannelReplySender.safeReplyText(adapter, inbound,
+            adapterExecutor.replyText(inbound,
                     ChannelReplyTemplates.dmBindGuide(properties.getChannel().resolvePublicBaseUrl()));
             return null;
         }
@@ -272,29 +272,30 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
         if (activeOwner == null) {
             log.warn("拦截已停用或失效用户的 IM 私聊请求：channel={}, userId={}, extUserId={}",
                     inbound.getChannelType().getCode(), ownerUserId, inbound.getExternalUserId());
-            ChannelReplySender.safeReplyText(adapter, inbound, "你的 Epsilon 账号当前已停用或不可用，请联系管理员处理。");
+            adapterExecutor.replyText(inbound, "你的 Epsilon 账号当前已停用或不可用，请联系管理员处理。");
             return null;
         }
 
         ChannelTaskWindowParam window = ChannelTaskWindowParam.of(
-                inbound.getChannelType().getCode(), appId, ChannelChatScopeEnum.DM.getCode(), bindingChatId);
+                inbound.getChannelType().getCode(), inbound.getAppId(),
+                ChannelChatScopeEnum.DM.getCode(), inbound.resolveBindingChatId());
         String creatorLabel = StringUtils.hasText(activeOwner.getNickname())
                 ? activeOwner.getNickname().trim()
                 : safePart(inbound.getExternalNickname());
-        return new WindowContext(
-                adapter, inbound, ChannelChatScopeEnum.DM,
-                window, ownerUserId, String.valueOf(ownerUserId), true, false, creatorLabel);
+        return WindowContext.builder()
+                .inbound(inbound)
+                .window(window)
+                .ownerUserId(ownerUserId)
+                .boundUser(true)
+                .speakerLabel(creatorLabel)
+                .build();
     }
 
-    private WindowContext resolveGroupContext(
-            ChannelAdapterStrategy adapter,
-            ChannelInboundMessageDTO inbound,
-            String appId,
-            String bindingChatId) {
+    private WindowContext resolveGroupContext(ChannelInboundMessageDTO inbound) {
         Long groupBotUserId = properties.getChannel().getGroupBotUserId();
         if (groupBotUserId == null || groupBotUserId <= 0L) {
             log.error("IM 群聊未配置系统群服务账号 webagent.channel.group-bot-user-id");
-            ChannelReplySender.safeReplyText(adapter, inbound, "群聊助手尚未完成服务账号配置，请联系管理员设置系统群服务账号。");
+            adapterExecutor.replyText(inbound, "群聊助手尚未完成服务账号配置，请联系管理员设置系统群服务账号。");
             return null;
         }
         try {
@@ -302,14 +303,14 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
         } catch (BusinessException be) {
             log.error("IM 群聊系统服务账号无效或已被禁用：groupBotUserId={}, error={}",
                     groupBotUserId, be.getMessage());
-            ChannelReplySender.safeReplyText(adapter, inbound, "群聊助手服务账号暂不可用，请联系管理员检查配置。");
+            adapterExecutor.replyText(inbound, "群聊助手服务账号暂不可用，请联系管理员检查配置。");
             return null;
         }
 
         ChannelUserIdentityPO boundIdentity = channelBindingManager.findActiveIdentityForGroup(
                 ChannelIdentityQueryParam.builder()
                         .channelType(inbound.getChannelType().getCode())
-                        .appId(appId)
+                        .appId(inbound.getAppId())
                         .externalGroupId(inbound.getExternalGroupId())
                         .externalUserId(inbound.getExternalUserId())
                         .build());
@@ -333,131 +334,165 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
                 inbound.getExternalUserId());
 
         ChannelTaskWindowParam window = ChannelTaskWindowParam.of(
-                inbound.getChannelType().getCode(), appId, ChannelChatScopeEnum.GROUP.getCode(), bindingChatId);
-        String agentUserKey = "group:" + inbound.getChannelType().getCode() + ":" + bindingChatId;
-        return new WindowContext(
-                adapter, inbound, ChannelChatScopeEnum.GROUP,
-                window, groupBotUserId, agentUserKey, boundIdentity != null, boundAccountDisabled, speakerLabel);
+                inbound.getChannelType().getCode(), inbound.getAppId(),
+                ChannelChatScopeEnum.GROUP.getCode(), inbound.resolveBindingChatId());
+        return WindowContext.builder()
+                .inbound(inbound)
+                .window(window)
+                .ownerUserId(groupBotUserId)
+                .boundUser(boundIdentity != null)
+                .boundAccountDisabled(boundAccountDisabled)
+                .speakerLabel(speakerLabel)
+                .build();
     }
 
     private void orchestrateWindowMessage(WindowContext ctx) {
         loadOrHealTrunkState(ctx);
-        List<ChannelTaskPO> recentTasks = channelTaskManager.listRecentActiveTasks(ctx.window(), MAX_RECENT_TASKS);
-        ctx.recentTasks(recentTasks)
-                .enrichedTasks(taskCoordinator.enrichTasksWithLiveProgress(recentTasks))
-                .recentEvents(loadRecentWindowEvents(ctx.window(), recentTasks));
+        List<ChannelTaskPO> rawTasks = channelTaskManager.listRecentActiveTasks(ctx.getWindow(), MAX_RECENT_TASKS);
+        ctx.setRecentTasks(taskCoordinator.enrichTasksWithLiveProgress(rawTasks));
+        ctx.setRecentEvents(loadRecentWindowEvents(ctx.getWindow(), ctx.getRecentTasks()));
 
-        String rawText = ctx.inbound().getTextContent() != null ? ctx.inbound().getTextContent().trim() : "";
-        boolean unboundGroup = ctx.isGroup() && !ctx.boundUser();
-        if (unboundGroup && channelAttachmentManager.hasDirectOrCachedQuoted(ctx.inbound(), ctx.window())) {
-            ctx.reply(ChannelReplyTemplates.groupUnboundPermissionDenied(
-                    ctx.boundAccountDisabled(),
+        String rawText = ctx.getInbound().getTextContent() != null ? ctx.getInbound().getTextContent().trim() : "";
+        if (!ctx.isBoundUser()) {
+            orchestrateUnboundUser(ctx, rawText);
+        } else {
+            orchestrateBoundUser(ctx, rawText);
+        }
+    }
+
+    /**
+     * 未绑定用户（仅群聊访客）编排分支：拒收文件附件、不走澄清与 LLM 路由，仅放行规则指令与允许的群内闲聊。
+     */
+    private void orchestrateUnboundUser(WindowContext ctx, String rawText) {
+        if (channelAttachmentManager.hasDirectOrCachedQuoted(ctx.getInbound(), ctx.getWindow())) {
+            adapterExecutor.replyText(ctx.getInbound(), ChannelReplyTemplates.groupUnboundPermissionDenied(
+                    ctx.isBoundAccountDisabled(),
                     "群聊文件上传处理",
                     "发送文件或图片处理任务",
                     properties.getChannel().resolvePublicBaseUrl()));
             return;
         }
-        ChannelAttachmentManager.TurnAttachmentResult attachmentResult = unboundGroup
-                ? ChannelAttachmentManager.TurnAttachmentResult.builder().build()
-                : channelAttachmentManager.prepareTurnAttachments(
-                        ctx.adapter(), ctx.inbound(), ctx.window(), ctx.ownerUserId(), rawText, ctx::reply);
-        if (attachmentResult.isStopTurn()) {
+        ChannelRouteDecision decision = channelRouter.route(ChannelRouteParam.builder()
+                .rawText(rawText)
+                .scope(ctx.getInbound().getChatScope())
+                .allowLlmRouter(false)
+                .recentTasks(ctx.getRecentTasks())
+                .recentTrunkMessages(List.of())
+                .recentEvents(ctx.getRecentEvents())
+                .attachedFilenames(List.of())
+                .build());
+        if (blockUnboundGroupAction(ctx, decision)) {
             return;
         }
-        if (!unboundGroup && attachmentResult.getAttachmentIds().isEmpty() && resolveClarifyReplyIfPending(ctx)) {
+        if (decision.action() == ChannelRouteActionEnum.DIRECT_CHAT
+                && !properties.getChannel().isAllowUnboundGroupChat()) {
+            adapterExecutor.replyText(ctx.getInbound(), "当前群聊需先绑定 Epsilon 账号才可对话，请登录 "
+                    + properties.getChannel().resolvePublicBaseUrl()
+                    + " 获取绑定码后回复 /bind <绑定码>。");
             return;
         }
-        ctx.attachmentIds(attachmentResult.getAttachmentIds())
-                .attachmentFilenames(attachmentResult.getAttachmentFilenames());
+        dispatchRouteDecision(ctx, rawText, decision);
+    }
 
-        boolean allowLlmRouter = !unboundGroup;
-        List<ChatMessagePO> recentTrunkMsgs = (allowLlmRouter
-                && properties.getChannel().getRouter().isEnabled()
+    /**
+     * 已绑定用户（私聊或已绑定群成员）编排分支：附件入库/文档暂存 → 待澄清响应 → 完整路由 → 动作派发。
+     */
+    private void orchestrateBoundUser(WindowContext ctx, String rawText) {
+        boolean hadInboundAttachments = !CollectionUtils.isEmpty(ctx.getInbound().getAttachments())
+                || StringUtils.hasText(ctx.getInbound().getQuotedMessageRefKey());
+        List<ArtifactUploadVO> currentAttachments = channelAttachmentManager.ingestInboundAttachments(
+                ctx.getInbound(), ctx.getWindow(), ctx.getOwnerUserId());
+        if (!StringUtils.hasText(rawText) && hadInboundAttachments && currentAttachments.isEmpty()) {
+            return;
+        }
+        boolean hasDocument = currentAttachments.stream()
+                .anyMatch(att -> !FileSceneEnum.isSafeInlineImageExtension(ArtifactFileUtils.extractExtension(att.getFilename())));
+        if (!StringUtils.hasText(rawText) && hasDocument) {
+            List<ArtifactUploadVO> staged = channelAttachmentManager.stagePending(
+                    ctx.getWindow(), ctx.getInbound().getExternalUserId(), currentAttachments);
+            adapterExecutor.replyText(ctx.getInbound(), ChannelReplyTemplates.stagedDocumentsAck(
+                    staged.stream().map(ArtifactUploadVO::getFilename).toList()));
+            return;
+        }
+        if (currentAttachments.isEmpty() && resolveClarifyReplyIfPending(ctx)) {
+            return;
+        }
+        ctx.setAttachments(channelAttachmentManager.peekMergedPending(
+                ctx.getWindow(), ctx.getInbound().getExternalUserId(), currentAttachments));
+
+        List<ChatMessagePO> recentTrunkMsgs = (properties.getChannel().getRouter().isEnabled()
                 && !rawText.startsWith("/")
                 && !rawText.startsWith("#")
                 && !rawText.startsWith("＃"))
-                ? loadRecentTrunkMessagesForRouter(ctx.trunkConv())
+                ? loadRecentTrunkMessagesForRouter(ctx.getTrunkConv())
                 : List.of();
-
         ChannelRouteDecision decision = channelRouter.route(ChannelRouteParam.builder()
                 .rawText(rawText)
-                .scope(ctx.scope())
-                .allowLlmRouter(allowLlmRouter)
-                .recentTasks(ctx.enrichedTasks())
+                .scope(ctx.getInbound().getChatScope())
+                .allowLlmRouter(true)
+                .recentTasks(ctx.getRecentTasks())
                 .recentTrunkMessages(recentTrunkMsgs)
-                .recentEvents(ctx.recentEvents())
+                .recentEvents(ctx.getRecentEvents())
                 .attachedFilenames(ctx.attachmentFilenames())
                 .build());
+        dispatchRouteDecision(ctx, rawText, decision);
+    }
 
-        // 统一前置守卫：集中拦截未绑定/停用群友的受限动作，消除 switch 内 7 处重复权限分支
-        if (unboundGroup && blockUnboundGroupAction(ctx, decision)) {
+    private void dispatchRouteDecision(WindowContext ctx, String rawText, ChannelRouteDecision decision) {
+        switch (decision.action()) {
+            case BIND -> handleBindCommand(ctx.getInbound(), decision.argument());
+            case HELP -> adapterExecutor.replyText(ctx.getInbound(), ChannelReplyTemplates.helpText(
+                    ctx.getInbound().getChatScope(), properties.getChannel().resolvePublicBaseUrl()));
+            case LIST_TASKS -> adapterExecutor.replyText(
+                    ctx.getInbound(), ChannelContextFormatter.formatTaskListForUser(ctx.getRecentTasks()));
+            case NEW_CHAT -> handleNewChat(ctx);
+            case START_PPT -> dispatchNewBranchTask(ctx, decision, AgentModeEnum.PPT);
+            case START_TASK -> dispatchNewBranchTask(ctx, decision, AgentModeEnum.TASK);
+            case CONTINUE_TASK -> handleContinueTask(ctx, rawText, decision);
+            case STOP_TASK -> handleStopTaskCommand(ctx, decision.targetTaskSeq(), decision.argument());
+            case CLARIFY -> handleClarifyDecision(ctx, rawText, decision);
+            case DIRECT_CHAT -> handleDirectChat(ctx, rawText);
+        }
+    }
+
+    private void handleNewChat(WindowContext ctx) {
+        clarifyCache.remove(buildClarifyKey(ctx));
+        channelAttachmentManager.clearPending(ctx.getWindow(), ctx.getInbound().getExternalUserId());
+        if (ctx.getTrunkBinding() != null && ctx.getTrunkBinding().getId() != null) {
+            channelBindingManager.clearTrunkConversation(ctx.getTrunkBinding().getId());
+        }
+        channelTaskManager.archiveWindowTasks(ctx.getWindow());
+        adapterExecutor.replyText(ctx.getInbound(), "已开启新对话，请直接发送你的问题，或发送 /ppt <主题>、/task <需求>。");
+    }
+
+    private void handleContinueTask(WindowContext ctx, String rawText, ChannelRouteDecision decision) {
+        ChannelTaskPO targetTask = taskCoordinator.findTaskBySeq(
+                ctx.getWindow(), ctx.getRecentTasks(), decision.targetTaskSeq());
+        if (targetTask == null) {
+            handleDirectChat(ctx, rawText);
             return;
         }
+        String arg = ChannelRouteActionEnum.CONTINUE_TASK.resolvePrompt(decision.argument(), ctx.attachmentFilenames());
+        if (!StringUtils.hasText(arg)) {
+            adapterExecutor.replyText(ctx.getInbound(), ChannelReplyTemplates.bareTaskSeqUsageHint(targetTask));
+            return;
+        }
+        AgentModeEnum taskMode = AgentModeEnum.fromCode(targetTask.getMode()).orElse(AgentModeEnum.PPT);
+        if (checkGroupLimitForMode(ctx, taskMode)) {
+            executeContinueBranchTask(ctx, targetTask, arg);
+        }
+    }
 
-        switch (decision.action()) {
-            case BIND -> handleBindCommand(ctx.adapter(), ctx.inbound(), ctx.appId(), ctx.scope(), decision.argument());
-
-            case HELP -> ctx.reply(ChannelReplyTemplates.helpText(
-                    ctx.scope(), properties.getChannel().resolvePublicBaseUrl()));
-
-            case LIST_TASKS -> ctx.reply(ChannelContextFormatter.formatTaskListForUser(ctx.enrichedTasks()));
-
-            case NEW_CHAT -> {
-                clarifyCache.remove(buildClarifyKey(ctx));
-                channelAttachmentManager.clearPending(ctx.window(), ctx.inbound().getExternalUserId());
-                resetWindowTrunkAndTasks(ctx);
-            }
-
-            case START_PPT -> dispatchNewBranchTask(ctx, decision, AgentModeEnum.PPT);
-
-            case START_TASK -> dispatchNewBranchTask(ctx, decision, AgentModeEnum.TASK);
-
-            case CONTINUE_TASK -> {
-                ChannelTaskPO targetTask = taskCoordinator.findTaskBySeq(
-                        ctx.window(), ctx.recentTasks(), decision.targetTaskSeq());
-                if (targetTask == null) {
-                    if (checkGroupLimit(ctx, GroupLimitKind.CHAT)) {
-                        executeTrunkChat(ctx, ChannelRouteActionEnum.DIRECT_CHAT.resolvePrompt(rawText, ctx.attachmentFilenames()));
-                    }
-                    return;
-                }
-                String arg = ChannelRouteActionEnum.CONTINUE_TASK.resolvePrompt(decision.argument(), ctx.attachmentFilenames());
-                if (!StringUtils.hasText(arg)) {
-                    ctx.reply(ChannelReplyTemplates.bareTaskSeqUsageHint(targetTask));
-                    return;
-                }
-                AgentModeEnum taskMode = AgentModeEnum.fromCode(targetTask.getMode()).orElse(AgentModeEnum.PPT);
-                if (checkGroupLimitForMode(ctx, taskMode)) {
-                    executeContinueBranchTask(ctx, targetTask, arg);
-                }
-            }
-
-            case PUBLISH_WEB_APP -> taskCoordinator.handlePublishWebAppCommand(
-                    ctx.adapter(), ctx.inbound(), ctx.window(), ctx.isGroup(),
-                    ctx.ownerUserId(), ctx.recentTasks(), decision.targetTaskSeq(), decision.argument());
-
-            case STOP_TASK -> handleStopTaskCommand(ctx, decision.targetTaskSeq(), decision.argument());
-
-            case CLARIFY -> handleClarifyDecision(ctx, rawText, decision);
-
-            case DIRECT_CHAT -> {
-                if (unboundGroup && !properties.getChannel().isAllowUnboundGroupChat()) {
-                    ctx.reply("当前群聊需先绑定 Epsilon 账号才可对话，请登录 "
-                            + properties.getChannel().resolvePublicBaseUrl()
-                            + " 获取绑定码后回复 /bind <绑定码>。");
-                    return;
-                }
-                if (checkGroupLimit(ctx, GroupLimitKind.CHAT)) {
-                    executeTrunkChat(ctx, ChannelRouteActionEnum.DIRECT_CHAT.resolvePrompt(rawText, ctx.attachmentFilenames()));
-                }
-            }
+    private void handleDirectChat(WindowContext ctx, String rawText) {
+        if (checkGroupLimit(ctx, GroupLimitKind.CHAT)) {
+            executeTrunkChat(ctx, ChannelRouteActionEnum.DIRECT_CHAT.resolvePrompt(rawText, ctx.attachmentFilenames()));
         }
     }
 
     private void dispatchNewBranchTask(WindowContext ctx, ChannelRouteDecision decision, AgentModeEnum mode) {
         String arg = decision.action().resolvePrompt(decision.argument(), ctx.attachmentFilenames());
         if (!StringUtils.hasText(arg)) {
-            ctx.reply(decision.action().getMissingArgHint());
+            adapterExecutor.replyText(ctx.getInbound(), decision.action().getMissingArgHint());
             return;
         }
         if (checkGroupLimitForMode(ctx, mode)) {
@@ -467,20 +502,23 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
 
     private boolean blockUnboundGroupAction(WindowContext ctx, ChannelRouteDecision decision) {
         ChannelRouteActionEnum action = decision.action();
-        if (action == ChannelRouteActionEnum.NEW_CHAT && ChannelTaskManager.hasAnyOutlineDraft(ctx.recentTasks())) {
-            ctx.reply(ChannelReplyTemplates.outlineProtectionForUnbound(ctx.boundAccountDisabled()));
+        if (action == ChannelRouteActionEnum.NEW_CHAT && ChannelTaskManager.hasAnyOutlineDraft(ctx.getRecentTasks())) {
+            adapterExecutor.replyText(ctx.getInbound(),
+                    ChannelReplyTemplates.outlineProtectionForUnbound(ctx.isBoundAccountDisabled()));
             return true;
         }
         if (action == ChannelRouteActionEnum.CONTINUE_TASK) {
-            ChannelTaskPO target = taskCoordinator.findTaskBySeq(ctx.window(), ctx.recentTasks(), decision.targetTaskSeq());
+            ChannelTaskPO target = taskCoordinator.findTaskBySeq(
+                    ctx.getWindow(), ctx.getRecentTasks(), decision.targetTaskSeq());
             if (target != null && ChannelTaskStatusEnum.OUTLINE_DRAFT.matches(target.getStatus())) {
-                ctx.reply(ChannelReplyTemplates.outlineProtectionForUnbound(ctx.boundAccountDisabled()));
+                adapterExecutor.replyText(ctx.getInbound(),
+                        ChannelReplyTemplates.outlineProtectionForUnbound(ctx.isBoundAccountDisabled()));
                 return true;
             }
         }
         if (action.requiresBoundUserInGroup()) {
-            ctx.reply(ChannelReplyTemplates.groupUnboundPermissionDenied(
-                    ctx.boundAccountDisabled(),
+            adapterExecutor.replyText(ctx.getInbound(), ChannelReplyTemplates.groupUnboundPermissionDenied(
+                    ctx.isBoundAccountDisabled(),
                     action.getGroupFeatureName(),
                     action.getGroupActionDesc(),
                     properties.getChannel().resolvePublicBaseUrl()));
@@ -492,11 +530,11 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
     private void executeTrunkChat(WindowContext ctx, String userText) {
         ConversationDTO trunkConv = ensureTrunkConversation(ctx, userText);
         if (trunkConv == null || trunkConv.getId() == null) {
-            ctx.reply("创建对话会话失败，请稍后重试。");
+            adapterExecutor.replyText(ctx.getInbound(), "创建对话会话失败，请稍后重试。");
             return;
         }
-        String tasksPrefix = ChannelContextFormatter.formatRecentTasksForTrunk(ctx.enrichedTasks());
-        String activityPrefix = ChannelContextFormatter.formatRecentActivityForTrunk(ctx.recentEvents(), TRUNK_ACTIVITY_MAX_CHARS);
+        String tasksPrefix = ChannelContextFormatter.formatRecentTasksForTrunk(ctx.getRecentTasks());
+        String activityPrefix = ChannelContextFormatter.formatRecentActivityForTrunk(ctx.getRecentEvents(), TRUNK_ACTIVITY_MAX_CHARS);
         String combinedLedgerPrefix = combinePromptPrefix(tasksPrefix, activityPrefix);
         String promptPrefix = combinePromptPrefix(combinedLedgerPrefix, ctx.speakerPromptPrefix());
         submitTurn(ctx, null, trunkConv, userText, promptPrefix);
@@ -505,8 +543,8 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
     private void executeNewBranchTask(WindowContext ctx, AgentModeEnum mode, String userPrompt) {
         String trunkContextPrefix = "";
         Long lastTrunkMsgId = 0L;
-        if (ctx.trunkConv() != null && ctx.trunkConv().getId() != null) {
-            Long trunkConvId = ctx.trunkConv().getId();
+        if (ctx.getTrunkConv() != null && ctx.getTrunkConv().getId() != null) {
+            Long trunkConvId = ctx.getTrunkConv().getId();
             List<ChatMessagePO> recentTrunkMsgs = turnPersistenceManager.listRecentMessages(
                     trunkConvId, TRUNK_INLINE_MESSAGES);
             trunkContextPrefix = ChannelContextFormatter.formatRecentTrunkContext(
@@ -516,23 +554,23 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
 
         ConversationDTO branchConv = conversationService.createChannelConversation(
                 CreateChannelConversationParam.builder()
-                        .ownerUserId(ctx.ownerUserId())
+                        .ownerUserId(ctx.getOwnerUserId())
                         .mode(mode)
                         .title(buildInitialTitle(userPrompt))
-                        .sourceChannel(ctx.inbound().getChannelType())
-                        .sourceScope(ctx.scope())
-                        .agentUserKey(ctx.agentUserKey())
+                        .sourceChannel(ctx.getInbound().getChannelType())
+                        .sourceScope(ctx.getInbound().getChatScope())
+                        .agentUserKey(ctx.resolveAgentUserKey())
                         .build());
 
         String initialSummary = "发起任务：" + compactInstruction(userPrompt);
         ChannelTaskPO task = channelTaskManager.insertTask(ChannelTaskCreateParam.builder()
-                .channelType(ctx.window().getChannelType())
-                .appId(ctx.window().getAppId())
-                .chatScope(ctx.window().getChatScope())
-                .externalChatId(ctx.window().getExternalChatId())
-                .ownerUserId(ctx.ownerUserId())
-                .creatorExternalUid(safePart(ctx.inbound().getExternalUserId()))
-                .creatorLabel(safePart(ctx.speakerLabel()))
+                .channelType(ctx.getWindow().getChannelType())
+                .appId(ctx.getWindow().getAppId())
+                .chatScope(ctx.getWindow().getChatScope())
+                .externalChatId(ctx.getWindow().getExternalChatId())
+                .ownerUserId(ctx.getOwnerUserId())
+                .creatorExternalUid(safePart(ctx.getInbound().getExternalUserId()))
+                .creatorLabel(safePart(ctx.getSpeakerLabel()))
                 .mode(mode.getCode())
                 .conversationId(branchConv.getId())
                 .title(buildInitialTitle(userPrompt))
@@ -545,13 +583,13 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
 
         String combinedPrefix = combinePromptPrefix(trunkContextPrefix, ctx.speakerPromptPrefix());
         if (submitTurn(ctx, task, branchConv, userPrompt, combinedPrefix)) {
-            ctx.reply(ChannelReplyTemplates.heavyTaskAck(task, branchConv.getMode(), false));
+            adapterExecutor.replyText(ctx.getInbound(), ChannelReplyTemplates.heavyTaskAck(task, branchConv.getMode(), false));
         }
     }
 
     private void executeContinueBranchTask(WindowContext ctx, ChannelTaskPO task, String userPrompt) {
         ConversationDTO branchConv = taskCoordinator.findActiveBranchConversationOrArchive(
-                ctx.adapter(), ctx.inbound(), ctx.ownerUserId(), task,
+                ctx.getInbound(), ctx.getOwnerUserId(), task,
                 "任务 #" + task.getTaskSeq() + " 关联的会话已在 Web 工作台被删除，已自动归档该任务卡。请发送 /ppt 或 /task 重新创建。");
         if (branchConv == null) {
             return;
@@ -559,8 +597,8 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
 
         String deltaPrefix = "";
         Long latestTrunkMsgId = null;
-        if (ctx.trunkConv() != null && ctx.trunkConv().getId() != null) {
-            Long trunkConvId = ctx.trunkConv().getId();
+        if (ctx.getTrunkConv() != null && ctx.getTrunkConv().getId() != null) {
+            Long trunkConvId = ctx.getTrunkConv().getId();
             Long afterMsgId = task.getLastTrunkMsgId() != null ? task.getLastTrunkMsgId() : 0L;
             List<ChatMessagePO> deltaMsgs = turnPersistenceManager.listMessagesAfterId(
                     MessageDeltaQueryParam.of(trunkConvId, afterMsgId, DELTA_MAX_MESSAGES));
@@ -580,7 +618,7 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
 
         String combinedPrefix = combinePromptPrefix(deltaPrefix, ctx.speakerPromptPrefix());
         if (submitTurn(ctx, task, branchConv, userPrompt, combinedPrefix)) {
-            ctx.reply(ChannelReplyTemplates.heavyTaskAck(task, branchConv.getMode(), true));
+            adapterExecutor.replyText(ctx.getInbound(), ChannelReplyTemplates.heavyTaskAck(task, branchConv.getMode(), true));
         }
     }
 
@@ -590,69 +628,70 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
             ConversationDTO targetConv,
             String userPrompt,
             String promptPrefix) {
-        List<Long> attachmentIds = ctx.attachmentIds();
+        List<Long> attachmentIds = ctx.getAttachments().stream().map(ArtifactUploadVO::getArtifactId).toList();
         InternalSubmitTurnParam turnParam = InternalSubmitTurnParam.builder()
-                .userId(ctx.ownerUserId())
+                .userId(ctx.getOwnerUserId())
                 .conversationId(targetConv.getId())
                 .content(userPrompt)
                 .promptPrefix(StringUtils.hasText(promptPrefix) ? promptPrefix : null)
                 .senderLabel(ctx.senderLabelForTurn())
-                .senderChannel(ctx.inbound().getChannelType().getCode())
+                .senderChannel(ctx.getInbound().getChannelType().getCode())
                 .enableThinking(Boolean.TRUE)
                 .enableWebSearch(Boolean.TRUE)
-                .channelWindow(task == null ? ctx.window() : null)
+                .channelWindow(task == null ? ctx.getWindow() : null)
                 .attachmentIds(!attachmentIds.isEmpty() ? attachmentIds : null)
-                .completionCallback(result -> deliveryExecutor.deliver(
-                        new ChannelDeliveryContext(ctx.adapter(), ctx.inbound(), ctx.isGroup(), task, result)))
+                .completionCallback(result -> deliveryExecutor.deliver(ChannelDeliveryContext.builder()
+                        .inbound(ctx.getInbound())
+                        .group(ctx.isGroup())
+                        .task(task)
+                        .result(result)
+                        .build()))
                 .build();
 
         try {
             turnService.submitInternalTurn(turnParam);
+            if (!attachmentIds.isEmpty()) {
+                channelAttachmentManager.clearPending(ctx.getWindow(), ctx.getInbound().getExternalUserId());
+            }
             return true;
         } catch (BusinessException be) {
             if (be.getErrorCode() == ErrorCodeEnum.TURN_ACTIVE_CONFLICT) {
                 String busyMsg = (task != null && task.getTaskSeq() != null)
                         ? ("任务 #" + task.getTaskSeq() + " 仍在处理中，期间你仍可正常与我对话。")
                         : "当前任务仍在处理中，请稍候片刻。";
-                ctx.reply(busyMsg);
+                adapterExecutor.replyText(ctx.getInbound(), busyMsg);
                 return false;
             }
             log.warn("提交内部 IM 轮次失败：convId={}, code={}, msg={}",
                     targetConv.getId(), be.getErrorCode(), be.getMessage());
-            ctx.reply(be.getMessage() != null ? be.getMessage() : "提交任务失败，请稍后重试。");
+            adapterExecutor.replyText(ctx.getInbound(), be.getMessage() != null ? be.getMessage() : "提交任务失败，请稍后重试。");
             return false;
         }
     }
 
     private boolean resolveClarifyReplyIfPending(WindowContext ctx) {
         PendingClarifyState state = clarifyCache.remove(buildClarifyKey(ctx));
-        if (state == null || state.candidateSeqs().isEmpty()) {
+        if (state == null || state.getCandidateSeqs().isEmpty()) {
             return false;
         }
 
-        String replyText = ctx.inbound().getTextContent() != null ? ctx.inbound().getTextContent().trim() : "";
+        String replyText = ctx.getInbound().getTextContent() != null ? ctx.getInbound().getTextContent().trim() : "";
         if (replyText.startsWith("/")) {
             return false;
         }
 
-        Integer selectedSeq = ChannelRouter.matchClarifyCandidate(replyText, state.candidateSeqs(), ctx.recentTasks());
+        Integer selectedSeq = ChannelRouter.matchClarifyCandidate(replyText, state.getCandidateSeqs(), ctx.getRecentTasks());
         if (selectedSeq == null) {
             return false;
         }
 
-        ChannelTaskPO targetTask = taskCoordinator.findTaskBySeq(ctx.window(), ctx.recentTasks(), selectedSeq);
+        ChannelTaskPO targetTask = taskCoordinator.findTaskBySeq(ctx.getWindow(), ctx.getRecentTasks(), selectedSeq);
         if (targetTask == null) {
-            ctx.reply("未找到任务 #" + selectedSeq + "，请发送 /tasks 查看最新任务列表。");
+            adapterExecutor.replyText(ctx.getInbound(), "未找到任务 #" + selectedSeq + "，请发送 /tasks 查看最新任务列表。");
             return true;
         }
 
-        if (state.originalAction() == ChannelRouteActionEnum.PUBLISH_WEB_APP
-                && AgentModeEnum.TASK.matches(targetTask.getMode())) {
-            taskCoordinator.publishWebAppTask(
-                    ctx.adapter(), ctx.inbound(), ctx.isGroup(), ctx.ownerUserId(), targetTask);
-            return true;
-        }
-        if (state.originalAction() == ChannelRouteActionEnum.STOP_TASK) {
+        if (state.getOriginalAction() == ChannelRouteActionEnum.STOP_TASK) {
             stopChannelTask(ctx, targetTask);
             return true;
         }
@@ -661,7 +700,7 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
         if (!checkGroupLimitForMode(ctx, taskMode)) {
             return true;
         }
-        String originalPrompt = StringUtils.hasText(state.originalText()) ? state.originalText() : replyText;
+        String originalPrompt = StringUtils.hasText(state.getOriginalText()) ? state.getOriginalText() : replyText;
         executeContinueBranchTask(ctx, targetTask, originalPrompt);
         return true;
     }
@@ -669,54 +708,54 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
     private void handleClarifyDecision(WindowContext ctx, String originalText, ChannelRouteDecision decision) {
         List<Integer> candidates = decision.clarifyCandidates();
         if (candidates == null || candidates.size() < 2) {
-            ctx.reply("请发送 /tasks 查看当前任务列表，并用 #编号 指明你要操作的任务。");
+            adapterExecutor.replyText(ctx.getInbound(), "请发送 /tasks 查看当前任务列表，并用 #编号 指明你要操作的任务。");
             return;
         }
 
         List<ChannelTaskPO> candidateTasks = new ArrayList<>();
         for (Integer seq : candidates) {
-            ChannelTaskPO t = taskCoordinator.findTaskBySeq(ctx.window(), ctx.enrichedTasks(), seq);
+            ChannelTaskPO t = taskCoordinator.findTaskBySeq(ctx.getWindow(), ctx.getRecentTasks(), seq);
             if (t != null) {
                 candidateTasks.add(t);
             }
         }
         if (candidateTasks.size() < 2) {
-            ctx.reply("请发送 /tasks 查看当前任务列表，并用 #编号 指明你要操作的任务。");
+            adapterExecutor.replyText(ctx.getInbound(), "请发送 /tasks 查看当前任务列表，并用 #编号 指明你要操作的任务。");
             return;
         }
 
-        ChannelRouteActionEnum originalAction = (decision.clarifyAction() == ChannelRouteActionEnum.PUBLISH_WEB_APP
-                || decision.clarifyAction() == ChannelRouteActionEnum.STOP_TASK)
-                ? decision.clarifyAction()
+        ChannelRouteActionEnum originalAction = decision.clarifyAction() == ChannelRouteActionEnum.STOP_TASK
+                ? ChannelRouteActionEnum.STOP_TASK
                 : ChannelRouteActionEnum.CONTINUE_TASK;
         clarifyCache.put(
                 buildClarifyKey(ctx),
                 new PendingClarifyState(originalText, originalAction, candidates),
                 CLARIFY_TTL_MS);
-        ctx.reply(ChannelReplyTemplates.clarifyOptions(decision.clarifyQuestion(), candidateTasks, CLARIFY_TTL_SECONDS));
+        adapterExecutor.replyText(ctx.getInbound(),
+                ChannelReplyTemplates.clarifyOptions(decision.clarifyQuestion(), candidateTasks, CLARIFY_TTL_SECONDS));
     }
 
     private void handleStopTaskCommand(WindowContext ctx, Integer explicitSeq, String rawArg) {
         if (explicitSeq == null && StringUtils.hasText(rawArg)) {
-            ctx.reply("参数格式有误，请发送 /stop（停止运行中的任务）或 /stop #编号。");
+            adapterExecutor.replyText(ctx.getInbound(), "参数格式有误，请发送 /stop（停止运行中的任务）或 /stop #编号。");
             return;
         }
         if (explicitSeq != null) {
-            ChannelTaskPO explicitTask = taskCoordinator.findTaskBySeq(ctx.window(), ctx.recentTasks(), explicitSeq);
+            ChannelTaskPO explicitTask = taskCoordinator.findTaskBySeq(ctx.getWindow(), ctx.getRecentTasks(), explicitSeq);
             if (explicitTask == null) {
-                ctx.reply("未找到编号为 #" + explicitSeq + " 的任务，请发送 /tasks 查看任务列表。");
+                adapterExecutor.replyText(ctx.getInbound(), "未找到编号为 #" + explicitSeq + " 的任务，请发送 /tasks 查看任务列表。");
                 return;
             }
             stopChannelTask(ctx, explicitTask);
             return;
         }
 
-        List<ChannelTaskPO> runningTasks = ctx.recentTasks().stream()
+        List<ChannelTaskPO> runningTasks = ctx.getRecentTasks().stream()
                 .filter(t -> t != null && !Boolean.TRUE.equals(t.getArchived())
                         && ChannelTaskStatusEnum.RUNNING.matches(t.getStatus()))
                 .toList();
         if (runningTasks.isEmpty()) {
-            ctx.reply("当前没有正在运行中的任务。");
+            adapterExecutor.replyText(ctx.getInbound(), "当前没有正在运行中的任务。");
             return;
         }
         if (runningTasks.size() == 1) {
@@ -732,7 +771,7 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
                 buildClarifyKey(ctx),
                 new PendingClarifyState("/stop", ChannelRouteActionEnum.STOP_TASK, runningSeqs),
                 CLARIFY_TTL_MS);
-        ctx.reply(ChannelReplyTemplates.clarifyOptions(
+        adapterExecutor.replyText(ctx.getInbound(), ChannelReplyTemplates.clarifyOptions(
                 "当前有多个正在运行中的任务，请问你要停止哪一个？", runningTasks, CLARIFY_TTL_SECONDS));
     }
 
@@ -740,7 +779,7 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
         boolean stoppedActive = false;
         try {
             stoppedActive = turnService.stopActiveTurnByConversation(
-                    ctx.ownerUserId(), targetTask.getConversationId());
+                    ctx.getOwnerUserId(), targetTask.getConversationId());
         } catch (BusinessException be) {
             log.warn("停止任务活跃轮次返回业务异常（将继续收敛任务状态）：taskSeq={}, convId={}, error={}",
                     targetTask.getTaskSeq(), targetTask.getConversationId(), be.getMessage());
@@ -757,39 +796,42 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
         }
         String title = ChannelReplyTemplates.resolveTaskDisplayTitle(targetTask, null, "未命名任务");
         log.info("IM 手动停止任务处理完成：channel={}, taskSeq={}, convId={}, stoppedActive={}, wasRunning={}",
-                ctx.window().getChannelType(), targetTask.getTaskSeq(), targetTask.getConversationId(),
+                ctx.getWindow().getChannelType(), targetTask.getTaskSeq(), targetTask.getConversationId(),
                 stoppedActive, wasRunning);
         if (stoppedActive) {
-            ctx.reply("已停止任务 #" + targetTask.getTaskSeq() + "《" + title + "》并释放后台资源。");
+            adapterExecutor.replyText(ctx.getInbound(), "已停止任务 #" + targetTask.getTaskSeq() + "《" + title + "》并释放后台资源。");
         } else if (wasRunning) {
-            ctx.reply("任务 #" + targetTask.getTaskSeq() + "《" + title + "》已无活跃进程，已将其状态收敛为「已停止」。");
+            adapterExecutor.replyText(ctx.getInbound(), "任务 #" + targetTask.getTaskSeq() + "《" + title + "》已无活跃进程，已将其状态收敛为「已停止」。");
         } else {
-            ctx.reply("任务 #" + targetTask.getTaskSeq() + "《" + title + "》当前未在运行中。");
+            adapterExecutor.replyText(ctx.getInbound(), "任务 #" + targetTask.getTaskSeq() + "《" + title + "》当前未在运行中。");
         }
     }
 
     private void loadOrHealTrunkState(WindowContext ctx) {
         ChannelConversationBindingPO binding = channelBindingManager.findChatBinding(ChannelChatBindingParam.builder()
-                .channelType(ctx.window().getChannelType())
-                .appId(ctx.window().getAppId())
-                .chatScope(ctx.window().getChatScope())
-                .externalChatId(ctx.window().getExternalChatId())
+                .channelType(ctx.getWindow().getChannelType())
+                .appId(ctx.getWindow().getAppId())
+                .chatScope(ctx.getWindow().getChatScope())
+                .externalChatId(ctx.getWindow().getExternalChatId())
                 .build());
         if (binding == null || binding.getTrunkConversationId() == null) {
-            ctx.trunkBinding(binding).trunkConv(null);
+            ctx.setTrunkBinding(binding);
+            ctx.setTrunkConv(null);
             return;
         }
 
         try {
             ConversationDTO trunk = conversationService.findOwnedConversation(
-                    ctx.ownerUserId(), binding.getTrunkConversationId());
-            ctx.trunkBinding(binding).trunkConv(trunk);
+                    ctx.getOwnerUserId(), binding.getTrunkConversationId());
+            ctx.setTrunkBinding(binding);
+            ctx.setTrunkConv(trunk);
         } catch (BusinessException be) {
             if (be.getErrorCode() == ErrorCodeEnum.NOT_FOUND || be.getErrorCode() == ErrorCodeEnum.FORBIDDEN) {
                 log.info("检测到 IM 常驻主干会话悬挂指针（已在 Web 端删除或换主），自动清理自愈：bindingId={}, convId={}",
                         binding.getId(), binding.getTrunkConversationId());
                 channelBindingManager.clearTrunkConversation(binding.getId());
-                ctx.trunkBinding(binding).trunkConv(null);
+                ctx.setTrunkBinding(binding);
+                ctx.setTrunkConv(null);
                 return;
             }
             throw be;
@@ -797,49 +839,37 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
     }
 
     private ConversationDTO ensureTrunkConversation(WindowContext ctx, String initialTopic) {
-        if (ctx.trunkConv() != null) {
-            return ctx.trunkConv();
+        if (ctx.getTrunkConv() != null) {
+            return ctx.getTrunkConv();
         }
         ConversationDTO created = conversationService.createChannelConversation(
                 CreateChannelConversationParam.builder()
-                        .ownerUserId(ctx.ownerUserId())
+                        .ownerUserId(ctx.getOwnerUserId())
                         .mode(AgentModeEnum.CHAT)
                         .title(buildInitialTitle(initialTopic))
-                        .sourceChannel(ctx.inbound().getChannelType())
-                        .sourceScope(ctx.scope())
-                        .agentUserKey(ctx.agentUserKey())
+                        .sourceChannel(ctx.getInbound().getChannelType())
+                        .sourceScope(ctx.getInbound().getChatScope())
+                        .agentUserKey(ctx.resolveAgentUserKey())
                         .build());
         if (created == null || created.getId() == null) {
             return null;
         }
         channelBindingManager.upsertTrunkBinding(ChannelChatBindingParam.builder()
-                .channelType(ctx.window().getChannelType())
-                .appId(ctx.window().getAppId())
-                .chatScope(ctx.window().getChatScope())
-                .externalChatId(ctx.window().getExternalChatId())
-                .ownerUserId(ctx.ownerUserId())
+                .channelType(ctx.getWindow().getChannelType())
+                .appId(ctx.getWindow().getAppId())
+                .chatScope(ctx.getWindow().getChatScope())
+                .externalChatId(ctx.getWindow().getExternalChatId())
+                .ownerUserId(ctx.getOwnerUserId())
                 .trunkConversationId(created.getId())
                 .build());
-        ctx.trunkConv(created);
+        ctx.setTrunkConv(created);
         return created;
     }
 
-    private void resetWindowTrunkAndTasks(WindowContext ctx) {
-        if (ctx.trunkBinding() != null && ctx.trunkBinding().getId() != null) {
-            channelBindingManager.clearTrunkConversation(ctx.trunkBinding().getId());
-        }
-        channelTaskManager.archiveWindowTasks(ctx.window());
-        ctx.reply("已开启新对话，请直接发送你的问题，或发送 /ppt <主题>、/task <需求>。");
-    }
-
-    private void handleBindCommand(
-            ChannelAdapterStrategy adapter,
-            ChannelInboundMessageDTO inbound,
-            String appId,
-            ChannelChatScopeEnum scope,
-            String codeArg) {
+    private void handleBindCommand(ChannelInboundMessageDTO inbound, String codeArg) {
+        ChannelChatScopeEnum scope = inbound.getChatScope();
         if (!StringUtils.hasText(codeArg)) {
-            ChannelReplySender.safeReplyText(adapter, inbound,
+            adapterExecutor.replyText(inbound,
                     "请在 /bind 后附上 8 位绑定码，例如：/bind A7K9P2M4\n"
                             + "获取方式：登录 " + properties.getChannel().resolvePublicBaseUrl()
                             + " → 个人中心 → 账号安全 → 生成绑定码。");
@@ -855,16 +885,16 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
             ChannelBindConsumeResultDTO res = channelBindService.bindByCode(ChannelBindByCodeParam.builder()
                     .code(codeArg.trim())
                     .channelType(inbound.getChannelType().getCode())
-                    .appId(appId)
+                    .appId(inbound.getAppId())
                     .identityScope(identityScope)
                     .externalGroupId(extGroupId)
                     .externalUserId(inbound.getExternalUserId())
                     .unionId(inbound.getUnionId())
                     .externalNickname(inbound.getExternalNickname())
                     .build());
-            ChannelReplySender.safeReplyText(adapter, inbound, ChannelReplyTemplates.bindSuccess(scope, res));
+            adapterExecutor.replyText(inbound, ChannelReplyTemplates.bindSuccess(scope, res));
         } catch (BusinessException be) {
-            ChannelReplySender.safeReplyText(adapter, inbound,
+            adapterExecutor.replyText(inbound,
                     be.getMessage() != null ? be.getMessage() : "绑定码无效或已过期，请重新获取。");
         }
     }
@@ -891,10 +921,10 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
         if (!ctx.isGroup()) {
             return true;
         }
-        if (checkAndIncrementGroupLimit(kind, ctx.inbound().getChannelType().getCode(), ctx.bindingChatId())) {
+        if (checkAndIncrementGroupLimit(kind, ctx.getWindow().getChannelType(), ctx.getWindow().getExternalChatId())) {
             return true;
         }
-        ctx.reply(kind.exceededReply);
+        adapterExecutor.replyText(ctx.getInbound(), kind.exceededReply);
         return false;
     }
 
@@ -938,11 +968,11 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
 
     private static String buildClarifyKey(WindowContext ctx) {
         return String.join(":",
-                safePart(ctx.window().getChannelType()),
-                safePart(ctx.window().getAppId()),
-                safePart(ctx.window().getChatScope()),
-                safePart(ctx.window().getExternalChatId()),
-                safePart(ctx.inbound().getExternalUserId()));
+                safePart(ctx.getWindow().getChannelType()),
+                safePart(ctx.getWindow().getAppId()),
+                safePart(ctx.getWindow().getChatScope()),
+                safePart(ctx.getWindow().getExternalChatId()),
+                safePart(ctx.getInbound().getExternalUserId()));
     }
 
     private static String combinePromptPrefix(String contextBlock, String speakerPrefix) {

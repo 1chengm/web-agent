@@ -1,6 +1,8 @@
 package com.mcc.webagent.strategy.channel.delivery;
 
 import com.mcc.webagent.common.enums.AgentModeEnum;
+import com.mcc.webagent.strategy.channel.ChannelAdapterExecutor;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
@@ -11,7 +13,10 @@ import org.springframework.util.StringUtils;
  * @since 2026-12-06
  */
 @Component
+@RequiredArgsConstructor
 public class ChatDeliveryStrategy implements ChannelDeliveryStrategy {
+
+    private final ChannelAdapterExecutor adapterExecutor;
 
     @Override
     public AgentModeEnum mode() {
@@ -20,9 +25,9 @@ public class ChatDeliveryStrategy implements ChannelDeliveryStrategy {
 
     @Override
     public void deliver(ChannelDeliveryContext ctx) {
-        String text = StringUtils.hasText(ctx.result().assistantText())
-                ? ctx.result().assistantText()
+        String text = StringUtils.hasText(ctx.getResult().assistantText())
+                ? ctx.getResult().assistantText()
                 : "处理完成。";
-        ctx.replyText(text);
+        adapterExecutor.replyText(ctx.getInbound(), text);
     }
 }

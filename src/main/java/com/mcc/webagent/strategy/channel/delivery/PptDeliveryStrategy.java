@@ -21,6 +21,8 @@ import com.mcc.webagent.model.param.ChannelTaskUpdateParam;
 import com.mcc.webagent.model.po.ChannelTaskPO;
 import com.mcc.webagent.model.po.PptDeckPO;
 import com.mcc.webagent.service.ArtifactService;
+import com.mcc.webagent.strategy.channel.ChannelAdapterExecutor;
+import com.mcc.webagent.strategy.channel.ChannelAdapterStrategy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -46,6 +48,7 @@ public class PptDeliveryStrategy implements ChannelDeliveryStrategy {
     private final PptDeckManager pptDeckManager;
     private final ArtifactService artifactService;
     private final ChannelTaskManager channelTaskManager;
+    private final ChannelAdapterExecutor adapterExecutor;
 
     @Override
     public AgentModeEnum mode() {
@@ -54,7 +57,7 @@ public class PptDeliveryStrategy implements ChannelDeliveryStrategy {
 
     @Override
     public void deliver(ChannelDeliveryContext ctx) {
-        TurnCompletionResult result = ctx.result();
+        TurnCompletionResult result = ctx.getResult();
         String stage = result.pptStageInTurn() != null ? result.pptStageInTurn().trim() : "";
         if ("outline".equalsIgnoreCase(stage)) {
             deliverOutline(ctx);
@@ -65,23 +68,23 @@ public class PptDeliveryStrategy implements ChannelDeliveryStrategy {
             return;
         }
         String text = StringUtils.hasText(result.assistantText()) ? result.assistantText() : "处理完成。";
-        ctx.replyText(text);
+        adapterExecutor.replyText(ctx.getInbound(), text);
     }
 
     private void deliverOutline(ChannelDeliveryContext ctx) {
-        TurnCompletionResult result = ctx.result();
-        ChannelTaskPO task = ctx.task();
+        TurnCompletionResult result = ctx.getResult();
+        ChannelTaskPO task = ctx.getTask();
         PptDeckPO deck = pptDeckManager.findByConversationId(result.conversationId());
         String seqPrefix = (task != null && task.getTaskSeq() != null)
                 ? ("【任务 #" + task.getTaskSeq() + "】\n")
                 : "";
         if (deck != null && deck.getOutlineJson() != null) {
-            ctx.replyText(seqPrefix + PptOutlineFormatter.formatForIm(deck));
+            adapterExecutor.replyText(ctx.getInbound(), seqPrefix + PptOutlineFormatter.formatForIm(deck));
         } else {
             String fallback = StringUtils.hasText(result.assistantText())
                     ? result.assistantText()
                     : "PPT 大纲已生成，请回复「确认」开始生成完整演示文稿。";
-            ctx.replyText(seqPrefix + fallback);
+            adapterExecutor.replyText(ctx.getInbound(), seqPrefix + fallback);
         }
 
         String deckTitle = resolveDeckTitle(deck, task);
@@ -101,7 +104,8 @@ public class PptDeliveryStrategy implements ChannelDeliveryStrategy {
     }
 
     private void deliverReadyFile(ChannelDeliveryContext ctx, Long conversationId, Long artifactId) {
-        ChannelTaskPO task = ctx.task();
+        ChannelTaskPO task = ctx.getTask();
+        ChannelAdapterStrategy adapter = adapterExecutor.findStrategy(ctx.getInbound().getChannelType()).orElse(null);
         String publicBaseUrl = properties.getChannel().resolvePublicBaseUrl();
         String secret = ArtifactDownloadSignUtils.resolveEffectiveSecret(
                 properties.getChannel().getDownloadSignSecret(),
@@ -116,7 +120,7 @@ public class PptDeliveryStrategy implements ChannelDeliveryStrategy {
                 properties.getChannel().getDownloadSignTtlSeconds(),
                 secret);
 
-        boolean adapterPrefersPublicUrl = ctx.adapter().prefersPublicFileUrl(signedUrl);
+        boolean adapterPrefersPublicUrl = adapter != null && adapter.prefersPublicFileUrl(signedUrl);
         byte[] fileBytes = null;
         String contentType = PptDeckManager.PPTX_CONTENT_TYPE;
 
@@ -142,20 +146,20 @@ public class PptDeliveryStrategy implements ChannelDeliveryStrategy {
             }
         }
 
-        if (adapterPrefersPublicUrl || (fileBytes != null && fileBytes.length > 0)) {
+        if (adapter != null && (adapterPrefersPublicUrl || (fileBytes != null && fileBytes.length > 0))) {
             try {
-                ctx.adapter().sendFileReply(ChannelFileReplyParam.builder()
-                        .reply(ChannelOutboundReplyDTO.fromInbound(ctx.inbound(), ""))
+                adapter.sendFileReply(ChannelFileReplyParam.builder()
+                        .reply(ChannelOutboundReplyDTO.fromInbound(ctx.getInbound(), ""))
                         .filename(displayFilename)
                         .fileBytes(fileBytes)
                         .publicSignedUrl(signedUrl)
                         .contentType(contentType)
                         .build());
                 log.info("通过 IM 渠道直传 .pptx 成功：channel={}, artifactId={}, filename={}, preferUrl={}",
-                        ctx.inbound().getChannelType().getCode(), artifactId, displayFilename, adapterPrefersPublicUrl);
+                        ctx.getInbound().getChannelType().getCode(), artifactId, displayFilename, adapterPrefersPublicUrl);
             } catch (Exception e) {
                 log.warn("通过 IM 渠道直传 .pptx 失败（将降级附带签名下载直链），channel={}, artifactId={}, error={}",
-                        ctx.inbound().getChannelType().getCode(), artifactId, e.getMessage());
+                        ctx.getInbound().getChannelType().getCode(), artifactId, e.getMessage());
             }
         }
 
@@ -164,10 +168,10 @@ public class PptDeliveryStrategy implements ChannelDeliveryStrategy {
             summaryBuf.append("【任务 #").append(task.getTaskSeq()).append("】");
         }
         summaryBuf.append("《").append(deckTitle).append("》PPT 已生成！\n下载链接：").append(signedUrl);
-        if (!ctx.group() && conversationId != null) {
+        if (!ctx.isGroup() && conversationId != null) {
             summaryBuf.append("\n工作台在线精修：").append(publicBaseUrl).append("/c/").append(conversationId);
         }
-        ctx.replyText(summaryBuf.toString());
+        adapterExecutor.replyText(ctx.getInbound(), summaryBuf.toString());
 
         String taskSummary = buildReadyPptSummary(deckTitle, deck);
         channelTaskManager.recordMilestone(task, ChannelTaskUpdateParam.builder()
@@ -179,7 +183,7 @@ public class PptDeliveryStrategy implements ChannelDeliveryStrategy {
                 .eventType(ChannelTaskEventTypeEnum.PPT_READY)
                 .build());
         log.info("IM PPT 成品交付完成：channel={}, convId={}, taskSeq={}, artifactId={}",
-                ctx.inbound().getChannelType().getCode(), conversationId,
+                ctx.getInbound().getChannelType().getCode(), conversationId,
                 task != null ? task.getTaskSeq() : null, artifactId);
     }
 

@@ -49,9 +49,6 @@ public enum ChannelRouteActionEnum {
             "请结合新上传的文件继续处理：{files}",
             null),
 
-    /** 发布网页应用并回传公开链接（{@code /publish [#seq]}、{@code #seq 发布} 或 LLM 指定） */
-    PUBLISH_WEB_APP("PUBLISH_WEB_APP", "群聊网页应用发布", "发布网页应用", null, null),
-
     /** 打断/停止正在运行中的任务（{@code /stop [#seq]}、{@code #seq 停止} 或 LLM 指定） */
     STOP_TASK("STOP_TASK", "群聊任务停止", "停止任务", null, null),
 

@@ -27,9 +27,8 @@ public final class ChannelReplyTemplates {
                 : "我是 Epsilon AI 助手！直接自然语言对话、做 PPT 或建网页，也可用以下快捷指令：\n";
         return intro
                 + "• /ppt <主题>：快速创建演示文稿（先出大纲，回复「确认」生成完整 .pptx）\n"
-                + "• /task <需求>：执行脚本/数据分析/Skill 技能交付文件，或按需构建网页应用预览版\n"
+                + "• /task <需求>：执行脚本/数据分析/Skill 技能交付文件，或构建并自动发布网页应用\n"
                 + "• /tasks：查看当前聊天窗口近期任务与编号（可直接回复 #编号 续改）\n"
-                + "• /publish [#编号]：一键发布网页应用并获取免登公开链接\n"
                 + "• /stop [#编号]：立即停止正在运行中的后台任务\n"
                 + "• /new：重置对话并归档当前任务列表\n"
                 + "• /bind <8位绑定码>：绑定或无缝切换 Epsilon 账号\n"
@@ -128,7 +127,7 @@ public final class ChannelReplyTemplates {
         String title = resolveTaskDisplayTitle(task, null, "未命名任务");
         String hint = isTask
                 ? "请在 #" + task.getTaskSeq() + " 后附上修改或追加需求（例如：#" + task.getTaskSeq()
-                        + " 把图表改成柱状图），若已生成网页预览可发送 /publish #" + task.getTaskSeq() + " 一键发布。"
+                        + " 把图表改成柱状图）。"
                 : "请在 #" + task.getTaskSeq() + " 后附上修改需求（例如：#" + task.getTaskSeq()
                         + " 换成深蓝科技主题），或回复「确认」生成完整 PPT。";
         return "已定位任务 #" + task.getTaskSeq() + " [" + modeLabel + "] " + title + "。\n" + hint;

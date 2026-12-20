@@ -95,20 +95,7 @@ class ChannelRouterTest {
         assertEquals(ChannelRouteActionEnum.START_TASK, taskCmd.action());
         assertEquals("极简咖啡店官网", taskCmd.argument());
 
-        ChannelRouteDecision pubDefault = route("/publish", ChannelChatScopeEnum.DM, true, List.of());
-        assertEquals(ChannelRouteActionEnum.PUBLISH_WEB_APP, pubDefault.action());
-        assertNull(pubDefault.targetTaskSeq());
-        assertEquals("", pubDefault.argument());
-
-        ChannelRouteDecision pubHashSeq = route("/publish #2", ChannelChatScopeEnum.DM, true, List.of());
-        assertEquals(ChannelRouteActionEnum.PUBLISH_WEB_APP, pubHashSeq.action());
-        assertEquals(2, pubHashSeq.targetTaskSeq());
-
-        ChannelRouteDecision pubBareSeq = route("/publish 3", ChannelChatScopeEnum.DM, true, List.of());
-        assertEquals(ChannelRouteActionEnum.PUBLISH_WEB_APP, pubBareSeq.action());
-        assertEquals(3, pubBareSeq.targetTaskSeq());
-
-        // /task 后整体作为任务需求透传；已移除 /web 指令（走普通文本路由，不再 0ms 识别）
+        // /task 后整体作为任务需求透传；已移除 /web 与 /publish 指令
         ChannelRouteDecision taskArg = route("/task publish 做一个博客", ChannelChatScopeEnum.DM, true, List.of());
         assertEquals(ChannelRouteActionEnum.START_TASK, taskArg.action());
         assertEquals("publish 做一个博客", taskArg.argument());
@@ -117,34 +104,18 @@ class ChannelRouterTest {
     }
 
     @Test
-    void leadingTaskSeqShouldHandleContinueBareHintAndShortPublishIntentForPreviewTaskOnly() {
+    void leadingTaskSeqShouldHandleContinueAndBareHint() {
         List<ChannelTaskPO> tasks = List.of(
                 task(1, AgentModeEnum.PPT, "咖啡品牌发布会", ChannelTaskStatusEnum.READY),
-                task(2, AgentModeEnum.TASK, "咖啡活动报名页", ChannelTaskStatusEnum.PREVIEW),
+                task(2, AgentModeEnum.TASK, "咖啡活动报名页", ChannelTaskStatusEnum.PUBLISHED),
                 task(3, AgentModeEnum.TASK, "销售数据分析脚本", ChannelTaskStatusEnum.READY));
 
-        // #2 发布 / #2 上线 指向有网页预览的 TASK(PREVIEW) 时直接路由 PUBLISH_WEB_APP，防止误触发耗时重建
-        ChannelRouteDecision pub1 = route("#2 发布", ChannelChatScopeEnum.DM, true, tasks);
-        assertEquals(ChannelRouteActionEnum.PUBLISH_WEB_APP, pub1.action());
-        assertEquals(2, pub1.targetTaskSeq());
+        ChannelRouteDecision editTask = route("#2 改按钮颜色", ChannelChatScopeEnum.DM, true, tasks);
+        assertEquals(ChannelRouteActionEnum.CONTINUE_TASK, editTask.action());
+        assertEquals(2, editTask.targetTaskSeq());
+        assertEquals("改按钮颜色", editTask.argument());
 
-        ChannelRouteDecision pub2 = route("#2 帮我上线", ChannelChatScopeEnum.DM, true, tasks);
-        assertEquals(ChannelRouteActionEnum.PUBLISH_WEB_APP, pub2.action());
-        assertEquals(2, pub2.targetTaskSeq());
-
-        // #3 发布 指向纯脚本/文件类 TASK(READY，无网站预览) → 走 CONTINUE_TASK，绝不误路由 PUBLISH_WEB_APP
-        ChannelRouteDecision scriptTaskHash = route("#3 发布", ChannelChatScopeEnum.DM, true, tasks);
-        assertEquals(ChannelRouteActionEnum.CONTINUE_TASK, scriptTaskHash.action());
-        assertEquals(3, scriptTaskHash.targetTaskSeq());
-
-        // #2 改发布按钮 包含修改语义 → 仍走 CONTINUE_TASK
-        ChannelRouteDecision editPublishBtn = route("#2 改发布按钮", ChannelChatScopeEnum.DM, true, tasks);
-        assertEquals(ChannelRouteActionEnum.CONTINUE_TASK, editPublishBtn.action());
-        assertEquals(2, editPublishBtn.targetTaskSeq());
-        assertEquals("改发布按钮", editPublishBtn.argument());
-
-        // #1 发布 指向 PPT（非 TASK）→ 走 CONTINUE_TASK，绝不误路由 PUBLISH_WEB_APP
-        ChannelRouteDecision pptHash = route("#1 发布", ChannelChatScopeEnum.DM, true, tasks);
+        ChannelRouteDecision pptHash = route("#1 换主题", ChannelChatScopeEnum.DM, true, tasks);
         assertEquals(ChannelRouteActionEnum.CONTINUE_TASK, pptHash.action());
         assertEquals(1, pptHash.targetTaskSeq());
 
@@ -206,48 +177,10 @@ class ChannelRouterTest {
     }
 
     @Test
-    void llmGuardrailsShouldBlockPptAndNonSiteTaskPublishHallucinationAndHandleClarifyAction() {
+    void llmGuardrailsShouldDowngradeUnknownTaskSeqToDirectChat() {
         ChannelTaskPO ppt1 = task(1, AgentModeEnum.PPT, "咖啡品牌发布会", ChannelTaskStatusEnum.READY);
-        ChannelTaskPO siteTask2 = task(2, AgentModeEnum.TASK, "咖啡店官网", ChannelTaskStatusEnum.PREVIEW);
-        ChannelTaskPO siteTask3 = task(3, AgentModeEnum.TASK, "活动报名页", ChannelTaskStatusEnum.PUBLISHED);
-        ChannelTaskPO scriptTask4 = task(4, AgentModeEnum.TASK, "营收数据清洗", ChannelTaskStatusEnum.READY);
 
-        // 1. 仅 PPT 或纯脚本 TASK 存在时 LLM 幻觉输出 PUBLISH_WEB_APP → 硬校验拦截并降级 DIRECT_CHAT
-        stubModelJson("{\"action\":\"PUBLISH_WEB_APP\",\"targetTaskSeq\":1,\"confidence\":\"high\"}");
-        ChannelRouteDecision blockedSinglePpt = route("帮我发布", ChannelChatScopeEnum.DM, true, List.of(ppt1));
-        assertEquals(ChannelRouteActionEnum.DIRECT_CHAT, blockedSinglePpt.action());
-
-        stubModelJson("{\"action\":\"PUBLISH_WEB_APP\",\"targetTaskSeq\":4,\"confidence\":\"high\"}");
-        ChannelRouteDecision blockedScriptTask = route("帮我发布一下", ChannelChatScopeEnum.DM, true, List.of(scriptTask4));
-        assertEquals(ChannelRouteActionEnum.DIRECT_CHAT, blockedScriptTask.action());
-
-        // 2. 1 个 PPT + 1 个可发布网页 TASK，LLM 幻觉指向 PPT #1 → 绝不强行误发 #2，降级 DIRECT_CHAT
-        stubModelJson("{\"action\":\"PUBLISH_WEB_APP\",\"targetTaskSeq\":1,\"confidence\":\"high\"}");
-        ChannelRouteDecision blockedWrongSeq = route("把咖啡发布会发出去", ChannelChatScopeEnum.DM, true, List.of(ppt1, siteTask2));
-        assertEquals(ChannelRouteActionEnum.DIRECT_CHAT, blockedWrongSeq.action());
-
-        // 3. 1 个 PPT + 1 个纯脚本 TASK + 1 个网页预览 TASK，LLM 未给编号(null) → 恰好 1 个可发布网页任务时自动命中 #2
-        stubModelJson("{\"action\":\"PUBLISH_WEB_APP\",\"targetTaskSeq\":null,\"confidence\":\"high\"}");
-        ChannelRouteDecision autoHitSingleWeb = route("帮我发布一下网页", ChannelChatScopeEnum.DM, true, List.of(ppt1, scriptTask4, siteTask2));
-        assertEquals(ChannelRouteActionEnum.PUBLISH_WEB_APP, autoHitSingleWeb.action());
-        assertEquals(2, autoHitSingleWeb.targetTaskSeq());
-
-        // 4. 2 个可发布网页 TASK，LLM 未给编号 → 降级 CLARIFY 且 clarifyAction=PUBLISH_WEB_APP
-        stubModelJson("{\"action\":\"PUBLISH_WEB_APP\",\"targetTaskSeq\":null,\"confidence\":\"high\"}");
-        ChannelRouteDecision multiWebClarify = route("帮我发布", ChannelChatScopeEnum.DM, true, List.of(siteTask2, siteTask3, scriptTask4));
-        assertEquals(ChannelRouteActionEnum.CLARIFY, multiWebClarify.action());
-        assertEquals(List.of(2, 3), multiWebClarify.clarifyCandidates());
-        assertEquals(ChannelRouteActionEnum.PUBLISH_WEB_APP, multiWebClarify.clarifyAction());
-
-        // 5. LLM 直接输出 CLARIFY + clarifyAction=PUBLISH_WEB_APP → 原样透传
-        stubModelJson("{\"action\":\"CLARIFY\",\"targetTaskSeq\":null,\"confidence\":\"medium\",\"clarifyCandidates\":[2,3],\"clarifyQuestion\":\"请问你想发布哪一个网页？\",\"clarifyAction\":\"PUBLISH_WEB_APP\"}");
-        ChannelRouteDecision llmClarifyPub = route("把那个站上线", ChannelChatScopeEnum.DM, true, List.of(siteTask2, siteTask3));
-        assertEquals(ChannelRouteActionEnum.CLARIFY, llmClarifyPub.action());
-        assertEquals(List.of(2, 3), llmClarifyPub.clarifyCandidates());
-        assertEquals(ChannelRouteActionEnum.PUBLISH_WEB_APP, llmClarifyPub.clarifyAction());
-        assertEquals("请问你想发布哪一个网页？", llmClarifyPub.clarifyQuestion());
-
-        // 6. CONTINUE_TASK 幻觉不存在编号 → 直接降级 DIRECT_CHAT（不再靠关键词二次猜测）
+        // CONTINUE_TASK 幻觉不存在编号 → 直接降级 DIRECT_CHAT
         stubModelJson("{\"action\":\"CONTINUE_TASK\",\"targetTaskSeq\":99,\"confidence\":\"high\"}");
         ChannelRouteDecision badContinue = route("改一下第 3 页", ChannelChatScopeEnum.DM, true, List.of(ppt1));
         assertEquals(ChannelRouteActionEnum.DIRECT_CHAT, badContinue.action());

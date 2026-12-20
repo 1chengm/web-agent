@@ -1,10 +1,11 @@
 package com.mcc.webagent.strategy.channel;
 
+import com.mcc.webagent.channel.util.ImPlainTextFormatter;
 import com.mcc.webagent.common.enums.ChannelTypeEnum;
-import com.mcc.webagent.common.enums.ErrorCodeEnum;
-import com.mcc.webagent.common.exception.BusinessException;
-import com.mcc.webagent.config.WebAgentProperties;
+import com.mcc.webagent.model.dto.ChannelInboundMessageDTO;
+import com.mcc.webagent.model.dto.ChannelOutboundReplyDTO;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.util.EnumMap;
@@ -13,23 +14,23 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * IM 多渠道出站策略路由执行器：按 {@link ChannelTypeEnum} 路由并基于 {@link WebAgentProperties.Channel}
- * 唯一配置真源校验渠道启用态。
+ * IM 多渠道策略执行器：按 {@link ChannelTypeEnum} O(1) 路由具体渠道策略，并统一承接文本回复发送，
+ * 避免业务层与管理器层层透传 {@link ChannelAdapterStrategy}。
  *
  * @author web-agent
  * @since 2026-12-05
  */
+@Slf4j
 @Component
 @RequiredArgsConstructor
 public class ChannelAdapterExecutor {
 
     private final List<ChannelAdapterStrategy> strategyList;
-    private final WebAgentProperties properties;
 
     private volatile Map<ChannelTypeEnum, ChannelAdapterStrategy> strategyIndex;
 
     /**
-     * 查找已注册的渠道策略实现（不校验是否启用）。
+     * 按渠道类型查找已注册的策略实现。
      */
     public Optional<ChannelAdapterStrategy> findStrategy(ChannelTypeEnum channelType) {
         if (channelType == null) {
@@ -39,14 +40,27 @@ public class ChannelAdapterExecutor {
     }
 
     /**
-     * 解析并校验目标渠道已注册且已启用配置；未注册或未启用时抛出 {@link ErrorCodeEnum#CHANNEL_UNSUPPORTED}。
+     * 向入站来源发送纯文本回复（自动经 {@link ImPlainTextFormatter} 清洗残留 Markdown 语法；
+     * 出站网络异常捕获打告警，不阻断主流程或异步回调）。
      */
-    public ChannelAdapterStrategy resolveEnabled(ChannelTypeEnum channelType) {
-        ChannelAdapterStrategy strategy = findStrategy(channelType).orElse(null);
-        if (strategy == null || properties == null || !properties.getChannel().isChannelEnabled(channelType)) {
-            throw BusinessException.of(ErrorCodeEnum.CHANNEL_UNSUPPORTED);
+    public void replyText(ChannelInboundMessageDTO inbound, String text) {
+        if (inbound == null || inbound.getChannelType() == null) {
+            return;
         }
-        return strategy;
+        ChannelAdapterStrategy strategy = getStrategyIndex().get(inbound.getChannelType());
+        if (strategy == null) {
+            return;
+        }
+        String plainText = ImPlainTextFormatter.format(text);
+        try {
+            strategy.sendTextReply(ChannelOutboundReplyDTO.fromInbound(inbound, plainText));
+        } catch (Exception e) {
+            log.warn("发送 IM 回复失败（已捕获不中断主流程）：channel={}, scope={}, msgId={}, error={}",
+                    inbound.getChannelType().getCode(),
+                    inbound.getChatScope() != null ? inbound.getChatScope().getCode() : "unknown",
+                    inbound.getMessageId(),
+                    e.getMessage());
+        }
     }
 
     private Map<ChannelTypeEnum, ChannelAdapterStrategy> getStrategyIndex() {

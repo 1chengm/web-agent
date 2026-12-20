@@ -159,7 +159,7 @@ class ChannelIngressServiceImplTest {
         feishuStrategy = mock(ChannelAdapterStrategy.class);
         when(feishuStrategy.channelType()).thenReturn(ChannelTypeEnum.FEISHU);
 
-        adapterExecutor = new ChannelAdapterExecutor(List.of(qqStrategy, feishuStrategy), properties);
+        adapterExecutor = new ChannelAdapterExecutor(List.of(qqStrategy, feishuStrategy));
         modelFactory = mock(ModelFactory.class);
         when(modelFactory.resolveFirstAvailable(any(String[].class))).thenReturn(Optional.empty());
         SkillRepositoryManager skillRepositoryManager = mock(SkillRepositoryManager.class);
@@ -213,16 +213,15 @@ class ChannelIngressServiceImplTest {
 
         deliveryExecutor = new ChannelDeliveryExecutor(
                 List.of(
-                        new ChatDeliveryStrategy(),
-                        new TaskDeliveryStrategy(properties, jwtUtils, artifactService, channelTaskManager),
-                        new PptDeliveryStrategy(properties, jwtUtils, pptDeckManager, artifactService, channelTaskManager)),
-                channelTaskManager);
+                        new ChatDeliveryStrategy(adapterExecutor),
+                        new TaskDeliveryStrategy(properties, jwtUtils, artifactService, publishService, channelTaskManager, adapterExecutor),
+                        new PptDeliveryStrategy(properties, jwtUtils, pptDeckManager, artifactService, channelTaskManager, adapterExecutor)),
+                channelTaskManager,
+                adapterExecutor);
         taskCoordinator = new ChannelTaskCoordinator(
-                properties,
+                adapterExecutor,
                 pptDeckManager,
                 conversationService,
-                siteService,
-                publishService,
                 channelTaskManager);
 
         UserPO groupBotUser = new UserPO();
@@ -251,7 +250,7 @@ class ChannelIngressServiceImplTest {
                 turnService,
                 turnPersistenceManager,
                 cacheService,
-                new com.mcc.webagent.manager.ChannelAttachmentManager(artifactService));
+                new com.mcc.webagent.manager.ChannelAttachmentManager(artifactService, adapterExecutor));
     }
 
     // ==================== SuperAgent 双轨与单一真相源核心测试 ====================
@@ -331,23 +330,23 @@ class ChannelIngressServiceImplTest {
         verify(qqStrategy).sendTextReply(argThat(r ->
                 r.getText().contains("#1") && r.getText().contains("仍在处理中") && r.getText().contains("对话")));
 
-        // 4. 存在活跃 WEB_APP 任务期间，未绑定群友发 /publish #2 被拒，发普通闲聊仍直通主干 500L
+        // 4. 存在活跃任务期间，未绑定群友发 /stop #2 被拒，发普通闲聊仍直通主干 500L
         clearInvocations(turnService, qqStrategy, modelFactory);
         when(channelBindingManager.findActiveIdentityForGroup(any())).thenReturn(null);
         doReturn(new SubmitTurnVO(1002L, "RUNNING")).when(turnService).submitInternalTurn(any());
-        ChannelTaskPO webTask = taskPo(2, AgentModeEnum.TASK, 602L, "咖啡报名页", ChannelTaskStatusEnum.PREVIEW, 20L);
+        ChannelTaskPO webTask = taskPo(2, AgentModeEnum.TASK, 602L, "咖啡报名页", ChannelTaskStatusEnum.RUNNING, 20L);
         when(channelTaskManager.listRecentActiveTasks(any(), anyInt())).thenReturn(List.of(webTask, runningPptTask));
 
         ingressService.handleInbound(ChannelInboundMessageDTO.builder()
                 .channelType(ChannelTypeEnum.QQ_BOT)
                 .appId("qq_app_1")
                 .chatScope(ChannelChatScopeEnum.GROUP)
-                .eventId("evt_unbound_web_pub")
+                .eventId("evt_unbound_web_stop")
                 .messageId("msg_uwp")
                 .externalChatId("grp9")
                 .externalGroupId("grp9")
                 .externalUserId("m_guest")
-                .textContent("/publish #2")
+                .textContent("/stop #2")
                 .build());
         verify(qqStrategy).sendTextReply(argThat(r -> r.getText().contains("/bind")));
         verifyNoInteractions(publishService, turnService, modelFactory);
@@ -574,10 +573,12 @@ class ChannelIngressServiceImplTest {
                 ChannelTaskStatusEnum.READY.getCode().equals(u.getStatus())
                         && u.getPublicUrl() != null && u.getPublicUrl().contains("/api/artifacts/77/public-download/")));
 
-        // 4. Task 网页 v1 预览构建就绪 → 仅更新 channel_task 为 PREVIEW
+        // 4. Task 网页 v1 构建就绪 → 自动发布并更新 channel_task 为 PUBLISHED
         clearInvocations(turnService, channelTaskManager);
         ConversationDTO webBranch = dmConv(702L, 18L, AgentModeEnum.TASK);
         when(conversationService.createChannelConversation(any())).thenReturn(webBranch);
+        when(publishService.publish(new SiteVersionParam(18L, 88L, null)))
+                .thenReturn(new PublishResultVO(88L, 1, "/sites/18/88/"));
 
         ingressService.handleInbound(ChannelInboundMessageDTO.builder()
                 .channelType(ChannelTypeEnum.FEISHU)
@@ -597,7 +598,8 @@ class ChannelIngressServiceImplTest {
                 "构建完成", 88L, 1, null, null));
 
         verify(channelTaskManager).updateTaskProgress(argThat(u ->
-                ChannelTaskStatusEnum.PREVIEW.getCode().equals(u.getStatus())
+                ChannelTaskStatusEnum.PUBLISHED.getCode().equals(u.getStatus())
+                        && "https://www.epsilon.beauty/sites/18/88/".equals(u.getPublicUrl())
                         && u.getLatestSummary() != null && u.getLatestSummary().contains("v1")));
 
         // 5. 下一次主干 Chat 轮次：自动把最新 channel_task 列表注入 <recent_channel_tasks> 前缀（单一真相源）
@@ -686,37 +688,7 @@ class ChannelIngressServiceImplTest {
                 r.getText().contains("#1") && r.getText().contains("#2") && r.getText().contains("#3")));
         verifyNoInteractions(modelFactory, turnService);
 
-        // 2. /publish #2 精准点名发布 #2 并更新 channel_task
-        clearInvocations(feishuStrategy);
-        ConversationDTO webConv2 = dmConv(602L, 18L, AgentModeEnum.TASK);
-        when(conversationService.findOwnedConversation(18L, 602L)).thenReturn(webConv2);
-        SiteDTO site2 = new SiteDTO();
-        site2.setId(92L);
-        site2.setUserId(18L);
-        site2.setPreviewVersion(1);
-        when(siteService.findByConversationId(602L)).thenReturn(site2);
-        when(publishService.publish(new SiteVersionParam(18L, 92L, null)))
-                .thenReturn(new PublishResultVO(92L, 1, "/sites/18/92/"));
-
-        ingressService.handleInbound(ChannelInboundMessageDTO.builder()
-                .channelType(ChannelTypeEnum.FEISHU)
-                .appId("cli_fs_1")
-                .chatScope(ChannelChatScopeEnum.DM)
-                .eventId("evt_pub_seq2")
-                .messageId("om_pub2")
-                .externalChatId("oc_dm1")
-                .externalUserId("ou_alice")
-                .textContent("/publish #2")
-                .build());
-
-        verify(feishuStrategy).sendTextReply(argThat(r ->
-                r.getText().contains("https://www.epsilon.beauty/sites/18/92/") && r.getText().contains("#2")));
-        verify(channelTaskManager).updateTaskProgress(argThat(u ->
-                Long.valueOf(t2.getId()).equals(u.getTaskId())
-                        && ChannelTaskStatusEnum.PUBLISHED.getCode().equals(u.getStatus())
-                        && "https://www.epsilon.beauty/sites/18/92/".equals(u.getPublicUrl())));
-
-        // 3. CLARIFY 120s JVM 缓存歧义反问与下一条 "#1" 自动续接原请求（零 Redis 读写）
+        // 2. CLARIFY 120s JVM 缓存歧义反问与下一条 "#1" 自动续接原请求（零 Redis 读写）
         clearInvocations(feishuStrategy, channelRouter, turnService);
         doReturn(ChannelRouteDecision.clarify(List.of(1, 3), "请问你想修改哪一份 PPT？", ChannelRouteActionEnum.CONTINUE_TASK))
                 .when(channelRouter).route(argThat(p -> "把刚才那份 PPT 换成深蓝科技主题".equals(p.getRawText()) && p.isAllowLlmRouter()));
@@ -790,53 +762,6 @@ class ChannelIngressServiceImplTest {
         verify(turnService).submitInternalTurn(argThat(p ->
                 Long.valueOf(603L).equals(p.getConversationId())
                         && "把刚才那份 PPT 换成深蓝科技主题".equals(p.getContent())));
-
-        // 4. "#2 发布" 0ms 直接走 PUBLISH_WEB_APP 而不触发耗时重建
-        clearInvocations(feishuStrategy, publishService, turnService);
-        ingressService.handleInbound(ChannelInboundMessageDTO.builder()
-                .channelType(ChannelTypeEnum.FEISHU)
-                .appId("cli_fs_1")
-                .chatScope(ChannelChatScopeEnum.DM)
-                .eventId("evt_hash_pub_2")
-                .messageId("om_hp2")
-                .externalChatId("oc_dm1")
-                .externalUserId("ou_alice")
-                .textContent("#2 发布")
-                .build());
-        verify(publishService).publish(new SiteVersionParam(18L, 92L, null));
-        verifyNoInteractions(turnService);
-
-        // 5. CLARIFY 携带 clarifyAction=PUBLISH_WEB_APP 时，回复 "#2" 直接触发发布而非续改
-        clearInvocations(feishuStrategy, publishService, turnService, channelRouter);
-        ChannelTaskPO t4 = taskPo(4, AgentModeEnum.TASK, 604L, "另一个站点", ChannelTaskStatusEnum.PREVIEW, 13L);
-        when(channelTaskManager.listRecentActiveTasks(any(), anyInt())).thenReturn(List.of(t4, t2));
-        doReturn(ChannelRouteDecision.clarify(List.of(2, 4), "请问你想发布哪一个网页？", ChannelRouteActionEnum.PUBLISH_WEB_APP))
-                .when(channelRouter).route(argThat(p -> "把站弄上去".equals(p.getRawText()) && p.isAllowLlmRouter()));
-
-        ingressService.handleInbound(ChannelInboundMessageDTO.builder()
-                .channelType(ChannelTypeEnum.FEISHU)
-                .appId("cli_fs_1")
-                .chatScope(ChannelChatScopeEnum.DM)
-                .eventId("evt_cl_pub_ask")
-                .messageId("om_clp1")
-                .externalChatId("oc_dm1")
-                .externalUserId("ou_alice")
-                .textContent("把站弄上去")
-                .build());
-
-        clearInvocations(publishService, turnService);
-        ingressService.handleInbound(ChannelInboundMessageDTO.builder()
-                .channelType(ChannelTypeEnum.FEISHU)
-                .appId("cli_fs_1")
-                .chatScope(ChannelChatScopeEnum.DM)
-                .eventId("evt_cl_pub_ans")
-                .messageId("om_clp2")
-                .externalChatId("oc_dm1")
-                .externalUserId("ou_alice")
-                .textContent("#2")
-                .build());
-        verify(publishService).publish(new SiteVersionParam(18L, 92L, null));
-        verifyNoInteractions(turnService);
     }
 
     @Test
@@ -930,7 +855,7 @@ class ChannelIngressServiceImplTest {
                 .build());
 
         verify(feishuStrategy).sendTextReply(argThat(r ->
-                r.getText().contains("#2") && r.getText().contains("/publish #2")));
+                r.getText().contains("#2") && r.getText().contains("修改或追加需求")));
         verifyNoInteractions(turnService, modelFactory);
     }
 
@@ -1217,7 +1142,7 @@ class ChannelIngressServiceImplTest {
         verify(feishuStrategy).sendTextReply(argThat(r -> r.getText().contains("/bind")));
         verifyNoInteractions(turnService);
 
-        // 2. 群聊已绑定成员发 /task → 在 groupBotUserId 下构建分支，终态引导 /publish 且不下发 /c/{convId}
+        // 2. 群聊已绑定成员发 /task → 在 groupBotUserId 下构建分支，终态自动发布并回传公开链接，不下发 /c/{convId}
         clearInvocations(feishuStrategy);
         ChannelUserIdentityPO grpBound = new ChannelUserIdentityPO();
         grpBound.setUserId(18L);
@@ -1225,6 +1150,8 @@ class ChannelIngressServiceImplTest {
 
         ConversationDTO grpWebConv = groupConv(807L, AgentModeEnum.TASK, "group:feishu:oc_grp1");
         when(conversationService.createChannelConversation(any())).thenReturn(grpWebConv);
+        when(publishService.publish(new SiteVersionParam(GROUP_BOT_USER_ID, 77L, null)))
+                .thenReturn(new PublishResultVO(77L, 1, "/sites/900/77/"));
 
         ingressService.handleInbound(ChannelInboundMessageDTO.builder()
                 .channelType(ChannelTypeEnum.FEISHU)
@@ -1252,39 +1179,10 @@ class ChannelIngressServiceImplTest {
         ArgumentCaptor<ChannelOutboundReplyDTO> grpReplies = ArgumentCaptor.forClass(ChannelOutboundReplyDTO.class);
         verify(feishuStrategy, times(2)).sendTextReply(grpReplies.capture());
         String grpDoneReply = grpReplies.getAllValues().get(1).getText();
-        assertTrue(grpDoneReply.contains("/publish"));
+        assertTrue(grpDoneReply.contains("https://www.epsilon.beauty/sites/900/77/"));
         assertFalse(grpDoneReply.contains("/c/807"), "群聊建站不应下发会 403 的 /c/{convId}");
 
-        // 3. 群聊已绑定成员发 /publish → 查任务账本中最新的可发布 TASK 任务并发布
-        clearInvocations(feishuStrategy);
-        ChannelTaskPO grpWebTask = taskPo(1, AgentModeEnum.TASK, 807L, "做一个咖啡店官网", ChannelTaskStatusEnum.PREVIEW, 0L);
-        when(channelTaskManager.listRecentActiveTasks(any(), anyInt())).thenReturn(List.of(grpWebTask));
-        when(conversationService.findOwnedConversation(GROUP_BOT_USER_ID, 807L)).thenReturn(grpWebConv);
-        SiteDTO grpSite = new SiteDTO();
-        grpSite.setId(77L);
-        grpSite.setUserId(GROUP_BOT_USER_ID);
-        grpSite.setPreviewVersion(1);
-        when(siteService.findByConversationId(807L)).thenReturn(grpSite);
-        when(publishService.publish(new SiteVersionParam(GROUP_BOT_USER_ID, 77L, null)))
-                .thenReturn(new PublishResultVO(77L, 1, "/sites/900/77/"));
-
-        ingressService.handleInbound(ChannelInboundMessageDTO.builder()
-                .channelType(ChannelTypeEnum.FEISHU)
-                .appId("cli_fs_1")
-                .chatScope(ChannelChatScopeEnum.GROUP)
-                .eventId("evt_gw_pub")
-                .messageId("om_gw2")
-                .externalChatId("oc_grp1")
-                .externalGroupId("oc_grp1")
-                .externalUserId("ou_alice")
-                .textContent("/publish")
-                .build());
-
-        verify(feishuStrategy).sendTextReply(argThat(r ->
-                r.getText().contains("https://www.epsilon.beauty/sites/900/77/")
-                        && !r.getText().contains("/c/807")));
-
-        // 4. DM 已绑定用户 /task 构建 + /publish #1 → 下发公开链接与 /c/808 工作台链接
+        // 3. DM 已绑定用户 /task 构建 → 终态自动发布，同时下发公开链接与 /c/808 工作台链接
         clearInvocations(feishuStrategy, turnService);
         ChannelUserIdentityPO dmIdentity = new ChannelUserIdentityPO();
         dmIdentity.setUserId(18L);
@@ -1294,6 +1192,8 @@ class ChannelIngressServiceImplTest {
 
         ConversationDTO dmWebConv = dmConv(808L, 18L, AgentModeEnum.TASK);
         when(conversationService.createChannelConversation(any())).thenReturn(dmWebConv);
+        when(publishService.publish(new SiteVersionParam(18L, 99L, null)))
+                .thenReturn(new PublishResultVO(99L, 1, "/sites/18/99/"));
 
         ingressService.handleInbound(ChannelInboundMessageDTO.builder()
                 .channelType(ChannelTypeEnum.FEISHU)
@@ -1318,37 +1218,9 @@ class ChannelIngressServiceImplTest {
         ArgumentCaptor<ChannelOutboundReplyDTO> replies = ArgumentCaptor.forClass(ChannelOutboundReplyDTO.class);
         verify(feishuStrategy, times(2)).sendTextReply(replies.capture());
         String finalReply = replies.getAllValues().get(1).getText();
+        assertTrue(finalReply.contains("https://www.epsilon.beauty/sites/18/99/"));
         assertTrue(finalReply.contains("https://www.epsilon.beauty/c/808"));
         assertTrue(finalReply.contains("v1"));
-        assertTrue(finalReply.contains("/publish"));
-
-        clearInvocations(feishuStrategy);
-        ChannelTaskPO dmWebTask = taskPo(1, AgentModeEnum.TASK, 808L, "做一个咖啡店官网", ChannelTaskStatusEnum.PREVIEW, 0L);
-        when(channelTaskManager.listRecentActiveTasks(any(), anyInt())).thenReturn(List.of(dmWebTask));
-        when(conversationService.findOwnedConversation(18L, 808L)).thenReturn(dmWebConv);
-        SiteDTO dmSite = new SiteDTO();
-        dmSite.setId(99L);
-        dmSite.setUserId(18L);
-        dmSite.setPreviewVersion(1);
-        when(siteService.findByConversationId(808L)).thenReturn(dmSite);
-        when(publishService.publish(new SiteVersionParam(18L, 99L, null)))
-                .thenReturn(new PublishResultVO(99L, 1, "/sites/18/99/"));
-
-        ingressService.handleInbound(ChannelInboundMessageDTO.builder()
-                .channelType(ChannelTypeEnum.FEISHU)
-                .appId("cli_fs_1")
-                .chatScope(ChannelChatScopeEnum.DM)
-                .eventId("evt_dw_pub")
-                .messageId("om_dw2")
-                .externalChatId("oc_dm1")
-                .externalGroupId("")
-                .externalUserId("ou_alice")
-                .textContent("/publish #1")
-                .build());
-
-        verify(feishuStrategy).sendTextReply(argThat(r ->
-                r.getText().contains("https://www.epsilon.beauty/sites/18/99/")
-                        && r.getText().contains("https://www.epsilon.beauty/c/808")));
     }
 
     @Test

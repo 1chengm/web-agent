@@ -6,6 +6,7 @@ import com.mcc.webagent.common.enums.ChannelTaskStatusEnum;
 import com.mcc.webagent.common.enums.TurnStatusEnum;
 import com.mcc.webagent.manager.ChannelTaskManager;
 import com.mcc.webagent.model.param.ChannelTaskUpdateParam;
+import com.mcc.webagent.strategy.channel.ChannelAdapterExecutor;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -26,35 +27,36 @@ public class ChannelDeliveryExecutor {
 
     private final List<ChannelDeliveryStrategy> strategyList;
     private final ChannelTaskManager channelTaskManager;
+    private final ChannelAdapterExecutor adapterExecutor;
 
     private volatile Map<AgentModeEnum, ChannelDeliveryStrategy> strategyIndex;
 
     public void deliver(ChannelDeliveryContext ctx) {
-        if (ctx == null || ctx.result() == null) {
+        if (ctx == null || ctx.getResult() == null) {
             return;
         }
-        if (ctx.result().finalStatus() == TurnStatusEnum.ERROR) {
-            channelTaskManager.recordMilestone(ctx.task(), ChannelTaskUpdateParam.builder()
-                    .conversationId(ctx.result().conversationId())
+        if (ctx.getResult().finalStatus() == TurnStatusEnum.ERROR) {
+            channelTaskManager.recordMilestone(ctx.getTask(), ChannelTaskUpdateParam.builder()
+                    .conversationId(ctx.getResult().conversationId())
                     .status(ChannelTaskStatusEnum.FAILED.getCode())
                     .latestSummary("任务执行异常")
                     .eventType(ChannelTaskEventTypeEnum.FAILED)
                     .build());
-            ctx.replyText("处理请求时出现异常，请稍后重试。");
+            adapterExecutor.replyText(ctx.getInbound(), "处理请求时出现异常，请稍后重试。");
             return;
         }
-        if (ctx.result().finalStatus() == TurnStatusEnum.STOPPED) {
-            channelTaskManager.recordMilestone(ctx.task(), ChannelTaskUpdateParam.builder()
-                    .conversationId(ctx.result().conversationId())
+        if (ctx.getResult().finalStatus() == TurnStatusEnum.STOPPED) {
+            channelTaskManager.recordMilestone(ctx.getTask(), ChannelTaskUpdateParam.builder()
+                    .conversationId(ctx.getResult().conversationId())
                     .status(ChannelTaskStatusEnum.STOPPED.getCode())
                     .latestSummary("任务已停止")
                     .eventType(ChannelTaskEventTypeEnum.STOPPED)
                     .build());
-            ctx.replyText("当前任务已停止。");
+            adapterExecutor.replyText(ctx.getInbound(), "当前任务已停止。");
             return;
         }
 
-        AgentModeEnum mode = ctx.result().mode() != null ? ctx.result().mode() : AgentModeEnum.CHAT;
+        AgentModeEnum mode = ctx.getResult().mode() != null ? ctx.getResult().mode() : AgentModeEnum.CHAT;
         Map<AgentModeEnum, ChannelDeliveryStrategy> index = getStrategyIndex();
         ChannelDeliveryStrategy strategy = index.getOrDefault(mode, index.get(AgentModeEnum.CHAT));
         if (strategy != null) {

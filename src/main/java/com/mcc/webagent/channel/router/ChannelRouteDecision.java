@@ -10,10 +10,10 @@ import java.util.List;
  *
  * @param action            路由动作枚举（非空，缺省 {@link ChannelRouteActionEnum#DIRECT_CHAT}）
  * @param argument          提取后的指令参数或正文内容（非空，缺省空串）
- * @param targetTaskSeq     命中的目标任务短编号（{@code CONTINUE_TASK} / {@code PUBLISH_WEB_APP} 时可选）
+ * @param targetTaskSeq     命中的目标任务短编号（{@code CONTINUE_TASK} / {@code STOP_TASK} 时可选）
  * @param clarifyCandidates 歧义候选任务编号列表（{@code CLARIFY} 时至少 2 项）
  * @param clarifyQuestion   歧义反问文案（可选）
- * @param clarifyAction     歧义确认后待执行的原动作（{@code CONTINUE_TASK} / {@code PUBLISH_WEB_APP} / {@code STOP_TASK}，仅 {@code CLARIFY} 有效）
+ * @param clarifyAction     歧义确认后待执行的原动作（{@code CONTINUE_TASK} / {@code STOP_TASK}，仅 {@code CLARIFY} 有效）
  * @author web-agent
  * @since 2026-12-06
  */
@@ -30,9 +30,8 @@ public record ChannelRouteDecision(
         argument = argument != null ? argument : "";
         clarifyCandidates = clarifyCandidates != null ? List.copyOf(clarifyCandidates) : Collections.emptyList();
         if (action == ChannelRouteActionEnum.CLARIFY) {
-            clarifyAction = (clarifyAction == ChannelRouteActionEnum.PUBLISH_WEB_APP
-                    || clarifyAction == ChannelRouteActionEnum.STOP_TASK)
-                    ? clarifyAction
+            clarifyAction = clarifyAction == ChannelRouteActionEnum.STOP_TASK
+                    ? ChannelRouteActionEnum.STOP_TASK
                     : ChannelRouteActionEnum.CONTINUE_TASK;
         }
     }
@@ -48,11 +47,6 @@ public record ChannelRouteDecision(
     public static ChannelRouteDecision continueTask(Integer targetTaskSeq, String argument) {
         return new ChannelRouteDecision(
                 ChannelRouteActionEnum.CONTINUE_TASK, argument, targetTaskSeq, Collections.emptyList(), null, null);
-    }
-
-    public static ChannelRouteDecision publishWebApp(Integer targetTaskSeq, String argument) {
-        return new ChannelRouteDecision(
-                ChannelRouteActionEnum.PUBLISH_WEB_APP, argument, targetTaskSeq, Collections.emptyList(), null, null);
     }
 
     public static ChannelRouteDecision stopTask(Integer targetTaskSeq, String argument) {

@@ -12,8 +12,13 @@ import com.mcc.webagent.model.dto.ArtifactDownloadDTO;
 import com.mcc.webagent.model.dto.ChannelOutboundReplyDTO;
 import com.mcc.webagent.model.param.ChannelFileReplyParam;
 import com.mcc.webagent.model.param.ChannelTaskUpdateParam;
+import com.mcc.webagent.model.param.SiteVersionParam;
 import com.mcc.webagent.model.po.ChannelTaskPO;
+import com.mcc.webagent.model.vo.PublishResultVO;
 import com.mcc.webagent.service.ArtifactService;
+import com.mcc.webagent.service.PublishService;
+import com.mcc.webagent.strategy.channel.ChannelAdapterExecutor;
+import com.mcc.webagent.strategy.channel.ChannelAdapterStrategy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -27,7 +32,7 @@ import java.util.List;
  * 通用 Task 工作模式（{@code TASK}）IM 终态多产物交付策略：
  * 单轮内同时支持两种产物交付：
  * <ol>
- *   <li>Vue 网页应用预览版（{@code builtSiteVersionInTurn != null}）：按 DM/群聊安全边界下发预览提示 + {@code /publish} 指引，记录 {@code PREVIEW_READY}；</li>
+ *   <li>Vue 网页应用（{@code builtSiteVersionInTurn != null}）：自动一步发布为免登公开版本并回传访问链接，记录 {@code PUBLISHED}；</li>
  *   <li>工作区交付文件（{@code publishedWorkspaceFilesInTurn} 非空）：支持飞书直传文件或 QQ 公网 HMAC 签名 URL 上传，并附带免登签名下载直链，记录 {@code FILES_READY}。</li>
  * </ol>
  *
@@ -42,7 +47,9 @@ public class TaskDeliveryStrategy implements ChannelDeliveryStrategy {
     private final WebAgentProperties properties;
     private final JwtUtils jwtUtils;
     private final ArtifactService artifactService;
+    private final PublishService publishService;
     private final ChannelTaskManager channelTaskManager;
+    private final ChannelAdapterExecutor adapterExecutor;
 
     @Override
     public AgentModeEnum mode() {
@@ -51,18 +58,18 @@ public class TaskDeliveryStrategy implements ChannelDeliveryStrategy {
 
     @Override
     public void deliver(ChannelDeliveryContext ctx) {
-        TurnCompletionResult result = ctx.result();
-        ChannelTaskPO task = ctx.task();
+        TurnCompletionResult result = ctx.getResult();
+        ChannelTaskPO task = ctx.getTask();
         boolean hasWebApp = result.builtSiteVersionInTurn() != null;
         List<TurnCompletionResult.PublishedWorkspaceFile> files = result.publishedWorkspaceFilesInTurn();
         boolean hasFiles = files != null && !files.isEmpty();
 
         String baseText = StringUtils.hasText(result.assistantText())
                 ? result.assistantText()
-                : (hasWebApp ? "网页应用预览版已构建完成。" : (hasFiles ? "任务文件已生成。" : "任务已处理完成。"));
+                : (hasWebApp ? "网页应用已构建完成。" : (hasFiles ? "任务文件已生成。" : "任务已处理完成。"));
 
         if (!hasWebApp && !hasFiles) {
-            ctx.replyText(baseText);
+            adapterExecutor.replyText(ctx.getInbound(), baseText);
             return;
         }
 
@@ -94,29 +101,43 @@ public class TaskDeliveryStrategy implements ChannelDeliveryStrategy {
             }
             replyBuf.append("\n\n").append(seqTag).append("已生成 ").append(files.size()).append(" 个文件：\n")
                     .append(String.join("\n", fileLinkLines));
-            if (!ctx.group() && result.conversationId() != null) {
+            if (!ctx.isGroup() && result.conversationId() != null) {
                 replyBuf.append("\n工作台在线预览：").append(publicBaseUrl).append("/c/").append(result.conversationId());
             }
         }
 
+        String publishedUrl = null;
+        Integer publishedVersion = result.builtSiteVersionInTurn();
         if (hasWebApp) {
-            int ver = result.builtSiteVersionInTurn();
-            String publishHint = (task != null && task.getTaskSeq() != null)
-                    ? ("/publish #" + task.getTaskSeq() + "（或直接回复 /publish）")
-                    : "/publish";
-            if (ctx.group()) {
-                replyBuf.append("\n\n").append(seqTag).append("网页应用预览版本 v").append(ver)
-                        .append(" 已就绪（尚未发布）。\n已绑定成员回复 ").append(publishHint)
-                        .append(" 即可一键发布获取全群免登访问链接！");
+            Long ownerUserId = task != null ? task.getOwnerUserId() : null;
+            if (ownerUserId != null && result.builtSiteIdInTurn() != null) {
+                try {
+                    PublishResultVO published = publishService.publish(
+                            new SiteVersionParam(ownerUserId, result.builtSiteIdInTurn(), null));
+                    publishedUrl = toAbsolutePublicUrl(publicBaseUrl, published.getPublishUrl());
+                    if (published.getCurrentVersion() != null) {
+                        publishedVersion = published.getCurrentVersion();
+                    }
+                } catch (Exception e) {
+                    log.warn("IM 网页应用自动发布失败（已降级仅回传构建结果）：siteId={}, error={}",
+                            result.builtSiteIdInTurn(), e.getMessage());
+                }
+            }
+            if (StringUtils.hasText(publishedUrl)) {
+                replyBuf.append("\n\n").append(seqTag).append("网页应用 v").append(publishedVersion)
+                        .append(" 已自动发布！\n公开访问链接：").append(publishedUrl);
+                if (!ctx.isGroup() && result.conversationId() != null) {
+                    replyBuf.append("\n工作台管理与编辑：").append(publicBaseUrl).append("/c/").append(result.conversationId());
+                }
             } else {
-                String workbenchUrl = publicBaseUrl + "/c/" + result.conversationId();
-                replyBuf.append("\n\n").append(seqTag).append("网页应用预览版本 v").append(ver)
-                        .append(" 已就绪（尚未发布）。\n直接回复 ").append(publishHint)
-                        .append(" 即可一键发布获取免登公开链接；\n工作台预览与编辑：").append(workbenchUrl);
+                replyBuf.append("\n\n").append(seqTag).append("网页应用 v").append(publishedVersion).append(" 已构建完成。");
+                if (!ctx.isGroup() && result.conversationId() != null) {
+                    replyBuf.append("\n工作台查看与发布：").append(publicBaseUrl).append("/c/").append(result.conversationId());
+                }
             }
         }
 
-        ctx.replyText(replyBuf.toString());
+        adapterExecutor.replyText(ctx.getInbound(), replyBuf.toString());
 
         String briefHighlight = extractCompactSnippet(baseText, 64);
         if (hasFiles) {
@@ -124,7 +145,8 @@ public class TaskDeliveryStrategy implements ChannelDeliveryStrategy {
                     + files.stream().map(f -> StringUtils.hasText(f.filename()) ? f.filename() : String.valueOf(f.artifactId()))
                     .limit(3).reduce((a, b) -> a + "、" + b).orElse("")
                     + "）";
-            ChannelTaskStatusEnum nextStatus = hasWebApp ? ChannelTaskStatusEnum.PREVIEW : ChannelTaskStatusEnum.READY;
+            ChannelTaskStatusEnum nextStatus = hasWebApp && StringUtils.hasText(publishedUrl)
+                    ? ChannelTaskStatusEnum.PUBLISHED : ChannelTaskStatusEnum.READY;
             channelTaskManager.recordMilestone(task, ChannelTaskUpdateParam.builder()
                     .conversationId(result.conversationId())
                     .status(nextStatus.getCode())
@@ -134,20 +156,21 @@ public class TaskDeliveryStrategy implements ChannelDeliveryStrategy {
                     .build());
         }
         if (hasWebApp) {
-            int ver = result.builtSiteVersionInTurn();
-            String summary = StringUtils.hasText(briefHighlight)
-                    ? ("预览版 v" + ver + " 已就绪（尚未发布）：" + briefHighlight)
-                    : ("预览版 v" + ver + " 已就绪（尚未发布）");
+            boolean autoPublished = StringUtils.hasText(publishedUrl);
+            String summary = autoPublished
+                    ? ("网页应用 v" + publishedVersion + " 已发布" + (StringUtils.hasText(briefHighlight) ? "：" + briefHighlight : ""))
+                    : ("网页应用 v" + publishedVersion + " 已就绪" + (StringUtils.hasText(briefHighlight) ? "：" + briefHighlight : ""));
             channelTaskManager.recordMilestone(task, ChannelTaskUpdateParam.builder()
                     .conversationId(result.conversationId())
-                    .status(ChannelTaskStatusEnum.PREVIEW.getCode())
+                    .status(autoPublished ? ChannelTaskStatusEnum.PUBLISHED.getCode() : ChannelTaskStatusEnum.READY.getCode())
                     .latestSummary(summary)
-                    .eventType(ChannelTaskEventTypeEnum.PREVIEW_READY)
+                    .publicUrl(publishedUrl)
+                    .eventType(autoPublished ? ChannelTaskEventTypeEnum.PUBLISHED : ChannelTaskEventTypeEnum.PREVIEW_READY)
                     .build());
         }
 
         log.info("IM Task 多产物交付完成：channel={}, convId={}, taskSeq={}, webVersion={}, fileCount={}",
-                ctx.inbound().getChannelType().getCode(), result.conversationId(),
+                ctx.getInbound().getChannelType().getCode(), result.conversationId(),
                 task != null ? task.getTaskSeq() : null,
                 result.builtSiteVersionInTurn(),
                 files != null ? files.size() : 0);
@@ -158,7 +181,11 @@ public class TaskDeliveryStrategy implements ChannelDeliveryStrategy {
             TurnCompletionResult.PublishedWorkspaceFile file,
             String filename,
             String signedUrl) {
-        boolean prefersUrl = ctx.adapter().prefersPublicFileUrl(signedUrl);
+        ChannelAdapterStrategy adapter = adapterExecutor.findStrategy(ctx.getInbound().getChannelType()).orElse(null);
+        if (adapter == null) {
+            return;
+        }
+        boolean prefersUrl = adapter.prefersPublicFileUrl(signedUrl);
         byte[] fileBytes = null;
         String contentType = StringUtils.hasText(file.contentType()) ? file.contentType() : "application/octet-stream";
 
@@ -186,8 +213,8 @@ public class TaskDeliveryStrategy implements ChannelDeliveryStrategy {
             return;
         }
         try {
-            ctx.adapter().sendFileReply(ChannelFileReplyParam.builder()
-                    .reply(ChannelOutboundReplyDTO.fromInbound(ctx.inbound(), ""))
+            adapter.sendFileReply(ChannelFileReplyParam.builder()
+                    .reply(ChannelOutboundReplyDTO.fromInbound(ctx.getInbound(), ""))
                     .filename(filename)
                     .fileBytes(fileBytes)
                     .publicSignedUrl(signedUrl)
@@ -195,8 +222,19 @@ public class TaskDeliveryStrategy implements ChannelDeliveryStrategy {
                     .build());
         } catch (Exception e) {
             log.warn("IM 渠道直传工作区文件失败（已附带签名下载直链）：channel={}, artifactId={}, filename={}, error={}",
-                    ctx.inbound().getChannelType().getCode(), file.artifactId(), filename, e.getMessage());
+                    ctx.getInbound().getChannelType().getCode(), file.artifactId(), filename, e.getMessage());
         }
+    }
+
+    private static String toAbsolutePublicUrl(String baseUrl, String pathOrUrl) {
+        if (!StringUtils.hasText(pathOrUrl)) {
+            return baseUrl;
+        }
+        String trimmed = pathOrUrl.trim();
+        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+            return trimmed;
+        }
+        return baseUrl + (trimmed.startsWith("/") ? trimmed : "/" + trimmed);
     }
 
     private static String extractCompactSnippet(String rawText, int maxLen) {

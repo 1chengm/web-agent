@@ -89,7 +89,7 @@ class ChatModeHandlerTest {
         assertThat(webSpecCaptor.getValue().contextCustomizer()).isNull();
 
         assertThat(AgentPromptConstant.CHAT_IM_DM_SYSTEM_PROMPT).contains("/stop", "<recent_channel_tasks>", "<recent_channel_activity>", "inspect_channel_task");
-        assertThat(AgentPromptConstant.CHAT_GROUP_SYSTEM_PROMPT).contains("/stop", "/publish", "<recent_channel_tasks>", "<recent_channel_activity>", "inspect_channel_task");
+        assertThat(AgentPromptConstant.CHAT_GROUP_SYSTEM_PROMPT).contains("/stop", "<recent_channel_tasks>", "<recent_channel_activity>", "inspect_channel_task");
         assertThat(AgentPromptConstant.PPT_SYSTEM_PROMPT).contains("editorial", "corporate", "dark", "minimal", "兜底");
     }
 
