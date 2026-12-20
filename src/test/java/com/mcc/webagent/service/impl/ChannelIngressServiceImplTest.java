@@ -251,7 +251,7 @@ class ChannelIngressServiceImplTest {
                 turnService,
                 turnPersistenceManager,
                 cacheService,
-                artifactService);
+                new com.mcc.webagent.manager.ChannelAttachmentManager(artifactService));
     }
 
     // ==================== SuperAgent 双轨与单一真相源核心测试 ====================
@@ -2007,5 +2007,115 @@ class ChannelIngressServiceImplTest {
         verify(feishuStrategy).sendTextReply(argThat(r -> r.getText().contains("/bind")));
         verify(feishuStrategy, never()).downloadInboundAttachment(any());
         verifyNoInteractions(turnService, artifactService);
+    }
+
+    @Test
+    void dmTextlessPdfStagesInPendingInboxAndNextInstructionConsumesIt() {
+        ChannelUserIdentityPO dmIdentity = new ChannelUserIdentityPO();
+        dmIdentity.setUserId(18L);
+        when(channelBindingManager.findActiveIdentity(any())).thenReturn(dmIdentity);
+        when(channelBindingManager.findChatBinding(any())).thenReturn(null);
+
+        byte[] pdfBytes = "%PDF-1.4\nhello".getBytes(StandardCharsets.UTF_8);
+        when(feishuStrategy.downloadInboundAttachment(any())).thenReturn(pdfBytes);
+        when(artifactService.uploadAttachmentBytes(eq(18L), isNull(), eq("annual.pdf"), isNull(), eq(pdfBytes)))
+                .thenReturn(new ArtifactUploadVO(902L, "annual.pdf", "application/pdf", (long) pdfBytes.length, "ready"));
+
+        ChannelInboundAttachmentDTO pdfAtt = ChannelInboundAttachmentDTO.builder()
+                .filename("annual.pdf")
+                .resourceLocator("file_key_pdf")
+                .resourceType("file")
+                .sourceMessageId("om_pdf_1")
+                .build();
+
+        // 1. 仅发送 PDF（无文字）→ 归档并暂存，提示用户输入需求，不盲目启动任务
+        ingressService.handleInbound(ChannelInboundMessageDTO.builder()
+                .channelType(ChannelTypeEnum.FEISHU)
+                .appId("cli_fs_1")
+                .chatScope(ChannelChatScopeEnum.DM)
+                .eventId("evt_dm_pdf_stage")
+                .messageId("om_pdf_1")
+                .externalChatId("oc_dm_stage")
+                .externalUserId("ou_stage")
+                .textContent("")
+                .attachments(List.of(pdfAtt))
+                .messageRefKey("om_pdf_1")
+                .build());
+
+        verify(feishuStrategy).sendTextReply(argThat(r -> r.getText().contains("annual.pdf") && r.getText().contains("暂存")));
+        verifyNoInteractions(turnService);
+
+        // 2. 下一条发送 /ppt 主题 → 自动取出暂存的 annual.pdf 作为参考文档
+        ConversationDTO pptConv = dmConv(921L, 18L, AgentModeEnum.PPT);
+        when(conversationService.createChannelConversation(any())).thenReturn(pptConv);
+
+        ingressService.handleInbound(ChannelInboundMessageDTO.builder()
+                .channelType(ChannelTypeEnum.FEISHU)
+                .appId("cli_fs_1")
+                .chatScope(ChannelChatScopeEnum.DM)
+                .eventId("evt_dm_pdf_consume")
+                .messageId("om_txt_2")
+                .externalChatId("oc_dm_stage")
+                .externalUserId("ou_stage")
+                .textContent("/ppt 基于年报做 8 页汇报")
+                .build());
+
+        ArgumentCaptor<InternalSubmitTurnParam> captor = ArgumentCaptor.forClass(InternalSubmitTurnParam.class);
+        verify(turnService).submitInternalTurn(captor.capture());
+        assertEquals(List.of(902L), captor.getValue().getAttachmentIds());
+        assertEquals(921L, captor.getValue().getConversationId());
+    }
+
+    @Test
+    void groupQuotedParentPdfFetchesAttachmentOnDemandAndPassesToTaskTurn() {
+        ChannelUserIdentityPO grpIdentity = new ChannelUserIdentityPO();
+        grpIdentity.setUserId(18L);
+        when(channelBindingManager.findActiveIdentityForGroup(any())).thenReturn(grpIdentity);
+        when(channelBindingManager.findChatBinding(any())).thenReturn(null);
+
+        byte[] pdfBytes = "%PDF-1.4\ncontract".getBytes(StandardCharsets.UTF_8);
+        ChannelInboundAttachmentDTO quotedPdf = ChannelInboundAttachmentDTO.builder()
+                .filename("contract.pdf")
+                .resourceLocator("file_key_parent")
+                .resourceType("file")
+                .sourceMessageId("om_parent_pdf")
+                .build();
+        when(feishuStrategy.fetchQuotedAttachments("om_parent_pdf")).thenReturn(List.of(quotedPdf));
+        when(feishuStrategy.downloadInboundAttachment(any())).thenReturn(pdfBytes);
+        when(artifactService.uploadAttachmentBytes(eq(GROUP_BOT_USER_ID), isNull(), eq("contract.pdf"), isNull(), eq(pdfBytes)))
+                .thenReturn(new ArtifactUploadVO(903L, "contract.pdf", "application/pdf", (long) pdfBytes.length, "ready"));
+
+        ConversationDTO taskConv = groupConv(922L, AgentModeEnum.TASK, "group:feishu:oc_grp_q");
+        when(conversationService.createChannelConversation(any())).thenReturn(taskConv);
+
+        ingressService.handleInbound(ChannelInboundMessageDTO.builder()
+                .channelType(ChannelTypeEnum.FEISHU)
+                .appId("cli_fs_1")
+                .chatScope(ChannelChatScopeEnum.GROUP)
+                .eventId("evt_grp_quote_pdf")
+                .messageId("om_reply_1")
+                .externalChatId("oc_grp_q")
+                .externalGroupId("oc_grp_q")
+                .externalUserId("ou_alice")
+                .textContent("/task 总结这份合同的风险点")
+                .quotedMessageRefKey("om_parent_pdf")
+                .build());
+
+        verify(feishuStrategy).fetchQuotedAttachments("om_parent_pdf");
+        ArgumentCaptor<InternalSubmitTurnParam> captor = ArgumentCaptor.forClass(InternalSubmitTurnParam.class);
+        verify(turnService).submitInternalTurn(captor.capture());
+        assertEquals(List.of(903L), captor.getValue().getAttachmentIds());
+    }
+
+    @Test
+    void feishuPostRichTextExtractsAttachmentsWithSourceMessageId() {
+        String postJson = """
+                {"zh_cn":{"title":"周报","content":[[{"tag":"text","text":"请看截图"},{"tag":"img","image_key":"img_v3_12345678"}]]}}
+                """;
+        List<ChannelInboundAttachmentDTO> postImgs = com.mcc.webagent.rpc.http.FeishuBotHttpClient
+                .parseAttachments("post", postJson, "om_post_1");
+        assertEquals(1, postImgs.size());
+        assertEquals("img_v3_12345678", postImgs.get(0).getResourceLocator());
+        assertEquals("om_post_1", postImgs.get(0).getSourceMessageId());
     }
 }

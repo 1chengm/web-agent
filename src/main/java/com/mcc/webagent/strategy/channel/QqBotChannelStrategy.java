@@ -46,10 +46,13 @@ public class QqBotChannelStrategy implements ChannelAdapterStrategy {
     @Override
     public void sendFileReply(ChannelFileReplyParam param) {
         ChannelOutboundReplyDTO reply = param.getReply();
+        if (reply == null) {
+            return;
+        }
         qqBotHttpClient.uploadAndSendFile(QqUploadMediaParam.builder()
-                .chatScope(reply != null ? reply.getChatScope() : null)
-                .targetId(reply != null ? reply.getExternalChatId() : null)
-                .msgId(reply != null ? reply.getReplyToMessageId() : null)
+                .chatScope(reply.getChatScope())
+                .targetId(reply.getExternalChatId())
+                .msgId(reply.getReplyToMessageId())
                 .filename(param.getFilename())
                 .fileBytes(param.getFileBytes())
                 .publicSignedUrl(param.getPublicSignedUrl())

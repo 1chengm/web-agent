@@ -69,6 +69,21 @@ public final class ExpiringCache<V> {
         return inserted.get();
     }
 
+    public V get(String key) {
+        if (key == null) {
+            return null;
+        }
+        Entry<V> entry = entries.get(key);
+        if (entry == null) {
+            return null;
+        }
+        if (entry.isExpired(clock.getAsLong())) {
+            entries.remove(key, entry);
+            return null;
+        }
+        return entry.value();
+    }
+
     public V remove(String key) {
         if (key == null) {
             return null;

@@ -108,6 +108,20 @@ public final class JsonUtils {
         }
     }
 
+    /**
+     * 容错解析 JSON 为 {@link JsonNode}；空串或非法 JSON 返回 {@code null}，避免调用方重复判空与 try/catch。
+     */
+    public static JsonNode readTreeOrNull(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            return MAPPER.readTree(json);
+        } catch (JsonProcessingException e) {
+            return null;
+        }
+    }
+
     public static <T> T convertValue(Object fromValue, Class<T> targetType) {
         return MAPPER.convertValue(fromValue, targetType);
     }

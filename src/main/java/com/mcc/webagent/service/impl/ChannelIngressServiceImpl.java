@@ -16,19 +16,17 @@ import com.mcc.webagent.common.enums.ChannelTaskEventTypeEnum;
 import com.mcc.webagent.common.enums.ChannelTaskStatusEnum;
 import com.mcc.webagent.common.enums.ChannelTypeEnum;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
-import com.mcc.webagent.common.enums.FileSceneEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.common.util.ExpiringCache;
 import com.mcc.webagent.config.WebAgentProperties;
+import com.mcc.webagent.manager.ChannelAttachmentManager;
 import com.mcc.webagent.manager.ChannelBindingManager;
 import com.mcc.webagent.manager.ChannelTaskManager;
 import com.mcc.webagent.manager.TurnPersistenceManager;
 import com.mcc.webagent.manager.UserAccountManager;
 import com.mcc.webagent.model.dto.ChannelBindConsumeResultDTO;
-import com.mcc.webagent.model.dto.ChannelInboundAttachmentDTO;
 import com.mcc.webagent.model.dto.ChannelInboundMessageDTO;
 import com.mcc.webagent.model.dto.ConversationDTO;
-import com.mcc.webagent.model.param.ChannelAttachmentDownloadParam;
 import com.mcc.webagent.model.param.ChannelBindByCodeParam;
 import com.mcc.webagent.model.param.ChannelChatBindingParam;
 import com.mcc.webagent.model.param.ChannelIdentityQueryParam;
@@ -45,8 +43,6 @@ import com.mcc.webagent.model.po.ChannelTaskPO;
 import com.mcc.webagent.model.po.ChannelUserIdentityPO;
 import com.mcc.webagent.model.po.ChatMessagePO;
 import com.mcc.webagent.model.po.UserPO;
-import com.mcc.webagent.model.vo.ArtifactUploadVO;
-import com.mcc.webagent.service.ArtifactService;
 import com.mcc.webagent.service.ChannelBindService;
 import com.mcc.webagent.cache.CacheService;
 import com.mcc.webagent.service.ChannelIngressService;
@@ -124,7 +120,7 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
     private final TurnService turnService;
     private final TurnPersistenceManager turnPersistenceManager;
     private final CacheService cacheService;
-    private final ArtifactService artifactService;
+    private final ChannelAttachmentManager channelAttachmentManager;
 
     private final ExpiringCache<Boolean> eventDedupCache = new ExpiringCache<>(EVENT_DEDUP_MAX_CAP);
     private final ExpiringCache<PendingClarifyState> clarifyCache = new ExpiringCache<>(CLARIFY_MAX_CAP);
@@ -351,9 +347,9 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
                 .enrichedTasks(taskCoordinator.enrichTasksWithLiveProgress(recentTasks))
                 .recentEvents(loadRecentWindowEvents(ctx.window(), recentTasks));
 
-        boolean hasAttachments = !CollectionUtils.isEmpty(ctx.inbound().getAttachments());
+        String rawText = ctx.inbound().getTextContent() != null ? ctx.inbound().getTextContent().trim() : "";
         boolean unboundGroup = ctx.isGroup() && !ctx.boundUser();
-        if (hasAttachments && unboundGroup) {
+        if (unboundGroup && channelAttachmentManager.hasDirectOrCachedQuoted(ctx.inbound(), ctx.window())) {
             ctx.reply(ChannelReplyTemplates.groupUnboundPermissionDenied(
                     ctx.boundAccountDisabled(),
                     "群聊文件上传处理",
@@ -361,17 +357,19 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
                     properties.getChannel().resolvePublicBaseUrl()));
             return;
         }
-        if (!unboundGroup && !hasAttachments && resolveClarifyReplyIfPending(ctx)) {
+        ChannelAttachmentManager.TurnAttachmentResult attachmentResult = unboundGroup
+                ? ChannelAttachmentManager.TurnAttachmentResult.builder().build()
+                : channelAttachmentManager.prepareTurnAttachments(
+                        ctx.adapter(), ctx.inbound(), ctx.window(), ctx.ownerUserId(), rawText, ctx::reply);
+        if (attachmentResult.isStopTurn()) {
             return;
         }
-
-        ingestInboundAttachments(ctx);
-        if (hasAttachments && ctx.attachmentIds().isEmpty()
-                && !StringUtils.hasText(ctx.inbound().getTextContent())) {
+        if (!unboundGroup && attachmentResult.getAttachmentIds().isEmpty() && resolveClarifyReplyIfPending(ctx)) {
             return;
         }
+        ctx.attachmentIds(attachmentResult.getAttachmentIds())
+                .attachmentFilenames(attachmentResult.getAttachmentFilenames());
 
-        String rawText = ctx.inbound().getTextContent() != null ? ctx.inbound().getTextContent().trim() : "";
         boolean allowLlmRouter = !unboundGroup;
         List<ChatMessagePO> recentTrunkMsgs = (allowLlmRouter
                 && properties.getChannel().getRouter().isEnabled()
@@ -406,6 +404,7 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
 
             case NEW_CHAT -> {
                 clarifyCache.remove(buildClarifyKey(ctx));
+                channelAttachmentManager.clearPending(ctx.window(), ctx.inbound().getExternalUserId());
                 resetWindowTrunkAndTasks(ctx);
             }
 
@@ -488,35 +487,6 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
             return true;
         }
         return false;
-    }
-
-    private void ingestInboundAttachments(WindowContext ctx) {
-        if (CollectionUtils.isEmpty(ctx.inbound().getAttachments())) {
-            return;
-        }
-        List<Long> ids = new ArrayList<>();
-        List<String> names = new ArrayList<>();
-        long maxBytes = FileSceneEnum.ATTACHMENT.getMaxSizeBytes();
-        for (ChannelInboundAttachmentDTO att : ctx.inbound().getAttachments()) {
-            try {
-                byte[] bytes = ctx.adapter().downloadInboundAttachment(ChannelAttachmentDownloadParam.builder()
-                        .messageId(ctx.inbound().getMessageId())
-                        .attachment(att)
-                        .maxBytes(maxBytes)
-                        .build());
-                ArtifactUploadVO uploaded = artifactService.uploadAttachmentBytes(
-                        ctx.ownerUserId(), null, att.getFilename(), att.getContentType(), bytes);
-                ids.add(uploaded.getArtifactId());
-                names.add(uploaded.getFilename());
-            } catch (BusinessException be) {
-                log.warn("IM 附件入库被拒绝：filename={}, error={}", att.getFilename(), be.getMessage());
-                ctx.reply("附件「" + att.getFilename() + "」暂无法处理：" + be.getMessage());
-            } catch (Exception e) {
-                log.warn("下载或归档 IM 附件异常：filename={}, error={}", att.getFilename(), e.getMessage());
-                ctx.reply("附件「" + att.getFilename() + "」下载失败，请稍后重试。");
-            }
-        }
-        ctx.attachmentIds(List.copyOf(ids)).attachmentFilenames(List.copyOf(names));
     }
 
     private void executeTrunkChat(WindowContext ctx, String userText) {

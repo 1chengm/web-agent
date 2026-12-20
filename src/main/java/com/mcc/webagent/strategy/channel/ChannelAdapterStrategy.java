@@ -1,9 +1,12 @@
 package com.mcc.webagent.strategy.channel;
 
 import com.mcc.webagent.common.enums.ChannelTypeEnum;
+import com.mcc.webagent.model.dto.ChannelInboundAttachmentDTO;
 import com.mcc.webagent.model.dto.ChannelOutboundReplyDTO;
 import com.mcc.webagent.model.param.ChannelAttachmentDownloadParam;
 import com.mcc.webagent.model.param.ChannelFileReplyParam;
+
+import java.util.List;
 
 /**
  * IM 多渠道出站适配策略接口（支持飞书、QQ 机器人及预留 {@link ChannelTypeEnum#TELEGRAM} 零侵入扩展）：
@@ -51,5 +54,12 @@ public interface ChannelAdapterStrategy {
      */
     default byte[] downloadInboundAttachment(ChannelAttachmentDownloadParam param) {
         return null;
+    }
+
+    /**
+     * 按引用定位键按需拉取被引用父消息中的附件元数据（如飞书 {@code parent_id}；平台不支持反查时默认返回空列表）。
+     */
+    default List<ChannelInboundAttachmentDTO> fetchQuotedAttachments(String quotedMessageRefKey) {
+        return List.of();
     }
 }

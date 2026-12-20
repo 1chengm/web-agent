@@ -34,7 +34,16 @@ public final class ChannelReplyTemplates {
                 + "• /new：重置对话并归档当前任务列表\n"
                 + "• /bind <8位绑定码>：绑定或无缝切换 Epsilon 账号\n"
                 + "• /help：查看本帮助\n"
+                + "• 文件分析：私聊可直接发 PDF/Word/Excel/CSV 后再说需求；飞书群聊支持先发文件再引用回复 @我\n"
                 + "Web 工作台：" + publicBaseUrl;
+    }
+
+    public static String stagedDocumentsAck(List<String> filenames) {
+        String names = (filenames != null && !filenames.isEmpty())
+                ? String.join("、", filenames)
+                : "文件";
+        return "已收到文件「" + names + "」（暂存 10 分钟，可继续补充发送其他文件）。\n"
+                + "请直接告诉我处理需求，例如：总结要点、提取数据画图，或输入 /ppt 生成演示文稿。";
     }
 
     public static String dmBindGuide(String publicBaseUrl) {

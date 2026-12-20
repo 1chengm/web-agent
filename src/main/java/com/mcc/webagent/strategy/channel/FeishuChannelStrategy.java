@@ -1,6 +1,7 @@
 package com.mcc.webagent.strategy.channel;
 
 import com.mcc.webagent.common.enums.ChannelTypeEnum;
+import com.mcc.webagent.model.dto.ChannelInboundAttachmentDTO;
 import com.mcc.webagent.model.dto.ChannelOutboundReplyDTO;
 import com.mcc.webagent.model.param.ChannelAttachmentDownloadParam;
 import com.mcc.webagent.model.param.ChannelFileReplyParam;
@@ -11,8 +12,11 @@ import com.mcc.webagent.rpc.http.FeishuBotHttpClient;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
+import java.util.List;
+
 /**
- * 飞书机器人渠道薄策略实现：将统一出站 DTO/Param 委托给纯出站防腐层 {@link FeishuBotHttpClient}。
+ * 飞书机器人渠道薄策略实现：仅将内部统一 DTO/Param 委托给防腐层 {@link FeishuBotHttpClient}，
+ * 严禁耦合外部平台 SDK 类型或原始报文解析逻辑。
  *
  * @author web-agent
  * @since 2026-12-05
@@ -39,9 +43,12 @@ public class FeishuChannelStrategy implements ChannelAdapterStrategy {
     @Override
     public void sendFileReply(ChannelFileReplyParam param) {
         ChannelOutboundReplyDTO reply = param.getReply();
+        if (reply == null) {
+            return;
+        }
         feishuBotHttpClient.uploadAndSendFile(FeishuUploadFileParam.builder()
-                .replyToMessageId(reply != null ? reply.getReplyToMessageId() : null)
-                .chatId(reply != null ? reply.getExternalChatId() : null)
+                .replyToMessageId(reply.getReplyToMessageId())
+                .chatId(reply.getExternalChatId())
                 .filename(param.getFilename())
                 .fileBytes(param.getFileBytes())
                 .fileType("stream")
@@ -50,11 +57,17 @@ public class FeishuChannelStrategy implements ChannelAdapterStrategy {
 
     @Override
     public byte[] downloadInboundAttachment(ChannelAttachmentDownloadParam param) {
+        ChannelInboundAttachmentDTO att = param.getAttachment();
         return feishuBotHttpClient.downloadMessageResource(FeishuDownloadResourceParam.builder()
-                .messageId(param.getMessageId())
-                .fileKey(param.getAttachment().getResourceLocator())
-                .resourceType(param.getAttachment().getResourceType())
+                .messageId(att.getSourceMessageId())
+                .fileKey(att.getResourceLocator())
+                .resourceType(att.getResourceType())
                 .maxBytes(param.getMaxBytes())
                 .build());
+    }
+
+    @Override
+    public List<ChannelInboundAttachmentDTO> fetchQuotedAttachments(String quotedMessageRefKey) {
+        return feishuBotHttpClient.fetchMessageAttachments(quotedMessageRefKey);
     }
 }

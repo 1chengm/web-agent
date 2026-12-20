@@ -74,7 +74,8 @@ public class ChannelInboundMessageDTO {
     /**
      * 已清洗机器人 {@code @} 占位并去除首尾空白的纯文本消息内容。
      */
-    private String textContent;
+    @Builder.Default
+    private String textContent = "";
 
     /**
      * 标识该条消息是否为当前版本暂不支持的非文本类型（图片/语音/卡片等）。
@@ -87,9 +88,20 @@ public class ChannelInboundMessageDTO {
     private String rawMessageType;
 
     /**
-     * 随消息携带的入站文件/图片附件元数据列表（飞书 {@code file/image} 或 QQ {@code attachments}）。
+     * 随消息携带的入站文件/图片附件元数据列表（默认空列表，非 null）。
      */
-    private List<ChannelInboundAttachmentDTO> attachments;
+    @Builder.Default
+    private List<ChannelInboundAttachmentDTO> attachments = List.of();
+
+    /**
+     * 当前消息在平台侧的引用定位键（可选；飞书为 {@code message_id}，QQ 为 {@code message_scene.ext} 中的 {@code msg_idx}）。
+     */
+    private String messageRefKey;
+
+    /**
+     * 被引用父消息在平台侧的引用定位键（可选；飞书为 {@code parent_id}，QQ 为 {@code message_scene.ext} 中的 {@code ref_msg_idx}）。
+     */
+    private String quotedMessageRefKey;
 
     /**
      * 解析用于 {@code channel_conversation_binding} 指针表及窗口串行锁的规范窗口标识：

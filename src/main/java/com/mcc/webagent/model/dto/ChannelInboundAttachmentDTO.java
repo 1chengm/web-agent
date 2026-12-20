@@ -41,4 +41,9 @@ public class ChannelInboundAttachmentDTO {
      * 可选文件体积字节数。
      */
     private Long sizeBytes;
+
+    /**
+     * 附件所属原始平台消息 ID（可选；当附件来自引用/父消息时填写父消息 ID，为空时回退当前入站消息 ID）。
+     */
+    private String sourceMessageId;
 }

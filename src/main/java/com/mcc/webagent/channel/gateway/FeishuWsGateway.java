@@ -144,31 +144,16 @@ public class FeishuWsGateway extends AbstractChannelWsGateway {
                 ? event.getHeader().getEventId().trim()
                 : msgId;
         String msgType = safe(message.getMessageType());
-        java.util.List<ChannelInboundAttachmentDTO> attachments = java.util.List.of();
-        boolean unsupported;
-        String textContent = "";
+        String rawText = extractTextContent(msgType, message.getContent());
+        String textContent = scope == ChannelChatScopeEnum.GROUP
+                ? stripBotMentions(rawText, mentions, this.cachedBotOpenId)
+                : rawText.trim();
+        java.util.List<ChannelInboundAttachmentDTO> attachments =
+                FeishuBotHttpClient.parseAttachments(msgType, message.getContent(), msgId);
+        boolean unsupported = !"text".equalsIgnoreCase(msgType)
+                && textContent.isEmpty() && attachments.isEmpty();
 
-        if ("text".equalsIgnoreCase(msgType)) {
-            unsupported = false;
-            textContent = scope == ChannelChatScopeEnum.GROUP
-                    ? stripBotMentions(extractText(message.getContent()), mentions, this.cachedBotOpenId)
-                    : extractText(message.getContent()).trim();
-        } else if ("file".equalsIgnoreCase(msgType)) {
-            ChannelInboundAttachmentDTO fileAtt = extractFeishuFileAttachment(message.getContent());
-            unsupported = fileAtt == null;
-            if (fileAtt != null) {
-                attachments = java.util.List.of(fileAtt);
-            }
-        } else if ("image".equalsIgnoreCase(msgType)) {
-            ChannelInboundAttachmentDTO imgAtt = extractFeishuImageAttachment(message.getContent());
-            unsupported = imgAtt == null;
-            if (imgAtt != null) {
-                attachments = java.util.List.of(imgAtt);
-            }
-        } else {
-            unsupported = true;
-        }
-
+        String parentId = safe(message.getParentId());
         dispatchAsync(ChannelInboundMessageDTO.builder()
                 .channelType(ChannelTypeEnum.FEISHU)
                 .appId(appId)
@@ -183,65 +168,52 @@ public class FeishuWsGateway extends AbstractChannelWsGateway {
                 .unsupportedMessageType(unsupported)
                 .rawMessageType(msgType.isEmpty() ? "text" : msgType)
                 .attachments(attachments)
+                .messageRefKey(msgId.isEmpty() ? null : msgId)
+                .quotedMessageRefKey(parentId.isEmpty() ? null : parentId)
                 .build());
     }
 
-    private ChannelInboundAttachmentDTO extractFeishuFileAttachment(String rawContentJson) {
-        if (!StringUtils.hasText(rawContentJson)) {
-            return null;
+    static String extractTextContent(String msgType, String rawContentJson) {
+        JsonNode root = JsonUtils.readTreeOrNull(rawContentJson);
+        if ("text".equalsIgnoreCase(msgType)) {
+            return (root != null && root.has("text"))
+                    ? root.path("text").asText("")
+                    : safe(rawContentJson);
         }
-        try {
-            JsonNode root = JsonUtils.readTree(rawContentJson);
-            String fileKey = root != null ? root.path("file_key").asText("").trim() : "";
-            if (fileKey.isEmpty()) {
-                return null;
-            }
-            String fileName = root.path("file_name").asText("").trim();
-            if (fileName.isEmpty()) {
-                fileName = "feishu-file-" + fileKey.substring(0, Math.min(8, fileKey.length()));
-            }
-            return ChannelInboundAttachmentDTO.builder()
-                    .filename(fileName)
-                    .resourceLocator(fileKey)
-                    .resourceType("file")
-                    .build();
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
-    private ChannelInboundAttachmentDTO extractFeishuImageAttachment(String rawContentJson) {
-        if (!StringUtils.hasText(rawContentJson)) {
-            return null;
-        }
-        try {
-            JsonNode root = JsonUtils.readTree(rawContentJson);
-            String imageKey = root != null ? root.path("image_key").asText("").trim() : "";
-            if (imageKey.isEmpty()) {
-                return null;
-            }
-            String fileName = "feishu-image-" + imageKey.substring(0, Math.min(8, imageKey.length())) + ".png";
-            return ChannelInboundAttachmentDTO.builder()
-                    .filename(fileName)
-                    .contentType("image/png")
-                    .resourceLocator(imageKey)
-                    .resourceType("image")
-                    .build();
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
-    private String extractText(String rawContentJson) {
-        if (!StringUtils.hasText(rawContentJson)) {
+        if (!"post".equalsIgnoreCase(msgType)) {
             return "";
         }
-        try {
-            JsonNode root = JsonUtils.readTree(rawContentJson);
-            return root != null && root.has("text") ? root.path("text").asText("") : "";
-        } catch (Exception e) {
-            return rawContentJson.trim();
+        JsonNode postNode = FeishuBotHttpClient.resolvePostNode(root);
+        if (postNode == null) {
+            return "";
         }
+        StringBuilder sb = new StringBuilder(128);
+        String title = postNode.path("title").asText("").trim();
+        if (!title.isEmpty()) {
+            sb.append(title);
+        }
+        if (postNode.path("content").isArray()) {
+            for (JsonNode row : postNode.path("content")) {
+                if (!row.isArray()) {
+                    continue;
+                }
+                StringBuilder line = new StringBuilder();
+                for (JsonNode elem : row) {
+                    String tag = elem.path("tag").asText("");
+                    if ("text".equalsIgnoreCase(tag) || "a".equalsIgnoreCase(tag)) {
+                        line.append(elem.path("text").asText(""));
+                    }
+                }
+                String lineText = line.toString().trim();
+                if (!lineText.isEmpty()) {
+                    if (!sb.isEmpty()) {
+                        sb.append('\n');
+                    }
+                    sb.append(lineText);
+                }
+            }
+        }
+        return sb.toString().trim();
     }
 
     private static String stripBotMentions(String rawText, MentionEvent[] mentions, String botOpenId) {

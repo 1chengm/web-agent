@@ -269,6 +269,9 @@ public class QqWsGateway extends AbstractChannelWsGateway {
                 isGroup ? author.path("member_nickname").asText("") : "",
                 author.path("username").asText(""), author.path("nickname").asText(""));
         String unionId = author.path("union_openid").asText("").trim();
+        JsonNode sceneExt = d.path("message_scene").path("ext");
+        String msgIdx = extractSceneExtValue(sceneExt, "msg_idx");
+        String refMsgIdx = extractSceneExtValue(sceneExt, "ref_msg_idx");
 
         return Optional.of(ChannelInboundMessageDTO.builder()
                 .channelType(ChannelTypeEnum.QQ_BOT)
@@ -285,7 +288,23 @@ public class QqWsGateway extends AbstractChannelWsGateway {
                 .unsupportedMessageType(unsupported)
                 .rawMessageType(!attachments.isEmpty() ? "attachment" : (unsupported ? "attachment" : "text"))
                 .attachments(attachments)
+                .messageRefKey(msgIdx)
+                .quotedMessageRefKey(refMsgIdx)
                 .build());
+    }
+
+    private static String extractSceneExtValue(JsonNode extArray, String key) {
+        if (!extArray.isArray()) {
+            return null;
+        }
+        String prefix = key + "=";
+        for (JsonNode node : extArray) {
+            String item = node.asText("").trim();
+            if (item.startsWith(prefix) && item.length() > prefix.length()) {
+                return item.substring(prefix.length()).trim();
+            }
+        }
+        return null;
     }
 
     private static List<ChannelInboundAttachmentDTO> parseQqAttachments(JsonNode arr) {

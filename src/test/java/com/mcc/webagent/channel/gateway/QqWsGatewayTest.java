@@ -92,6 +92,24 @@ class QqWsGatewayTest {
         Optional<ChannelInboundMessageDTO> img = QqWsGateway.parseDispatchEvent("app_qq", objectMapper.readTree(attachmentOnlyJson));
         assertTrue(img.isPresent());
         assertTrue(img.get().isUnsupportedMessageType());
+
+        String refSceneJson = """
+                {
+                  "op": 0,
+                  "t": "C2C_MESSAGE_CREATE",
+                  "id": "ev_ref_1",
+                  "d": {
+                    "id": "m_ref_1",
+                    "content": "分析一下",
+                    "author": { "user_openid": "u_1" },
+                    "message_scene": { "ext": ["msg_idx=idx_102", "ref_msg_idx=idx_101"] }
+                  }
+                }
+                """;
+        Optional<ChannelInboundMessageDTO> refMsg = QqWsGateway.parseDispatchEvent("app_qq", objectMapper.readTree(refSceneJson));
+        assertTrue(refMsg.isPresent());
+        assertEquals("idx_102", refMsg.get().getMessageRefKey());
+        assertEquals("idx_101", refMsg.get().getQuotedMessageRefKey());
     }
 
     @Test

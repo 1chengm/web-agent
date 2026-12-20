@@ -19,8 +19,6 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class ChannelAttachmentDownloadParam {
 
-    private String messageId;
-
     private ChannelInboundAttachmentDTO attachment;
 
     private long maxBytes;

@@ -10,8 +10,11 @@ import com.lark.oapi.service.im.v1.model.CreateFileResp;
 import com.lark.oapi.service.im.v1.model.CreateMessageReq;
 import com.lark.oapi.service.im.v1.model.CreateMessageReqBody;
 import com.lark.oapi.service.im.v1.model.CreateMessageResp;
+import com.lark.oapi.service.im.v1.model.GetMessageReq;
 import com.lark.oapi.service.im.v1.model.GetMessageResourceReq;
 import com.lark.oapi.service.im.v1.model.GetMessageResourceResp;
+import com.lark.oapi.service.im.v1.model.GetMessageResp;
+import com.lark.oapi.service.im.v1.model.Message;
 import com.lark.oapi.service.im.v1.model.ReplyMessageReq;
 import com.lark.oapi.service.im.v1.model.ReplyMessageReqBody;
 import com.lark.oapi.service.im.v1.model.ReplyMessageResp;
@@ -19,6 +22,7 @@ import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.common.util.JsonUtils;
 import com.mcc.webagent.config.WebAgentProperties;
+import com.mcc.webagent.model.dto.ChannelInboundAttachmentDTO;
 import com.mcc.webagent.model.param.FeishuDownloadResourceParam;
 import com.mcc.webagent.model.param.FeishuSendMessageParam;
 import com.mcc.webagent.model.param.FeishuUploadFileParam;
@@ -30,6 +34,9 @@ import org.springframework.util.StringUtils;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
@@ -211,6 +218,122 @@ public class FeishuBotHttpClient {
             log.warn("下载飞书消息资源异常：messageId={}, fileKey={}, error={}", messageId, fileKey, e.getMessage());
             throw BusinessException.of(ErrorCodeEnum.THIRD_PARTY_ERROR, "下载飞书附件异常", e);
         }
+    }
+
+    /**
+     * 按父消息 ID 查询飞书被引用消息中的文件/图片附件元数据（{@code GET /open-apis/im/v1/messages/{message_id}}）；
+     * SDK {@link Message} 止步于本防腐层，对外仅返回内部 {@link ChannelInboundAttachmentDTO}，无权限或非附件消息时优雅返回空列表。
+     */
+    public List<ChannelInboundAttachmentDTO> fetchMessageAttachments(String messageId) {
+        if (!StringUtils.hasText(messageId)) {
+            return List.of();
+        }
+        String trimmedId = messageId.trim();
+        try {
+            GetMessageResp resp = getOrCreateClient().im().v1().message().get(GetMessageReq.newBuilder()
+                    .messageId(trimmedId)
+                    .build());
+            if (resp == null || !resp.success() || resp.getData() == null
+                    || resp.getData().getItems() == null || resp.getData().getItems().length == 0) {
+                log.warn("查询飞书引用父消息失败：messageId={}, code={}, msg={}",
+                        trimmedId, resp != null ? resp.getCode() : -1, resp != null ? resp.getMsg() : "null");
+                return List.of();
+            }
+            Message item = resp.getData().getItems()[0];
+            String content = item != null && item.getBody() != null ? item.getBody().getContent() : null;
+            return parseAttachments(item != null ? item.getMsgType() : null, content, trimmedId);
+        } catch (Exception e) {
+            log.warn("查询飞书引用父消息异常（已降级忽略）：messageId={}, error={}", trimmedId, e.getMessage());
+            return List.of();
+        }
+    }
+
+    /**
+     * 解析飞书 {@code file} / {@code image} / {@code post} 消息体中的附件元数据（飞书入站网关与引用反查边界共享）。
+     */
+    public static List<ChannelInboundAttachmentDTO> parseAttachments(
+            String msgType, String rawContentJson, String sourceMessageId) {
+        JsonNode root = StringUtils.hasText(msgType) ? JsonUtils.readTreeOrNull(rawContentJson) : null;
+        if (root == null || !root.isObject()) {
+            return List.of();
+        }
+        return switch (msgType.trim().toLowerCase(Locale.ROOT)) {
+            case "file" -> {
+                String key = root.path("file_key").asText("").trim();
+                if (key.isEmpty()) {
+                    yield List.of();
+                }
+                String name = root.path("file_name").asText("").trim();
+                if (name.isEmpty()) {
+                    name = "feishu-file-" + key.substring(0, Math.min(8, key.length()));
+                }
+                yield List.of(ChannelInboundAttachmentDTO.builder()
+                        .filename(name)
+                        .resourceLocator(key)
+                        .resourceType("file")
+                        .sourceMessageId(sourceMessageId)
+                        .build());
+            }
+            case "image" -> {
+                String key = root.path("image_key").asText("").trim();
+                yield key.isEmpty() ? List.of() : List.of(buildImageAttachment(key, sourceMessageId));
+            }
+            case "post" -> {
+                JsonNode postNode = resolvePostNode(root);
+                if (postNode == null || !postNode.path("content").isArray()) {
+                    yield List.of();
+                }
+                List<ChannelInboundAttachmentDTO> list = new ArrayList<>();
+                for (JsonNode row : postNode.path("content")) {
+                    if (!row.isArray()) {
+                        continue;
+                    }
+                    for (JsonNode elem : row) {
+                        if ("img".equalsIgnoreCase(elem.path("tag").asText(""))) {
+                            String key = elem.path("image_key").asText("").trim();
+                            if (!key.isEmpty()) {
+                                list.add(buildImageAttachment(key, sourceMessageId));
+                            }
+                        }
+                    }
+                }
+                yield List.copyOf(list);
+            }
+            default -> List.of();
+        };
+    }
+
+    /**
+     * 定位飞书 {@code post} 富文本实际正文节点（兼容顶层直出与 {@code zh_cn/en_us} 语言包装）。
+     */
+    public static JsonNode resolvePostNode(JsonNode root) {
+        if (root == null || !root.isObject()) {
+            return null;
+        }
+        if (root.path("content").isArray()) {
+            return root;
+        }
+        for (String locale : new String[]{"zh_cn", "en_us", "ja_jp"}) {
+            if (root.path(locale).isObject()) {
+                return root.get(locale);
+            }
+        }
+        for (Map.Entry<String, JsonNode> entry : root.properties()) {
+            if (entry.getValue().isObject() && entry.getValue().has("content")) {
+                return entry.getValue();
+            }
+        }
+        return null;
+    }
+
+    private static ChannelInboundAttachmentDTO buildImageAttachment(String imageKey, String sourceMessageId) {
+        return ChannelInboundAttachmentDTO.builder()
+                .filename("feishu-image-" + imageKey.substring(0, Math.min(8, imageKey.length())) + ".png")
+                .contentType("image/png")
+                .resourceLocator(imageKey)
+                .resourceType("image")
+                .sourceMessageId(sourceMessageId)
+                .build();
     }
 
     /**
