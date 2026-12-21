@@ -1,8 +1,8 @@
 package com.mcc.webagent.agent.tool;
 
 import io.agentscope.core.message.ToolResultBlock;
-import io.agentscope.core.tool.AgentTool;
 import io.agentscope.core.tool.ToolCallParam;
+import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
@@ -32,7 +32,8 @@ import java.util.regex.Pattern;
  * @author web-agent
  * @since 2026-11-28
  */
-public class WebFetchAgentTool implements AgentTool {
+@Component
+public class WebFetchAgentTool implements TaskAgentTool {
 
     public static final String TOOL_NAME = "web_fetch";
 
@@ -56,14 +57,10 @@ public class WebFetchAgentTool implements AgentTool {
     private final HttpClient httpClient;
 
     public WebFetchAgentTool() {
-        this(HttpClient.newBuilder()
+        this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
                 .followRedirects(HttpClient.Redirect.NEVER)
-                .build());
-    }
-
-    public WebFetchAgentTool(HttpClient httpClient) {
-        this.httpClient = httpClient;
+                .build();
     }
 
     @Override

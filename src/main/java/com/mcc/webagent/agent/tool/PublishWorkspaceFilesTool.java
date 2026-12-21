@@ -1,8 +1,6 @@
 package com.mcc.webagent.agent.tool;
 
 import com.mcc.webagent.agent.context.TurnExecutionContext;
-import com.mcc.webagent.agent.sandbox.LazyTaskSandboxSession;
-import com.mcc.webagent.agent.task.TaskFilesystemTools;
 import com.mcc.webagent.common.enums.ArtifactKindEnum;
 import com.mcc.webagent.common.enums.ArtifactStatusEnum;
 import com.mcc.webagent.common.enums.EventSourceEnum;
@@ -12,12 +10,14 @@ import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.manager.ArtifactManager;
 import com.mcc.webagent.model.param.SaveWorkspaceFileParam;
 import com.mcc.webagent.model.vo.WorkspaceFileArtifactVO;
+import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.message.ToolResultBlock;
-import io.agentscope.core.tool.AgentTool;
 import io.agentscope.core.tool.ToolCallParam;
 import io.agentscope.harness.agent.filesystem.model.ExecuteResponse;
 import io.agentscope.harness.agent.filesystem.model.FileDownloadResponse;
+import io.agentscope.harness.agent.filesystem.sandbox.AbstractSandboxFilesystem;
 import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
@@ -37,18 +37,17 @@ import java.util.concurrent.atomic.AtomicInteger;
  * @author web-agent
  * @since 2026-12-19
  */
+@Component
 @RequiredArgsConstructor
-public class PublishWorkspaceFilesTool implements AgentTool {
+public class PublishWorkspaceFilesTool implements TaskAgentTool {
 
     public static final String TOOL_NAME = "publish_workspace_files";
 
     private static final Set<String> FORBIDDEN_PREFIXES = Set.of(
             ".skills-cache/", "node_modules/", ".git/", "dist/");
 
-    private final LazyTaskSandboxSession session;
     private final ArtifactManager artifactManager;
     private final WebAgentProperties properties;
-    private final AtomicInteger publishedCountInTurn = new AtomicInteger(0);
 
     @Override
     public String getName() {
@@ -62,7 +61,7 @@ public class PublishWorkspaceFilesTool implements AgentTool {
 
     @Override
     public Map<String, Object> getParameters() {
-        Map<String, Object> itemProps = new LinkedHashMap<>(4);
+        Map<String, Object> itemProps = new LinkedHashMap<>(6);
         itemProps.put("path", Map.of("type", "string", "description", "相对于 /workspace 的文件路径，例如 output/chart.png"));
         itemProps.put("title", Map.of("type", "string", "description", "可选的展示标题"));
         itemProps.put("description", Map.of("type", "string", "description", "可选的一句话说明"));
@@ -87,27 +86,34 @@ public class PublishWorkspaceFilesTool implements AgentTool {
     @Override
     public Mono<ToolResultBlock> callAsync(ToolCallParam param) {
         return Mono.fromCallable(() -> {
-            Map<String, Object> input = param != null && param.getInput() != null ? param.getInput() : Map.of();
+            RuntimeContext rc = param != null ? param.getRuntimeContext() : null;
+            TurnExecutionContext turnCtx = rc != null ? rc.get(TurnExecutionContext.class) : null;
+            AbstractSandboxFilesystem fs = rc != null ? rc.get(AbstractSandboxFilesystem.class) : null;
+            if (turnCtx == null || fs == null) {
+                return ToolResultBlock.error("沙箱执行上下文未就绪");
+            }
+
+            Map<String, Object> input = param.getInput() != null ? param.getInput() : Map.of();
             int maxPerTurn = properties.getSandbox().getMaxWorkspaceFilesPerTurn();
             long maxFileBytes = properties.getSandbox().getMaxWorkspaceFileBytes();
+            AtomicInteger publishedCountInTurn = resolveTurnCounter(rc);
 
             List<RequestedFile> requested;
             try {
-                requested = parseAndValidateRequests(input, maxPerTurn);
+                requested = parseAndValidateRequests(input, publishedCountInTurn.get(), maxPerTurn);
             } catch (IllegalArgumentException e) {
                 return ToolResultBlock.error(e.getMessage());
             }
 
-            TurnExecutionContext turnCtx = session.turnContext();
             turnCtx.eventMapper().emitStatus(EventSourceEnum.MAIN, "正在提取并归档工作区产物文件…");
 
-            String verifyError = verifyContainerFiles(requested, maxFileBytes);
+            String verifyError = verifyContainerFiles(fs, rc, requested, maxFileBytes);
             if (verifyError != null) {
                 return ToolResultBlock.error(verifyError);
             }
 
             List<String> containerPaths = requested.stream().map(RequestedFile::containerPath).toList();
-            List<FileDownloadResponse> downloads = session.downloadFiles(containerPaths);
+            List<FileDownloadResponse> downloads = fs.downloadFiles(rc, containerPaths);
             if (downloads == null || downloads.size() != requested.size()) {
                 return ToolResultBlock.error("从沙箱提取文件字节流失败");
             }
@@ -119,7 +125,7 @@ public class PublishWorkspaceFilesTool implements AgentTool {
                 if (dl == null || !dl.isSuccess() || dl.content() == null) {
                     return ToolResultBlock.error("下载文件失败: " + req.relativePath());
                 }
-                publishedResult.add(archiveAndEmit(turnCtx, req, dl.content()));
+                publishedResult.add(archiveAndEmit(turnCtx, req, dl.content(), publishedCountInTurn));
             }
 
             Map<String, Object> response = new LinkedHashMap<>(4);
@@ -129,15 +135,22 @@ public class PublishWorkspaceFilesTool implements AgentTool {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
-    /**
-     * 校验模型入参结构、单轮配额上限与每条相对路径的防穿越/敏感目录边界。
-     */
-    private List<RequestedFile> parseAndValidateRequests(Map<String, Object> input, int maxPerTurn) {
+    private static AtomicInteger resolveTurnCounter(RuntimeContext rc) {
+        AtomicInteger counter = rc.get(AtomicInteger.class);
+        if (counter == null) {
+            counter = new AtomicInteger(0);
+            rc.put(AtomicInteger.class, counter);
+        }
+        return counter;
+    }
+
+    private List<RequestedFile> parseAndValidateRequests(
+            Map<String, Object> input, int alreadyPublished, int maxPerTurn) {
         Object rawFiles = input.get("files");
         if (!(rawFiles instanceof List<?> list) || list.isEmpty()) {
             throw new IllegalArgumentException("files 必须是非空数组");
         }
-        if (publishedCountInTurn.get() + list.size() > maxPerTurn) {
+        if (alreadyPublished + list.size() > maxPerTurn) {
             throw new IllegalArgumentException("单轮最多交付 " + maxPerTurn + " 个工作区文件");
         }
         List<RequestedFile> requested = new ArrayList<>(list.size());
@@ -158,10 +171,8 @@ public class PublishWorkspaceFilesTool implements AgentTool {
         return requested;
     }
 
-    /**
-     * 单次容器命令批量执行软链逃逸检测、常规文件校验与非空/单文件体积上限预检。
-     */
-    private String verifyContainerFiles(List<RequestedFile> requested, long maxFileBytes) {
+    private String verifyContainerFiles(
+            AbstractSandboxFilesystem fs, RuntimeContext rc, List<RequestedFile> requested, long maxFileBytes) {
         StringBuilder cmd = new StringBuilder(256);
         cmd.append("python3 -c ")
                 .append(singleQuote("import os, sys\n"
@@ -182,7 +193,7 @@ public class PublishWorkspaceFilesTool implements AgentTool {
             cmd.append(' ').append(singleQuote(req.containerPath()));
         }
 
-        ExecuteResponse resp = session.execute(cmd.toString(), 20);
+        ExecuteResponse resp = fs.execute(rc, cmd.toString(), 20);
         if (resp != null && resp.isSuccess()) {
             return null;
         }
@@ -199,7 +210,8 @@ public class PublishWorkspaceFilesTool implements AgentTool {
         return "目标文件不存在或不是常规文件";
     }
 
-    private Map<String, Object> archiveAndEmit(TurnExecutionContext turnCtx, RequestedFile req, byte[] content) {
+    private Map<String, Object> archiveAndEmit(
+            TurnExecutionContext turnCtx, RequestedFile req, byte[] content, AtomicInteger publishedCountInTurn) {
         String filename = extractFilename(req.relativePath());
         String ext = ArtifactFileUtils.extractExtension(filename);
         String contentType = ArtifactFileUtils.resolveContentType(ext, content);
@@ -254,7 +266,7 @@ public class PublishWorkspaceFilesTool implements AgentTool {
     }
 
     public static String validateRelativePublishPath(String rawPath) {
-        String normalized = TaskFilesystemTools.normalizeAndValidatePath(rawPath, false, false);
+        String normalized = BatchWriteFilesTool.normalizeWorkspacePath(rawPath, false);
         if (".".equals(normalized)) {
             throw new IllegalArgumentException("路径必须指向具体文件: " + rawPath);
         }

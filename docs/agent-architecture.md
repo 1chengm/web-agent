@@ -1,6 +1,6 @@
 # Epsilon（web-agent）系统架构设计文档（v5.0 · 当前代码实态版）
 
-> **对应代码版本**：`v0.7.0`（2026-12-19）  
+> **对应代码版本**：`v0.8.0`（2026-12-22）  
 > **线上地址**：`https://www.epsilon.beauty`（兜底 IP：`http://118.24.57.135`）  
 > **代码仓库**：`https://cnb.cool/1chengm/web-agent`  
 > **关联文档**：[文档总目录](README.md) · [认证、RBAC、邮件与 OAuth 专题](auth-rbac-oauth.md) · [PostgreSQL Schema](schema.sql) · [CNB CI/CD 部署指南](deploy/cicd.md)
@@ -16,7 +16,7 @@
 | 模式 (`mode`) | 后端 Handler (`agent/mode/`) | 能力边界 | 沙箱 / 引擎 | 右侧画布 (`Canvas`) | 状态 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`chat`**（默认） | `ChatModeHandler` | 深度多轮对话、用户级共享长期记忆、可选 `WebFetchAgentTool` 网页只读抓取；**物理剥离所有沙箱/技能执行工具** | 无沙箱 | 不展开 | **已上线** |
-| **`task`**（原 `web_app` 升级） | `TaskModeHandler` | 单层通用沙箱工作模式：支持 Vue 3 + Vite + Tailwind 网页构建、Python 数据分析/制图/文档报告（PDF/DOCX/CSV/XLSX/Markdown）、Web & IM 双向文件收发、平台 Skill 动态挂载；3 个确定性领域工具（`init_web_app`、`stage_web_preview`、`publish_workspace_files`）+ `TaskFilesystemTools` + `execute` | `LazyTaskSandboxSession` + `LazySandboxFilesystem` + `StdinDockerSandbox`（`webagent/task-sandbox:v1`，`--network=none`，`task:conv-{convId}` 单轮懒启动） | `ArtifactCanvas`（`WebAppCanvas` 网页预览/可视化点选/源码只读/发布回滚 + `FileArtifactCanvas` 多文件在线预览与下载，双产物共存时顶部一键切换） | **已上线** |
+| **`task`**（原 `web_app` 升级） | `TaskModeHandler` | 单层通用沙箱工作模式：支持 Vue 3 + Vite + Tailwind 网页构建、Python 数据分析/制图/文档报告（PDF/DOCX/CSV/XLSX/Markdown）、Web & IM 双向文件收发、平台 Skill 动态挂载；原生 `FilesystemTool` + `execute` + 无状态 Spring Bean `TaskAgentTool`（`write_files` / `init_web_app` / `stage_web_preview` / `publish_workspace_files` / `web_fetch`） | AgentScope 原生 `.filesystem(SandboxFilesystemSpec)` 托管 + `strategy/sandbox/` 双引擎策略（本地 Docker 1C/1GB `StdinDockerSandbox` / 阿里云 AgentRun MicroVM） | `ArtifactCanvas`（`WebAppCanvas` 网页预览/可视化点选/源码只读/发布回滚 + `FileArtifactCanvas` 多文件在线预览与下载，双产物共存时顶部一键切换） | **已上线** |
 | **`ppt`** | `PptModeHandler` | 参考文档上传解析（PDF / DOCX / TXT / MD）、大纲共创、多页并发生成、`qwen-image-3.0-pro` 并发配图、主题实时切换、单页画布微调、Apache POI 原生 `.pptx` 导出 | `processor/ppt/*` 责任链流水线 + `strategy/ppt/*` 渲染与导出策略（无 Docker 依赖） | `ArtifactCanvas`（`PptCanvas`：大纲编辑 / 幻灯片分页预览与交互编辑 / 主题切换 / `.pptx` 下载） | **已上线** |
 | `deep_research` | 预留 | Plan Mode + 并行 Subagent + 流式引用报告 | 无沙箱（SSRF 防护抓取） | 复用 `artifact_update` 协议 | **规划中** |
 
@@ -106,6 +106,7 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
   - `strategy/channel/`：`ChannelAdapterStrategy` + `ChannelAdapterExecutor`（`FeishuChannelStrategy`、`QqBotChannelStrategy`，枚举预留 `TELEGRAM` 扩展位）
   - `strategy/oauth/`：`OAuthProviderStrategy` + `OAuthProviderExecutor`（`GitHubOAuthProviderStrategy`、`QqOAuthProviderStrategy`）
   - `strategy/mail/`：`MailSenderStrategy` + `MailSenderExecutor`（`SmtpMailSenderStrategy`、`ResendMailSenderStrategy`、`ConsoleMailSenderStrategy`）
+  - `strategy/sandbox/`：`SandboxProviderStrategy` + `SandboxProviderExecutor`（`DockerSandboxStrategy`、`AgentRunSandboxStrategy`，按 `webagent.sandbox.provider` 一键切换，后续扩展 E2B/OpenSandbox 零修改编排层）
   - `strategy/site/`：`SiteLinkStrategy`（`LinuxAtomicSymlinkStrategy`、`WindowsCopyLinkStrategy`）
   - `strategy/ppt/block/`：`PptBlockRenderStrategy` + `PptBlockRenderExecutor`（Text / Bullets / Table / Chart / Kpi / Callout / Timeline / Image 8 类块渲染器）
   - `strategy/ppt/export/`：`PptxExportStrategy`（`PoiPptxExportStrategy`）
@@ -133,9 +134,9 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
    - 消除 Bean 魔法字符串 `@Qualifier`：多实现优先按具体类型 Bean + `@Primary` 接口做类型安全注入。
 8. **用户上下文边界（单入口隐式 vs 多入口显式）**：仅面向 HTTP 同步请求的 Service 在内部直接调用 `UserContextUtils.requireUserId()`，不再在 Controller 逐个提取透传；被 IM 异步网关或异步线程池复用的 Service 必须显式传 `userId`，严禁跨线程隐式依赖 `ThreadLocal`。
 9. **RESTful 契约规范（GET / POST 体系）**：集合资源统一用复数名词（`/api/ppt-decks`、`/api/skills`、`/api/sites`），主键路径段统一命名 `{id}`；禁止用可变业务字段（如 `{name}`）放路径段与固定路由冲突，禁止 `by-xxx` 等 RPC 动词路径；写操作优先传参数化对象（如 `SkillDTO`），保证后续扩展 `id` 或多租户字段零改 URL。
-10. **高内聚门面与单一职责**：
-    - 模型槽位降级（`ModelFactory`）、临时目录递归清理与 MIME 识别（`ArtifactFileUtils`）、容器批量上传（`LazySandboxFilesystem`）等横切能力保持唯一真源，严禁多处复制粘贴；
-    - 沙箱会话单向持有文件系统，禁止 `attachFilesystem` 双向绑定；Agent Tool 的 `callAsync` 将入参校验、单次批量容器预检、归档推送拆分为清晰私有方法，去掉对已注入配置对象的多层无效判空；
+10. **高内聚门面、回归框架原生与零透传**：
+    - 模型槽位降级（`ModelFactory`）、临时目录递归清理与 MIME 识别（`ArtifactFileUtils`）等横切能力保持唯一真源，严禁多处复制粘贴；
+    - 优先复用框架原生生命周期与工具能力（如 AgentScope 原生 `.filesystem(SandboxFilesystemSpec)`、`FilesystemTool`、`RuntimeContext` 传递上下文），禁止重复手写沙箱状态机、禁止在方法签名层层透传 `boolean` 开关、禁止工厂类代为注入下游工具依赖（所有 `TaskAgentTool` 均为无状态 Spring `@Component` 各自声明依赖）；
     - 废弃枚举、老版本迁移兼容与重复端点确认下线后即刻彻底清理，避免死代码腐化架构。
 
 ---
@@ -182,11 +183,11 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
 - `TurnEventServiceImpl` 作为轻量门面组合三个单一职责协作者：`TurnDeltaCoalescer`（40ms 增量微批合并）、`TurnEventStreamStore`（Redis Stream `MAXLEN ~ 20000` / TTL 1h 与内存降级）与 `TurnSseBroadcaster`（`Last-Event-ID` / `?after=` 断线补帧与 15s 心跳）；
 - `POST /api/chat/turns/{id}/stop` 协作中断执行并落 `STOPPED` 终态；终态将聚合结构化 `blocks` 落库 `chat_message`，并由会话详情直接返回 `latestArtifact`（及 `ppt` 模式的完整 `ppt_deck`）实现刷新零丢失恢复。
 
-### 5.3 单层 Lazy Task 沙箱、渐进式提示词、双向文件流与站点发布链（v0.7.0）
-- **单层执行 + 单轮懒启动 + 每轮隔离 Scratch 目录**：彻底移除原 `WebAppModeHandler -> BuildAndPreviewSiteTool -> WebBuilderServiceImpl` 双层 Sub-Agent 套娃，由 `TaskModeHandler` 直接构建单层 `HarnessAgent` 并复用 `HarnessAgentExecutor.createBaseBuilder(...)` / `executeWithAgent(...)` 与 `AgentMemoryPolicy` 策略统一驱动流式事件消费与记忆隔离；每轮分配独立宿主机临时目录（`turn-{turnId}-{uuid}`）并在 `finally` 递归销毁，杜绝多轮并发 `.skills-cache` 竞态与禁用/删除 Skill 残留；通过 `LazyTaskSandboxSession` + `LazySandboxFilesystem extends SandboxBackedFilesystem` 实现**纯讨论轮 0 容器 / 0 锁启动**，首次调用沙箱工具时按需启动 `task:conv-{convId}` 容器（`webagent/task-sandbox:v1`，内置 Node 20 + 离线 pnpm 9 + Python 3 `/opt/venv` 科学计算/文档库 + `fonts-noto-cjk`，默认 `--network=none` 物理断网），同步当轮 `.skills-cache`（`scripts/` 自动授 `0755`）与用户上传附件至 `/workspace/uploads/`，轮末清理缓存并写 PG 快照（与 `StageWebPreviewTool` 共享 `StdinDockerSandbox.SNAPSHOT_EXCLUDES`，自动排除 `uploads` / `.skills-cache` / `node_modules` / `dist` / `.git` / `__pycache__` / `.venv`）；
+### 5.3 原生托管双引擎 Task 沙箱、无状态工具链与站点发布链（v0.8.0）
+- **框架原生沙箱托管 + 双引擎纯策略切换**：彻底移除手写 `LazyTaskSandboxSession` / `LazySandboxFilesystem` / `SandboxSpecFactory` / `TaskFilesystemTools` / `TaskAgentToolFactory` / `AgentMemoryPolicy`；`TaskModeHandler` 直接将 `SandboxProviderExecutor.resolveSpec()`（`strategy/sandbox/` 下 `DockerSandboxStrategy` 1C/1GB 与 `AgentRunSandboxStrategy` 阿里云 FC 3.0 MicroVM）传入 `HarnessAgent.builder().filesystem(spec)`，由 AgentScope 原生 `SandboxLifecycleMiddleware` + `PinnedSandboxFilesystem` 托管容器启停、PG 快照恢复与 `.skills-cache` 静态投影（固定工作目录复用 SHA-256 哈希跳过优化）；用户上传附件在 `onAgent` 中间件中内存直传至 `/workspace/uploads/`（`StdinDockerSandbox.SNAPSHOT_EXCLUDES` 自动排除 `uploads` / `.skills-cache` / `node_modules` / `dist` / `.git` / `__pycache__` / `.venv`）；
 - **渐进式领域提示词（避免纯任务被 Vue 规则污染）**：`TASK_SYSTEM_PROMPT` 保持精简通用；调用 `init_web_app` 时在工具返回中按需提供 `VUE_SCAFFOLD_GUIDE`，已绑定站点或携带 `<selected_elements>` 时在用户消息上下文中按需注入 `VUE_VISUAL_EDIT_GUIDE`（`<web_app_edit_rules>`）；
-- **共享记忆路由防降级**：显式构造 `new RoutedSandboxFilesystem(lazyFs, Map.of("MEMORY.md", rootMemFs, "memory/", dailyMemFs))` 传入 `abstractFilesystem(...)`（不混用 `filesystemRoute(...)`），避开 AgentScope 2.0.5 降级为 `CompositeFilesystem` 导致 `ShellPathPolicy.noShell()` 的陷阱；
-- **3 个确定性领域工具 + 安全文件工具集**：`TaskFilesystemTools`（只读保护 `.skills-cache/` 与 `uploads/`，Vue 项目初始化后动态锁定骨架文件，移除冗余 `run_build` 避免与预览重复构建）+ `init_web_app`（懒建 `site` + 幂等初始化 Vue 3 骨架并返回开发指南）+ `stage_web_preview`（统一执行单次 `pnpm run build` + 沙箱外纯 Java 校验与 MinIO/宿主机归档，保持不可变预览与原子软链发布零回退）+ `publish_workspace_files`（防穿越与 `realpath` 软链逃逸检测后提取沙箱文件归档为 `artifact(kind='workspace_file')` 并推送 `artifact_update` SSE）；
+- **原生共享记忆路由**：`HarnessAgentExecutor.applyMemoryRoutes(...)` 通过框架原生 `.filesystemRoute("MEMORY.md", ...)` 与 `.filesystemRoute("memory/", ...)` 将记忆路由至 `SharedUserMemoryStore`，默认全开长期记忆、Flush 与上下文压缩；
+- **原生文件工具 + 无状态 Spring Bean 领域工具**：基础文件读写直接使用 AgentScope 原生 `FilesystemTool`（`read_file` / `write_file` / `edit_file` / `list_files` / `grep_files` / `glob_files`）；业务扩展工具（`BatchWriteFilesTool` / `InitWebAppTool` / `StageWebPreviewTool` / `PublishWorkspaceFilesTool` / `WebFetchAgentTool`）全部实现 `TaskAgentTool` 并声明为无状态 `@Component`，各自注入依赖、运行时从 `RuntimeContext` 读取 `TurnExecutionContext` 与 `AbstractSandboxFilesystem`，由 `TaskModeHandler` 自动收集注册；
 - **安全二进制预览与多端交付**：新增鉴权路由 `GET /api/artifacts/{id}/raw`（仅安全光栅图与 PDF 允许 `inline`，HTML/SVG 及其他强制 `attachment` + `Content-Security-Policy: default-src 'none'; sandbox` + `X-Content-Type-Options: nosniff`）；IM 无状态 HMAC 下载 `GET /api/artifacts/{id}/public-download/{filename}` 白名单扩展为 `PPT_FILE + WORKSPACE_FILE`（强制 `attachment + nosniff`）；`ConversationDetailVO.workspaceFiles` 与 `ChannelTaskInspectTool`（IM 主干 L2 深查）均返回完整文件产物清单，保障多端刷新与追问零丢失。
 
 ### 5.4 PPT 生成流水线（`processor/ppt/*` + `strategy/ppt/*`）
@@ -198,7 +199,7 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
 - **零公网 Webhook 暴露、纯净出站策略、三态场景策略与终态交付策略**：
   - 飞书走官方 `oapi-sdk:2.8.2` 长连接 WS（`FeishuWsGateway`，Java 21 虚拟线程启动），QQ 走 OpenAPI v2 WebSocket Gateway 状态机（`QqWsGateway`），均继承 `AbstractChannelWsGateway` 纯出站建连；`ChannelAdapterStrategy` 仅保留纯粹出站发送契约（`channelType` / `sendTextReply` / `sendFileReply` / `prefersPublicFileUrl`），渠道启停与 `appId` 唯一归口 `WebAgentProperties.Channel`；
   - `ChannelIngressServiceImpl` 委托 `ChannelReplyTemplates`、`ChannelTaskCoordinator`（进度视图增强与仅面向绑定站点预览的 `TASK` 发布）与 `strategy/channel/delivery/ChannelDeliveryExecutor`（`ChatDeliveryStrategy` / `TaskDeliveryStrategy` / `PptDeliveryStrategy`），单轮支持同时交付 WebApp 预览与 `WORKSPACE_FILE` 文件（飞书直传字节 / QQ 公网签名直链），并支持飞书/QQ 入站文件与图片自动下载入库 MinIO 供 Task 沙箱读取（未绑定群友发文件直接拦截）；
-  - `ChatModeHandler` 委托 `strategy/chat/ChatSceneExecutor` + 3 个 `ChatSceneStrategy`（`WebChatSceneStrategy` / `ImDmChatSceneStrategy` / `ImGroupChatSceneStrategy`）零 `if/else` 路由渠道场景并声明各自 `profileKey`（`web` / `im-dm` / `im-group`）；`HarnessAgentExecutor.AgentCacheKey(mode, profileKey, memoryPolicy)` 直接消费规格自声明的 `profileKey` 与 `AgentMemoryPolicy` 策略，执行器底层零渠道与布尔开关耦合；全项目 JSON 序列化/反序列化统一收敛至全局静态 `JsonUtils`（与 `Jackson2Config` 共用同一配置实例，零重复 `@Qualifier("jackson2ObjectMapper")` 注入）；
+  - `ChatModeHandler` 委托 `strategy/chat/ChatSceneExecutor` + 3 个 `ChatSceneStrategy`（`WebChatSceneStrategy` / `ImDmChatSceneStrategy` / `ImGroupChatSceneStrategy`）零 `if/else` 路由渠道场景并声明各自 `profileKey`（`web` / `im-dm` / `im-group`）；`HarnessAgentExecutor.AgentCacheKey(mode, profileKey)` 直接消费规格自声明的 `profileKey`，执行器底层零渠道与布尔开关耦合；全项目 JSON 序列化/反序列化统一收敛至全局静态 `JsonUtils`（与 `Jackson2Config` 共用同一配置实例，零重复 `@Qualifier("jackson2ObjectMapper")` 注入）；
   - QQ 被动回复携带的 `msg_id` 超 5 分钟返回非 2xx 时，`QqBotHttpClient` 自动剥离 `msg_id`/`msg_seq` 降级为主动消息重试 1 次。
 - **常驻 `CHAT` 主干 + `channel_task` / `channel_task_event` 分支→主干实时状态回流（L1 热推 + L2 按需深查）**：
   - 每个 IM 聊天窗口（DM / Group）通过 `channel_conversation_binding.trunk_conversation_id` 永久绑定 1 条常驻 `CHAT` 主干会话（仅 `/new` 时清空并归档任务）；
@@ -334,8 +335,8 @@ web-agent/
 | **同域 `<iframe>` 隔离** | 同域部署下所有 `/sites/` 与 `/sites-preview/` 均挂载严格 CSP（`connect-src 'none'; form-action 'none'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'`） | 对外全面开放前，将 `webagent.site.preview-base-url` / `publish-base-url` 切至独立预览子域 + 隔离 Cookie |
 | **RBAC 权限控制** | 已落地 `AdminRoleInterceptor` 实时查库校验 `/api/admin/**` 与 `/api/skills/**`（排除 `/api/skills/available`）的 `ADMIN` 角色，`UserVO.roles` 同步驱动前端技能管理入口显示 | 后续按需基于 `permissions` / `role_permissions` 与资源归属权开放普通用户上传私有 Skill |
 | **更多登录方式** | 已上线 邮箱密码 / 邮箱验证码 / GitHub / QQ 互联；手机号登录暂缓（受国内个人开发者短信签名政策限制） | 后续按需评估阿里云「号码认证服务（短信认证）」+ 人机校验，或办理个体户后一次性解锁微信扫码 + 企业短信 |
-| **云端构建沙箱** | 当前单机 Docker DooD + `LazyTaskSandboxSession` 单轮懒启动 + `--network=none` + `UserSandboxLock` | 流量增长后通过 `SandboxSpecFactory` 平滑切换至阿里云 AgentRun + NAS 弹性沙箱 |
-| **自动化验证** | 后端 `.\mvnw.cmd test` 275 用例 + 前端 Vitest 124 用例及 `vite build` 全部自动化通过 | 同步更新 `e2e-tests/` Playwright 端到端用例适配 Task 模式与 Skill 管理流程 |
+| **云端构建沙箱** | 已落地 `strategy/sandbox/` 双引擎策略：支持本地 Docker（默认 1C/1GB）与阿里云 AgentRun（FC 3.0 MicroVM）按 `WEBAGENT_SANDBOX_PROVIDER` 一键切换，AgentScope 原生托管快照与投影 | 后续按需以单类零侵入扩展 E2B / OpenSandbox / K8s `agent-sandbox` 策略，并可为 AgentRun 模板配自定义镜像 |
+| **自动化验证** | 后端 `.\mvnw.cmd test` 285 用例 + 前端 Vitest 124 用例及 `vite build` 全部自动化通过 | 同步更新 `e2e-tests/` Playwright 端到端用例适配 Task 模式与 Skill 管理流程 |
 
 ---
 

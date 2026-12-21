@@ -54,14 +54,9 @@ public class WebAgentProperties {
     private Site site = new Site();
 
     /**
-     * Docker 沙箱运行参数与资源限额配置。
+     * 沙箱运行参数与资源限额配置。
      */
     private Sandbox sandbox = new Sandbox();
-
-    /**
-     * 跨会话长期记忆开关配置。
-     */
-    private Memory memory = new Memory();
 
     /**
      * PostgreSQL 运行时 Skill 仓库与 Git 导入管理配置。
@@ -223,15 +218,19 @@ public class WebAgentProperties {
     }
 
     /**
-     * 沙箱镜像、配额与并发锁配置。
+     * 沙箱引擎、镜像、配额与并发锁配置。
      */
     @Data
     public static class Sandbox {
+        /**
+         * 沙箱执行引擎提供方（{@code docker} / {@code agentrun}，默认 {@code docker}）。
+         */
+        private String provider = "docker";
         private String image = "webagent/task-sandbox:v1";
         private String workspaceRoot = "/workspace";
         private String network = "none";
-        private long cpuCount = 2L;
-        private long memorySizeBytes = 3L << 30;
+        private long cpuCount = 1L;
+        private long memorySizeBytes = 1L << 30;
         private int maxIters = 80;
         private int execTimeoutSeconds = 180;
 
@@ -246,6 +245,20 @@ public class WebAgentProperties {
         private long maxWorkspaceFileBytes = 20L * 1024 * 1024;
         private int maxWorkspaceFilesPerTurn = 10;
         private Map<String, String> env = new LinkedHashMap<>(Map.of("CI", "1"));
+        private AgentRun agentrun = new AgentRun();
+
+        /**
+         * 阿里云 AgentRun 云沙箱最小必填配置（超时、重试、空闲回收等均沿用 SDK 官方推荐默认值）。
+         */
+        @Data
+        public static class AgentRun {
+            private String apiKey = "";
+            private String accountId = "";
+            private String region = "cn-hangzhou";
+            private String templateName = "";
+            private String mcpServerUrl = "";
+            private String dataPlaneBaseUrl = "";
+        }
     }
 
     /**
@@ -260,16 +273,6 @@ public class WebAgentProperties {
         private String gitCacheRootDir = "";
         private long routerSummaryTtlSeconds = 60L;
         private int maxResourceBytes = 1_048_576;
-    }
-
-    /**
-     * 长期记忆提取/整理开关配置。
-     */
-    @Data
-    public static class Memory {
-        private boolean flushEnabled = true;
-        private boolean consolidationEnabled = false;
-        private boolean compactionEnabled = false;
     }
 
     /**

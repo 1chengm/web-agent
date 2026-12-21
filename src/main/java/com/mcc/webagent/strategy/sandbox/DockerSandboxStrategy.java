@@ -1,0 +1,93 @@
+package com.mcc.webagent.strategy.sandbox;
+
+import com.mcc.webagent.agent.sandbox.StdinDockerSandboxClient;
+import com.mcc.webagent.config.WebAgentProperties;
+import io.agentscope.harness.agent.filesystem.spec.SandboxFilesystemSpec;
+import io.agentscope.harness.agent.sandbox.impl.docker.DockerFilesystemSpec;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
+
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * 本地 Docker 沙箱策略（{@code provider = "docker"}）：
+ * 挂载 {@link StdinDockerSandboxClient}、CPU/内存配额、网络模式及严格白名单环境变量过滤。
+ *
+ * @author web-agent
+ * @since 2026-12-22
+ */
+@Component
+@RequiredArgsConstructor
+public class DockerSandboxStrategy implements SandboxProviderStrategy {
+
+    public static final String PROVIDER = "docker";
+
+    private static final String ENV_CI_KEY = "CI";
+    private static final String ENV_CI_VALUE = "1";
+
+    private static final Set<String> BLOCKED_ENV_KEYS = Set.of(
+            "NODE_ENV",
+            "DASHSCOPE_API_KEY",
+            "OPENAI_API_KEY",
+            "OPENAI-API",
+            "MINIO_SECRET_KEY",
+            "MINIO_ACCESS_KEY",
+            "SPRING_DATASOURCE_PASSWORD",
+            "SPRING_DATA_REDIS_PASSWORD",
+            "JWT_SECRET");
+
+    private final WebAgentProperties properties;
+
+    @Override
+    public String provider() {
+        return PROVIDER;
+    }
+
+    @Override
+    public SandboxFilesystemSpec createSpec() {
+        WebAgentProperties.Sandbox cfg = properties.getSandbox();
+        DockerFilesystemSpec spec = new DockerFilesystemSpec()
+                .client(new StdinDockerSandboxClient())
+                .image(cfg.getImage())
+                .workspaceRoot(cfg.getWorkspaceRoot())
+                .cpuCount(cfg.getCpuCount())
+                .memorySizeBytes(cfg.getMemorySizeBytes())
+                .environment(buildAllowListedEnv());
+        if (StringUtils.hasText(cfg.getNetwork())) {
+            spec.network(cfg.getNetwork().trim());
+        }
+        return spec;
+    }
+
+    /**
+     * 按严格白名单过滤容器环境变量，强制注入 {@code CI=1} 并剔除 {@code NODE_ENV} 与密钥类变量。
+     */
+    public Map<String, String> buildAllowListedEnv() {
+        Map<String, String> configured = properties.getSandbox().getEnv();
+        Map<String, String> safe = new LinkedHashMap<>(8);
+        safe.put(ENV_CI_KEY, ENV_CI_VALUE);
+        if (configured == null) {
+            return safe;
+        }
+        for (Map.Entry<String, String> entry : configured.entrySet()) {
+            String key = entry.getKey();
+            if (!StringUtils.hasText(key) || entry.getValue() == null) {
+                continue;
+            }
+            String upper = key.trim().toUpperCase(Locale.ROOT);
+            if (BLOCKED_ENV_KEYS.contains(upper)
+                    || upper.contains("SECRET")
+                    || upper.contains("PASSWORD")
+                    || upper.contains("API_KEY")
+                    || upper.contains("TOKEN")) {
+                continue;
+            }
+            safe.put(key.trim(), entry.getValue());
+        }
+        return safe;
+    }
+}

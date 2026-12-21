@@ -1,7 +1,7 @@
 package com.mcc.webagent.service.impl;
 
 import com.mcc.webagent.agent.model.ModelFactory;
-import com.mcc.webagent.agent.sandbox.SandboxSpecFactory;
+import com.mcc.webagent.strategy.sandbox.DockerSandboxStrategy;
 import com.mcc.webagent.common.enums.DeployVersionStatusEnum;
 import com.mcc.webagent.common.enums.ModelProviderEnum;
 import com.mcc.webagent.common.enums.ModelSlotEnum;
@@ -64,8 +64,8 @@ class TurnServiceCursorAndSandboxTest {
         configured.put("CUSTOM_SAFE_FLAG", "yes");
         props.getSandbox().setEnv(configured);
 
-        SandboxSpecFactory factory = new SandboxSpecFactory(props, null);
-        Map<String, String> env = factory.buildAllowListedEnv();
+        DockerSandboxStrategy dockerStrategy = new DockerSandboxStrategy(props);
+        Map<String, String> env = dockerStrategy.buildAllowListedEnv();
 
         assertThat(env).containsEntry("CI", "1").containsEntry("CUSTOM_SAFE_FLAG", "yes");
         assertThat(env).doesNotContainKeys("NODE_ENV", "DASHSCOPE_API_KEY", "OPENAI-API", "SPRING_DATASOURCE_PASSWORD");

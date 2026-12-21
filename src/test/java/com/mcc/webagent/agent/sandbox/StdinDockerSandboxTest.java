@@ -1,7 +1,8 @@
 package com.mcc.webagent.agent.sandbox;
 
-import com.mcc.webagent.common.enums.SandboxProfileEnum;
 import com.mcc.webagent.config.WebAgentProperties;
+import com.mcc.webagent.strategy.sandbox.DockerSandboxStrategy;
+import com.mcc.webagent.strategy.sandbox.SandboxProviderExecutor;
 import io.agentscope.harness.agent.sandbox.Sandbox;
 import io.agentscope.harness.agent.sandbox.SandboxContext;
 import io.agentscope.harness.agent.sandbox.WorkspaceSpec;
@@ -22,7 +23,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * {@link StdinDockerSandbox} 与 {@link StdinDockerSandboxClient} 单元测试：
- * 验证路径安全校验、父目录解析、客户端实例包装及 {@link SandboxSpecFactory} 注入装配。
+ * 验证路径安全校验、父目录解析、客户端实例包装及 {@link DockerSandboxStrategy} 注入装配。
  *
  * @author web-agent
  * @since 2026-11-25
@@ -47,11 +48,12 @@ class StdinDockerSandboxTest {
     }
 
     @Test
-    void specFactoryWiresStdinDockerSandboxClient() {
+    void dockerStrategyWiresStdinDockerSandboxClient() {
         WebAgentProperties props = new WebAgentProperties();
-        SandboxSpecFactory factory = new SandboxSpecFactory(props, null);
+        SandboxProviderExecutor executor = new SandboxProviderExecutor(
+                props, null, List.of(new DockerSandboxStrategy(props)));
 
-        SandboxContext context = factory.createSandboxContext(SandboxProfileEnum.TASK);
+        SandboxContext context = executor.resolveSpec().toSandboxContext();
         assertThat(context.getClient()).isInstanceOf(StdinDockerSandboxClient.class);
     }
 

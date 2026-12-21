@@ -30,11 +30,9 @@ import io.agentscope.core.tool.Toolkit;
 import io.agentscope.harness.agent.DistributedStore;
 import io.agentscope.harness.agent.HarnessAgent;
 import io.agentscope.harness.agent.IsolationScope;
-import io.agentscope.harness.agent.filesystem.AbstractFilesystem;
-import io.agentscope.harness.agent.filesystem.RoutedSandboxFilesystem;
 import io.agentscope.harness.agent.filesystem.remote.RemoteFilesystem;
-import io.agentscope.harness.agent.filesystem.sandbox.SandboxBackedFilesystem;
 import io.agentscope.harness.agent.filesystem.spec.RemoteFilesystemSpec;
+import io.agentscope.harness.agent.memory.MemoryConfig;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -55,7 +53,7 @@ import java.util.function.Consumer;
 
 /**
  * 基于组合模式的 AgentScope {@link HarnessAgent} 统一运行执行器：
- * 集中托管各模式缓存实例（按 {@link AgentMemoryPolicy} 隔离记忆策略）、公共 {@link HarnessAgent.Builder} 基座、
+ * 集中托管各模式缓存实例、公共 {@link HarnessAgent.Builder} 基座、
  * 跨模式共享用户长期记忆（{@link SharedUserMemoryStore}）、轮次中间件、流式执行、协作式中断以及容器停机销毁。
  *
  * @author mcc
@@ -68,7 +66,6 @@ public class HarnessAgentExecutor {
     public static final long CANCEL_FALLBACK_DELAY_MS = 1500L;
 
     private static final String WORKSPACE_ROOT_DIR = "web-agent-workspaces";
-    private static final String NO_MEMORY_WORKSPACE_SUFFIX = "-nomem";
 
     private final WebAgentProperties properties;
     private final ModelFactory modelFactory;
@@ -79,13 +76,12 @@ public class HarnessAgentExecutor {
     private final Map<AgentCacheKey, HarnessAgent> cachedAgents = new ConcurrentHashMap<>(8);
 
     /**
-     * Agent 实例缓存复合键：由 {@link HarnessRunSpec} 自身声明的 {@code (mode, profileKey)} 与 {@link AgentMemoryPolicy} 共同隔离，
-     * 执行器底层不感知上层渠道业务细节。
+     * Agent 实例缓存复合键：由 {@link HarnessRunSpec} 自身声明的 {@code (mode, profileKey)} 隔离。
      */
-    public record AgentCacheKey(AgentModeEnum mode, String profileKey, AgentMemoryPolicy memoryPolicy) {
+    public record AgentCacheKey(AgentModeEnum mode, String profileKey) {
 
-        public static AgentCacheKey from(HarnessRunSpec spec, AgentMemoryPolicy memoryPolicy) {
-            return new AgentCacheKey(spec.mode(), spec.profileKey(), memoryPolicy);
+        public static AgentCacheKey from(HarnessRunSpec spec) {
+            return new AgentCacheKey(spec.mode(), spec.profileKey());
         }
     }
 
@@ -96,9 +92,8 @@ public class HarnessAgentExecutor {
             TurnExecutionContext ctx,
             HarnessRunSpec spec,
             Consumer<TurnExecutionHandle> onHandleReady) {
-        AgentMemoryPolicy memoryPolicy = AgentMemoryPolicy.fromContext(ctx);
-        AgentCacheKey cacheKey = AgentCacheKey.from(spec, memoryPolicy);
-        HarnessAgent agent = cachedAgents.computeIfAbsent(cacheKey, key -> buildAgent(spec, key.memoryPolicy()));
+        AgentCacheKey cacheKey = AgentCacheKey.from(spec);
+        HarnessAgent agent = cachedAgents.computeIfAbsent(cacheKey, key -> buildAgent(spec));
         executeWithAgent(agent, ctx, spec, onHandleReady);
     }
 
@@ -123,6 +118,7 @@ public class HarnessAgentExecutor {
                 .userId(ctx.resolveAgentUserKey())
                 .sessionId(ctx.sessionId())
                 .build();
+        runtimeContext.put(TurnExecutionContext.class, ctx);
         runtimeContext.put(AgentEventMapper.class, ctx.eventMapper());
         runtimeContext.put(
                 TurnModelOptions.class,
@@ -186,13 +182,11 @@ public class HarnessAgentExecutor {
     }
 
     /**
-     * 构造统一配置的 {@link HarnessAgent.Builder} 基座（含模型槽位、公共中间件、超时、权限与 {@link AgentMemoryPolicy}），
-     * 供缓存模式与单轮沙箱模式共享，消除重复拼装。
+     * 构造统一配置的 {@link HarnessAgent.Builder} 基座（默认开启长期记忆、Flush 与上下文压缩）。
      */
-    public HarnessAgent.Builder createBaseBuilder(
-            HarnessRunSpec spec, Path workspaceDir, AgentMemoryPolicy memoryPolicy) {
+    public HarnessAgent.Builder createBaseBuilder(HarnessRunSpec spec, Path workspaceDir) {
         String agentId = spec.agentId();
-        HarnessAgent.Builder builder = HarnessAgent.builder()
+        return HarnessAgent.builder()
                 .agentId(agentId)
                 .name(agentId)
                 .workspace(workspaceDir)
@@ -202,7 +196,6 @@ public class HarnessAgentExecutor {
                 .maxIters(spec.maxIters())
                 .checkRunning(false)
                 .disableWebTools()
-                .disableFilesystemTools()
                 .disableSubagents()
                 .disableDynamicSubagents()
                 .disableDefaultWorkspaceSkills()
@@ -212,20 +205,14 @@ public class HarnessAgentExecutor {
                 .toolExecutionConfig(ExecutionConfig.builder()
                         .timeout(Duration.ofSeconds(properties.getSandbox().getToolTimeoutSeconds()))
                         .build())
+                .memory(MemoryConfig.builder()
+                        .model(modelFactory.resolve(ModelSlotEnum.MEMORY).getModel())
+                        .flushTrigger(MemoryConfig.FlushTrigger.always())
+                        .build())
                 .middleware(new TurnOptionsMiddleware())
                 .middleware(new ToolArgsCaptureMiddleware(EventSourceEnum.MAIN));
-        memoryPolicy.apply(builder, modelFactory, properties.getMemory());
-        return builder;
     }
 
-    /**
-     * 驱逐指定模式下某用户会话在 JVM 内存中的 AgentScope 状态缓存。
-     */
-    public void evictStateCache(AgentModeEnum mode, Long userId, String sessionId) {
-        if (userId != null) {
-            evictStateCache(mode, String.valueOf(userId), sessionId);
-        }
-    }
 
     /**
      * 按隔离键 {@code agentUserKey} 同时驱逐指定模式各记忆策略缓存位中的状态缓存。
@@ -246,28 +233,16 @@ public class HarnessAgentExecutor {
     }
 
     /**
-     * 为沙箱文件系统统一挂载跨模式共享长期记忆路由（{@code MEMORY.md} / {@code memory/}），
-     * 禁用记忆时直接返回原沙箱文件系统，命名空间与 {@link RemoteFilesystemSpec} 严格对齐。
+     * 为原生沙箱 {@link HarnessAgent.Builder} 挂载跨模式共享长期记忆路由（{@code MEMORY.md} / {@code memory/}），
+     * 命名空间与 {@link RemoteFilesystemSpec} 严格对齐。
      */
-    public AbstractFilesystem wrapSandboxWithMemoryRoutes(
-            SandboxBackedFilesystem sandboxFs, String agentId, AgentMemoryPolicy memoryPolicy) {
-        if (!memoryPolicy.isEnabled()) {
-            return sandboxFs;
-        }
-        RemoteFilesystem rootMemoryFs = new RemoteFilesystem(
+    public void applyMemoryRoutes(HarnessAgent.Builder builder, String agentId) {
+        builder.filesystemRoute("MEMORY.md", new RemoteFilesystem(
                 sharedUserMemoryStore,
-                rc -> List.of("agents", agentId, "users", resolveUserSegment(rc), "root"));
-        RemoteFilesystem dailyMemoryFs = new RemoteFilesystem(
+                rc -> List.of("agents", agentId, "users", resolveUserSegment(rc), "root")));
+        builder.filesystemRoute("memory/", new RemoteFilesystem(
                 sharedUserMemoryStore,
-                rc -> List.of("agents", agentId, "users", resolveUserSegment(rc), "memory"));
-        Map<String, AbstractFilesystem> routes = new LinkedHashMap<>(4);
-        routes.put("MEMORY.md", rootMemoryFs);
-        routes.put("memory/", dailyMemoryFs);
-        return new RoutedSandboxFilesystem(sandboxFs, routes);
-    }
-
-    public DistributedStore distributedStore() {
-        return distributedStore;
+                rc -> List.of("agents", agentId, "users", resolveUserSegment(rc), "memory")));
     }
 
     private static String resolveUserSegment(RuntimeContext rc) {
@@ -275,22 +250,27 @@ public class HarnessAgentExecutor {
         return (uid != null && !uid.isBlank()) ? uid.trim() : "anonymous";
     }
 
-    HarnessAgent buildAgent(HarnessRunSpec spec, AgentMemoryPolicy memoryPolicy) {
-        String agentId = spec.agentId();
-        String workspaceDirName = memoryPolicy.isEnabled() ? agentId : agentId + NO_MEMORY_WORKSPACE_SUFFIX;
-        Path workspaceDir = Path.of(System.getProperty("java.io.tmpdir"), WORKSPACE_ROOT_DIR, workspaceDirName);
+    /**
+     * 解析并确保指定模式的固定工作目录存在（供框架原生 Skill 缓存投影与工作区上下文共享复用，免每轮建删临时目录）。
+     */
+    public Path resolveWorkspaceDir(String agentId) {
+        Path workspaceDir = Path.of(System.getProperty("java.io.tmpdir"), WORKSPACE_ROOT_DIR, agentId);
         try {
             Files.createDirectories(workspaceDir);
+            return workspaceDir;
         } catch (IOException e) {
             throw new IllegalStateException("创建 Agent 工作目录失败", e);
         }
+    }
 
-        HarnessAgent.Builder builder = createBaseBuilder(spec, workspaceDir, memoryPolicy)
+    HarnessAgent buildAgent(HarnessRunSpec spec) {
+        Path workspaceDir = resolveWorkspaceDir(spec.agentId());
+
+        HarnessAgent.Builder builder = createBaseBuilder(spec, workspaceDir)
+                .disableFilesystemTools()
                 .disableShellTool()
-                .disableDynamicSkills();
-        if (memoryPolicy.isEnabled()) {
-            builder.filesystem(new RemoteFilesystemSpec(sharedUserMemoryStore).isolationScope(IsolationScope.USER));
-        }
+                .disableDynamicSkills()
+                .filesystem(new RemoteFilesystemSpec(sharedUserMemoryStore).isolationScope(IsolationScope.USER));
 
         Toolkit toolkit = spec.toolkitSupplier() != null ? spec.toolkitSupplier().get() : null;
         if (toolkit == null) {

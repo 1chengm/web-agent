@@ -2,7 +2,6 @@ package com.mcc.webagent.agent.tool;
 
 import com.mcc.webagent.agent.builder.VueTemplateInitializer;
 import com.mcc.webagent.agent.context.TurnExecutionContext;
-import com.mcc.webagent.agent.sandbox.LazyTaskSandboxSession;
 import com.mcc.webagent.common.constant.AgentPromptConstant;
 import com.mcc.webagent.common.enums.EventSourceEnum;
 import com.mcc.webagent.common.util.JsonUtils;
@@ -10,9 +9,10 @@ import com.mcc.webagent.model.dto.SiteDTO;
 import com.mcc.webagent.service.SiteService;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.message.ToolResultBlock;
-import io.agentscope.core.tool.AgentTool;
 import io.agentscope.core.tool.ToolCallParam;
+import io.agentscope.harness.agent.filesystem.sandbox.AbstractSandboxFilesystem;
 import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
@@ -26,12 +26,12 @@ import java.util.Map;
  * @author web-agent
  * @since 2026-12-19
  */
+@Component
 @RequiredArgsConstructor
-public class InitWebAppTool implements AgentTool {
+public class InitWebAppTool implements TaskAgentTool {
 
     public static final String TOOL_NAME = "init_web_app";
 
-    private final LazyTaskSandboxSession session;
     private final SiteService siteService;
     private final VueTemplateInitializer templateInitializer;
 
@@ -63,18 +63,19 @@ public class InitWebAppTool implements AgentTool {
             Map<String, Object> input = param != null && param.getInput() != null ? param.getInput() : Map.of();
             String title = input.get("title") != null ? String.valueOf(input.get("title")).trim() : null;
 
-            TurnExecutionContext turnCtx = session.turnContext();
-            RuntimeContext sandboxCtx = session.sandboxRuntimeContext();
+            RuntimeContext rc = param != null ? param.getRuntimeContext() : null;
+            TurnExecutionContext turnCtx = rc != null ? rc.get(TurnExecutionContext.class) : null;
+            AbstractSandboxFilesystem fs = rc != null ? rc.get(AbstractSandboxFilesystem.class) : null;
+            if (turnCtx == null || fs == null) {
+                return ToolResultBlock.error("沙箱执行上下文未就绪");
+            }
             turnCtx.eventMapper().emitStatus(EventSourceEnum.MAIN, "正在初始化 Vue 3 网页应用工程与离线依赖…");
 
             SiteDTO site = siteService.findByConversationId(turnCtx.conversationId());
             if (site == null) {
                 site = siteService.createForConversation(turnCtx.userId(), turnCtx.conversationId(), title);
             }
-            session.bindSiteId(site.getId());
-
-            templateInitializer.ensureInitialized(session.filesystem(), sandboxCtx);
-            session.markVueProjectInitialized();
+            templateInitializer.ensureInitialized(fs, rc);
 
             Map<String, Object> out = new LinkedHashMap<>(6);
             out.put("success", Boolean.TRUE);

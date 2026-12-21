@@ -23,15 +23,12 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
-import java.util.Collections;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -39,7 +36,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 双键记忆隔离、群聊无记忆 {@link HarnessAgent} 构建与 {@link ChatModeHandler} 群聊提示词切换单元测试。
+ * 场景缓存键隔离、{@link HarnessAgentExecutor} 构建及 {@link ChatModeHandler} 群聊提示词切换单元测试。
  *
  * @author web-agent
  * @since 2026-12-05
@@ -47,7 +44,7 @@ import static org.mockito.Mockito.when;
 class HarnessAgentExecutorMemoryIsolationTest {
 
     @Test
-    void shouldUseGroupScopedKeyAndDisableMemoryForGroupConversations() {
+    void shouldIsolateAgentCacheKeyByModeAndProfileKey() {
         TurnExecutionContext groupCtx = TurnExecutionContext.builder()
                 .userId(900L)
                 .conversationId(99L)
@@ -64,17 +61,16 @@ class HarnessAgentExecutorMemoryIsolationTest {
                 .build();
 
         assertEquals("group:qq_bot:grp-88", groupCtx.resolveAgentUserKey());
-        assertTrue(groupCtx.disableLongTermMemory());
         assertEquals("[发言人: 群友#a3f9] 你好", groupCtx.buildPrefixedUserContent());
         assertEquals("你好", groupCtx.userContent());
-        // 基于 (mode, profileKey, memoryEnabled) 的缓存键严格隔离 Web Chat / IM DM Chat / IM Group Chat
+
         HarnessRunSpec webSpec = HarnessRunSpec.simple(AgentModeEnum.CHAT, "web", ModelSlotEnum.CHAT, "sys", 12, "hi");
         HarnessRunSpec imDmSpec = HarnessRunSpec.simple(AgentModeEnum.CHAT, "im-dm", ModelSlotEnum.CHAT, "sys", 12, "hi");
         HarnessRunSpec imGroupSpec = HarnessRunSpec.simple(AgentModeEnum.CHAT, "im-group", ModelSlotEnum.CHAT, "sys", 12, "hi");
-        HarnessAgentExecutor.AgentCacheKey webChatKey = HarnessAgentExecutor.AgentCacheKey.from(webSpec, AgentMemoryPolicy.ENABLED);
-        HarnessAgentExecutor.AgentCacheKey imDmChatKey = HarnessAgentExecutor.AgentCacheKey.from(imDmSpec, AgentMemoryPolicy.ENABLED);
-        HarnessAgentExecutor.AgentCacheKey imGroupChatKey = HarnessAgentExecutor.AgentCacheKey.from(imGroupSpec, AgentMemoryPolicy.DISABLED);
-        assertEquals(new HarnessAgentExecutor.AgentCacheKey(AgentModeEnum.CHAT, "web", AgentMemoryPolicy.ENABLED), webChatKey);
+        HarnessAgentExecutor.AgentCacheKey webChatKey = HarnessAgentExecutor.AgentCacheKey.from(webSpec);
+        HarnessAgentExecutor.AgentCacheKey imDmChatKey = HarnessAgentExecutor.AgentCacheKey.from(imDmSpec);
+        HarnessAgentExecutor.AgentCacheKey imGroupChatKey = HarnessAgentExecutor.AgentCacheKey.from(imGroupSpec);
+        assertEquals(new HarnessAgentExecutor.AgentCacheKey(AgentModeEnum.CHAT, "web"), webChatKey);
         assertNotEquals(webChatKey, imDmChatKey);
         assertNotEquals(imDmChatKey, imGroupChatKey);
         assertNotEquals(webChatKey, imGroupChatKey);
@@ -89,13 +85,12 @@ class HarnessAgentExecutorMemoryIsolationTest {
                 .build();
         assertEquals("7", dmCtx.resolveAgentUserKey());
         assertFalse(dmCtx.disableLongTermMemory());
-        assertEquals("你好", dmCtx.buildPrefixedUserContent());
         assertEquals(ChannelTypeEnum.WEB, dmCtx.sourceChannel());
         assertEquals(ChannelChatScopeEnum.DM, dmCtx.sourceScope());
     }
 
     @Test
-    void shouldBuildGroupAgentWithoutSharedUserMemoryStoreAndUseItWhenMemoryEnabled() {
+    void shouldBuildAgentWithDefaultEnabledMemoryAndSharedStore() {
         WebAgentProperties props = new WebAgentProperties();
         ModelFactory modelFactory = Mockito.mock(ModelFactory.class);
         Model chatModel = Mockito.mock(Model.class);
@@ -109,22 +104,18 @@ class HarnessAgentExecutorMemoryIsolationTest {
         when(distributedStore.baseStore()).thenReturn(baseStore);
 
         HarnessAgentExecutor executor = new HarnessAgentExecutor(
-                props, modelFactory, distributedStore, null, null);
+                props, modelFactory, distributedStore, new SharedUserMemoryStore(baseStore), null);
 
-        HarnessRunSpec groupSpec = HarnessRunSpec.simple(
+        HarnessRunSpec chatSpec = HarnessRunSpec.simple(
                 AgentModeEnum.CHAT,
                 ModelSlotEnum.CHAT,
                 AgentPromptConstant.CHAT_GROUP_SYSTEM_PROMPT,
                 12,
                 "[发言人: 群友#a3f9] 你好");
 
-        // AgentMemoryPolicy.DISABLED 时严禁访问 sharedUserMemoryStore，应成功构建物理四禁群聊 Agent
-        HarnessAgent groupAgent = executor.buildAgent(groupSpec, AgentMemoryPolicy.DISABLED);
-        assertNotNull(groupAgent);
-        groupAgent.close();
-
-        // AgentMemoryPolicy.ENABLED 时依赖 sharedUserMemoryStore
-        assertThrows(IllegalArgumentException.class, () -> executor.buildAgent(groupSpec, AgentMemoryPolicy.ENABLED));
+        HarnessAgent agent = executor.buildAgent(chatSpec);
+        assertNotNull(agent);
+        agent.close();
     }
 
     @Test

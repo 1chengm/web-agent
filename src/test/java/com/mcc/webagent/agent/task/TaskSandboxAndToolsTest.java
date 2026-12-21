@@ -4,10 +4,7 @@ import com.mcc.webagent.agent.context.TurnExecutionContext;
 import com.mcc.webagent.agent.event.AgentEventMapper;
 import com.mcc.webagent.agent.mode.TaskModeHandler;
 import com.mcc.webagent.agent.model.ModelFactory;
-import com.mcc.webagent.agent.sandbox.LazySandboxFilesystem;
-import com.mcc.webagent.agent.sandbox.LazyTaskSandboxSession;
-import com.mcc.webagent.agent.sandbox.SandboxSpecFactory;
-import com.mcc.webagent.agent.sandbox.UserSandboxLock;
+import com.mcc.webagent.agent.tool.BatchWriteFilesTool;
 import com.mcc.webagent.agent.tool.PublishWorkspaceFilesTool;
 import com.mcc.webagent.common.enums.AgentModeEnum;
 import com.mcc.webagent.common.enums.ArtifactKindEnum;
@@ -20,29 +17,37 @@ import com.mcc.webagent.model.vo.WorkspaceFileArtifactVO;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.message.ToolResultBlock;
 import io.agentscope.core.tool.ToolCallParam;
-import io.agentscope.harness.agent.DistributedStore;
-import io.agentscope.harness.agent.filesystem.RoutedSandboxFilesystem;
 import io.agentscope.harness.agent.filesystem.model.ExecuteResponse;
 import io.agentscope.harness.agent.filesystem.model.FileDownloadResponse;
-import io.agentscope.harness.agent.filesystem.sandbox.SandboxBackedFilesystem;
+import io.agentscope.harness.agent.filesystem.model.FileUploadResponse;
+import io.agentscope.harness.agent.filesystem.sandbox.AbstractSandboxFilesystem;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 
-import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicBoolean;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
- * Task 模式沙箱与工具核心单元测试：
- * 覆盖 {@link TaskFilesystemTools} 路径与动态 Vue 锁防护、{@link PublishWorkspaceFilesTool} 安全提取与事件推送、
- * {@link LazyTaskSandboxSession} 零容器懒启动、{@link TaskModeHandler} 模型槽位回退链及 {@link RoutedSandboxFilesystem} 路由契约。
+ * Task 模式工具核心单元测试：
+ * 覆盖 {@link BatchWriteFilesTool} 路径防护与批量上传、{@link PublishWorkspaceFilesTool} 安全提取与事件推送、
+ * {@link TaskModeHandler} 提示词装配及模型槽位回退链。
  *
  * @author web-agent
  * @since 2026-12-19
@@ -50,68 +55,49 @@ import static org.mockito.Mockito.*;
 class TaskSandboxAndToolsTest {
 
     @Test
-    void taskFilesystemPathValidationShouldProtectSkillsCacheTraversalAndDynamicVueLock() {
-        // 1. 合法路径标准化
-        assertEquals("output/chart.png", TaskFilesystemTools.normalizeAndValidatePath("/workspace/output/chart.png", true, false));
-        assertEquals("src/App.vue", TaskFilesystemTools.normalizeAndValidatePath("./src/App.vue", true, true));
-
-        // 2. 路径穿越与越界绝对路径永远拦截
-        assertThrows(IllegalArgumentException.class,
-                () -> TaskFilesystemTools.normalizeAndValidatePath("../etc/passwd", false, false));
-        assertThrows(IllegalArgumentException.class,
-                () -> TaskFilesystemTools.normalizeAndValidatePath("/etc/hosts", false, false));
-
-        // 3. .skills-cache/ 与 uploads/ 永远禁止写入（允许读取），node_modules/ / dist/ / .git/ 禁止写入
+    void batchWriteFilesToolShouldValidatePathsAndUploadInSingleBatch() {
+        assertEquals("output/chart.png", BatchWriteFilesTool.normalizeWorkspacePath("/workspace/output/chart.png", true));
+        assertEquals("src/App.vue", BatchWriteFilesTool.normalizeWorkspacePath("./src/App.vue", true));
         assertEquals(".skills-cache/global/pg/demo/SKILL.md",
-                TaskFilesystemTools.normalizeAndValidatePath(".skills-cache/global/pg/demo/SKILL.md", false, false));
+                BatchWriteFilesTool.normalizeWorkspacePath(".skills-cache/global/pg/demo/SKILL.md", false));
         assertEquals("uploads/sales.csv",
-                TaskFilesystemTools.normalizeAndValidatePath("uploads/sales.csv", false, false));
+                BatchWriteFilesTool.normalizeWorkspacePath("uploads/sales.csv", false));
+
         assertThrows(IllegalArgumentException.class,
-                () -> TaskFilesystemTools.normalizeAndValidatePath(".skills-cache/global/pg/demo/scripts/run.py", true, false));
+                () -> BatchWriteFilesTool.normalizeWorkspacePath("../etc/passwd", false));
         assertThrows(IllegalArgumentException.class,
-                () -> TaskFilesystemTools.normalizeAndValidatePath("uploads/sales.csv", true, false));
+                () -> BatchWriteFilesTool.normalizeWorkspacePath("/etc/hosts", false));
         assertThrows(IllegalArgumentException.class,
-                () -> TaskFilesystemTools.normalizeAndValidatePath("node_modules/vue/index.js", true, false));
-
-        // 4. 动态 Vue 骨架锁：未初始化 Vue 项目时允许写普通文件；初始化后锁定 vite.config.ts / src/main.ts
-        assertEquals("vite.config.ts", TaskFilesystemTools.normalizeAndValidatePath("vite.config.ts", true, false));
+                () -> BatchWriteFilesTool.normalizeWorkspacePath(".skills-cache/global/pg/demo/scripts/run.py", true));
         assertThrows(IllegalArgumentException.class,
-                () -> TaskFilesystemTools.normalizeAndValidatePath("vite.config.ts", true, true));
+                () -> BatchWriteFilesTool.normalizeWorkspacePath("uploads/sales.csv", true));
         assertThrows(IllegalArgumentException.class,
-                () -> TaskFilesystemTools.normalizeAndValidatePath("src/main.ts", true, true));
-    }
+                () -> BatchWriteFilesTool.normalizeWorkspacePath("node_modules/vue/index.js", true));
+        assertThrows(IllegalArgumentException.class,
+                () -> BatchWriteFilesTool.normalizeWorkspacePath(".env.local", true));
 
-    @Test
-    void lazyTaskSandboxSessionShouldNeverAcquireLockOrStartWhenUntouched(@TempDir Path tempDir) {
-        SandboxSpecFactory specFactory = mock(SandboxSpecFactory.class);
-        UserSandboxLock userSandboxLock = mock(UserSandboxLock.class);
-        DistributedStore store = mock(DistributedStore.class);
-        ArtifactManager artifactManager = mock(ArtifactManager.class);
-        AgentEventMapper mapper = mock(AgentEventMapper.class);
+        AbstractSandboxFilesystem fs = mock(AbstractSandboxFilesystem.class);
+        when(fs.uploadFiles(any(), any())).thenReturn(List.of(
+                FileUploadResponse.success("a.py"), FileUploadResponse.success("b.py")));
+        RuntimeContext rc = RuntimeContext.builder().userId("10").sessionId("task-20").build();
+        rc.put(AbstractSandboxFilesystem.class, fs);
 
-        TurnExecutionContext ctx = TurnExecutionContext.builder()
-                .userId(10L).conversationId(20L).turnId(30L).sessionId("task-20")
-                .mode(AgentModeEnum.TASK).userContent("我们讨论一下需求方案").eventMapper(mapper).build();
-
-        WebAgentProperties props = new WebAgentProperties();
-        props.getSkill().setCacheRootDir(tempDir.toString());
-        try (LazyTaskSandboxSession session = new LazyTaskSandboxSession(
-                ctx, props, specFactory, userSandboxLock, store, artifactManager)) {
-            LazySandboxFilesystem lazyFs = session.filesystem();
-
-            // 验证继承自 SandboxBackedFilesystem 且可安全包装为 RoutedSandboxFilesystem（避免降级 CompositeFilesystem）
-            assertInstanceOf(SandboxBackedFilesystem.class, lazyFs);
-            RoutedSandboxFilesystem routed = new RoutedSandboxFilesystem(lazyFs, Map.of());
-            assertInstanceOf(RoutedSandboxFilesystem.class, routed);
-            assertFalse(session.isStarted());
-        }
-
-        verifyNoInteractions(userSandboxLock, specFactory, store);
+        BatchWriteFilesTool tool = new BatchWriteFilesTool();
+        ToolCallParam param = ToolCallParam.builder()
+                .runtimeContext(rc)
+                .input(Map.of("files", List.of(
+                        Map.of("path", "a.py", "content", "print(1)"),
+                        Map.of("path", "b.py", "content", "print(2)"))))
+                .build();
+        ToolResultBlock res = tool.callAsync(param).block();
+        assertNotNull(res);
+        assertTrue(res.getOutput().toString().contains("共 2 个文件"));
+        verify(fs, times(1)).uploadFiles(eq(rc), argThat(list -> list.size() == 2));
     }
 
     @Test
     void publishWorkspaceFilesToolShouldValidateArchiveAndEmitReadyArtifactEvent() {
-        LazyTaskSandboxSession session = mock(LazyTaskSandboxSession.class);
+        AbstractSandboxFilesystem fs = mock(AbstractSandboxFilesystem.class);
         ArtifactManager artifactManager = mock(ArtifactManager.class);
         AgentEventMapper eventMapper = mock(AgentEventMapper.class);
 
@@ -119,12 +105,14 @@ class TaskSandboxAndToolsTest {
                 .userId(10L).conversationId(20L).turnId(30L).sessionId("task-20")
                 .mode(AgentModeEnum.TASK).userContent("画图").eventMapper(eventMapper).build();
 
-        when(session.turnContext()).thenReturn(ctx);
+        RuntimeContext rc = RuntimeContext.builder().userId("10").sessionId("task-20").build();
+        rc.put(TurnExecutionContext.class, ctx);
+        rc.put(AbstractSandboxFilesystem.class, fs);
 
         byte[] pngBytes = new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A};
-        when(session.execute(contains("os.path.realpath"), anyInt()))
+        when(fs.execute(eq(rc), contains("os.path.realpath"), anyInt()))
                 .thenReturn(new ExecuteResponse("", 0, false));
-        when(session.downloadFiles(eq(List.of("/workspace/output/chart.png"))))
+        when(fs.downloadFiles(eq(rc), eq(List.of("/workspace/output/chart.png"))))
                 .thenReturn(List.of(FileDownloadResponse.success("/workspace/output/chart.png", pngBytes)));
 
         WorkspaceFileArtifactVO savedVo = WorkspaceFileArtifactVO.builder()
@@ -143,10 +131,10 @@ class TaskSandboxAndToolsTest {
                 .build();
         when(artifactManager.insertWorkspaceFile(any())).thenReturn(savedVo);
 
-        PublishWorkspaceFilesTool tool = new PublishWorkspaceFilesTool(session, artifactManager, new WebAgentProperties());
+        PublishWorkspaceFilesTool tool = new PublishWorkspaceFilesTool(artifactManager, new WebAgentProperties());
 
-        // 1. 合法文件发布成功
         ToolCallParam okParam = ToolCallParam.builder()
+                .runtimeContext(rc)
                 .input(Map.of("files", List.of(Map.of(
                         "path", "output/chart.png",
                         "title", "销售趋势图",
@@ -175,8 +163,8 @@ class TaskSandboxAndToolsTest {
                 argThat((Map<String, Object> meta) ->
                         "chart.png".equals(meta.get("filename")) && "image/png".equals(meta.get("contentType"))));
 
-        // 2. 禁止发布 .skills-cache/ 或路径穿越文件
         ToolCallParam badParam = ToolCallParam.builder()
+                .runtimeContext(rc)
                 .input(Map.of("files", List.of(Map.of("path", ".skills-cache/global/pg/a/SKILL.md"))))
                 .build();
         ToolResultBlock badResult = tool.callAsync(badParam).block();
@@ -213,7 +201,6 @@ class TaskSandboxAndToolsTest {
         TaskModeHandler handler = new TaskModeHandler(
                 new WebAgentProperties(), null, null, null, null, null, null, null);
 
-        // 1. 纯脚本/数据分析任务（无 siteId、无选区）→ 不注入 Vue 网页规则，保持提示词清爽
         TurnExecutionContext scriptCtx = TurnExecutionContext.builder()
                 .userId(10L).conversationId(20L).turnId(30L).sessionId("task-20")
                 .mode(AgentModeEnum.TASK).userContent("帮我把图表画出来")
@@ -225,7 +212,6 @@ class TaskSandboxAndToolsTest {
         assertTrue(scriptPrompt.contains("/workspace/uploads/sales.csv"));
         assertTrue(scriptPrompt.endsWith("帮我把图表画出来"));
 
-        // 2. 已绑定站点或存在选区时 → 按需注入 <web_app_edit_rules> 与 <selected_elements>
         TurnExecutionContext siteCtx = TurnExecutionContext.builder()
                 .userId(10L).conversationId(20L).turnId(31L).sessionId("task-20")
                 .mode(AgentModeEnum.TASK).siteId(55L).userContent("修改按钮颜色")

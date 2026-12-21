@@ -123,11 +123,12 @@ webagent:
     max-total-bytes: ${WEBAGENT_SITE_MAX_TOTAL_BYTES:52428800}
     dev-static-serving: ${WEBAGENT_SITE_DEV_STATIC_SERVING:false}
   sandbox:
+    provider: ${WEBAGENT_SANDBOX_PROVIDER:docker}
     image: ${WEBAGENT_SANDBOX_IMAGE:webagent/task-sandbox:v1}
     workspace-root: ${WEBAGENT_SANDBOX_WORKSPACE_ROOT:/workspace}
     network: ${WEBAGENT_SANDBOX_NETWORK:none}
-    cpu-count: ${WEBAGENT_SANDBOX_CPU_COUNT:2}
-    memory-size-bytes: ${WEBAGENT_SANDBOX_MEMORY_BYTES:3221225472}
+    cpu-count: ${WEBAGENT_SANDBOX_CPU_COUNT:1}
+    memory-size-bytes: ${WEBAGENT_SANDBOX_MEMORY_BYTES:1073741824}
     max-iters: ${WEBAGENT_SANDBOX_MAX_ITERS:80}
     exec-timeout-seconds: ${WEBAGENT_SANDBOX_EXEC_TIMEOUT_SECONDS:180}
     max-concurrent-per-user: ${WEBAGENT_SANDBOX_MAX_CONCURRENT_PER_USER:1}
@@ -135,6 +136,13 @@ webagent:
     lock-ttl-seconds: ${WEBAGENT_SANDBOX_LOCK_TTL_SECONDS:600}
     max-workspace-file-bytes: ${WEBAGENT_SANDBOX_MAX_WORKSPACE_FILE_BYTES:20971520}
     max-workspace-files-per-turn: ${WEBAGENT_SANDBOX_MAX_WORKSPACE_FILES_PER_TURN:10}
+    agentrun:
+      api-key: ${WEBAGENT_SANDBOX_AGENTRUN_API_KEY:}
+      account-id: ${WEBAGENT_SANDBOX_AGENTRUN_ACCOUNT_ID:}
+      region: ${WEBAGENT_SANDBOX_AGENTRUN_REGION:cn-hangzhou}
+      template-name: ${WEBAGENT_SANDBOX_AGENTRUN_TEMPLATE_NAME:}
+      mcp-server-url: ${WEBAGENT_SANDBOX_AGENTRUN_MCP_SERVER_URL:}
+      data-plane-base-url: ${WEBAGENT_SANDBOX_AGENTRUN_DATA_PLANE_BASE_URL:}
   skill:
     schema-name: ${WEBAGENT_SKILL_SCHEMA_NAME:public}
     skills-table-name: ${WEBAGENT_SKILL_TABLE_NAME:agentscope_skills}
@@ -143,10 +151,6 @@ webagent:
     git-cache-root-dir: ${WEBAGENT_SKILL_GIT_CACHE_ROOT_DIR:}
     router-summary-ttl-seconds: ${WEBAGENT_SKILL_ROUTER_SUMMARY_TTL_SECONDS:60}
     max-resource-bytes: ${WEBAGENT_SKILL_MAX_RESOURCE_BYTES:1048576}
-  memory:
-    flush-enabled: ${WEBAGENT_MEMORY_FLUSH_ENABLED:true}
-    consolidation-enabled: ${WEBAGENT_MEMORY_CONSOLIDATION_ENABLED:false}
-    compaction-enabled: ${WEBAGENT_MEMORY_COMPACTION_ENABLED:false}
   turn:
     stream-max-len: ${WEBAGENT_TURN_STREAM_MAX_LEN:20000}
     stream-ttl-seconds: ${WEBAGENT_TURN_STREAM_TTL_SECONDS:3600}

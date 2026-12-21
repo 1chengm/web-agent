@@ -1,7 +1,6 @@
 package com.mcc.webagent.agent.tool;
 
 import com.mcc.webagent.agent.context.TurnExecutionContext;
-import com.mcc.webagent.agent.sandbox.LazyTaskSandboxSession;
 import com.mcc.webagent.agent.sandbox.StdinDockerSandbox;
 import com.mcc.webagent.common.enums.ArtifactKindEnum;
 import com.mcc.webagent.common.enums.ArtifactStatusEnum;
@@ -14,12 +13,14 @@ import com.mcc.webagent.model.dto.StagePreviewDTO;
 import com.mcc.webagent.model.dto.StagePreviewResultDTO;
 import com.mcc.webagent.service.PublishService;
 import com.mcc.webagent.service.SiteService;
+import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.message.ToolResultBlock;
-import io.agentscope.core.tool.AgentTool;
 import io.agentscope.core.tool.ToolCallParam;
 import io.agentscope.harness.agent.filesystem.model.ExecuteResponse;
 import io.agentscope.harness.agent.filesystem.model.FileDownloadResponse;
+import io.agentscope.harness.agent.filesystem.sandbox.AbstractSandboxFilesystem;
 import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
@@ -35,13 +36,13 @@ import java.util.Map;
  * @author web-agent
  * @since 2026-12-19
  */
+@Component
 @RequiredArgsConstructor
-public class StageWebPreviewTool implements AgentTool {
+public class StageWebPreviewTool implements TaskAgentTool {
 
     public static final String TOOL_NAME = "stage_web_preview";
     private static final int PACK_TIMEOUT_SECONDS = 60;
 
-    private final LazyTaskSandboxSession session;
     private final SiteService siteService;
     private final PublishService publishService;
     private final WebAgentProperties properties;
@@ -75,7 +76,13 @@ public class StageWebPreviewTool implements AgentTool {
             String title = input.get("title") != null ? String.valueOf(input.get("title")).trim() : null;
             String summary = input.get("summary") != null ? String.valueOf(input.get("summary")).trim() : null;
 
-            TurnExecutionContext turnCtx = session.turnContext();
+            RuntimeContext rc = param != null ? param.getRuntimeContext() : null;
+            TurnExecutionContext turnCtx = rc != null ? rc.get(TurnExecutionContext.class) : null;
+            AbstractSandboxFilesystem fs = rc != null ? rc.get(AbstractSandboxFilesystem.class) : null;
+            if (turnCtx == null || fs == null) {
+                return ToolResultBlock.error("沙箱执行上下文未就绪");
+            }
+
             Long siteId = resolveSiteId(turnCtx);
             if (siteId == null) {
                 return ToolResultBlock.error("当前会话尚未初始化 Vue 网页应用，请先调用 init_web_app 初始化工程后再构建预览");
@@ -83,8 +90,8 @@ public class StageWebPreviewTool implements AgentTool {
 
             turnCtx.eventMapper().emitStatus(EventSourceEnum.MAIN, "正在构建 Vue 应用并校验产物…");
             int buildTimeout = Math.max(30, properties.getSandbox().getExecTimeoutSeconds());
-            ExecuteResponse buildResp = session.execute(
-                    "set -e\ncd /workspace\npnpm run build\ntest -f /workspace/dist/index.html\n", buildTimeout);
+            ExecuteResponse buildResp = fs.execute(
+                    rc, "set -e\ncd /workspace\npnpm run build\ntest -f /workspace/dist/index.html\n", buildTimeout);
             if (buildResp == null || !buildResp.isSuccess()) {
                 Map<String, Object> err = new LinkedHashMap<>(4);
                 err.put("success", Boolean.FALSE);
@@ -96,12 +103,12 @@ public class StageWebPreviewTool implements AgentTool {
             String packCmd = "set -e\nrm -f /tmp/dist.tar.gz /tmp/src.tar.gz\n"
                     + "tar -czf /tmp/dist.tar.gz -C /workspace/dist .\n"
                     + "tar -czf /tmp/src.tar.gz" + StdinDockerSandbox.buildSourcePackExcludeFlags() + " -C /workspace .\n";
-            ExecuteResponse packResp = session.execute(packCmd, PACK_TIMEOUT_SECONDS);
+            ExecuteResponse packResp = fs.execute(rc, packCmd, PACK_TIMEOUT_SECONDS);
             if (packResp == null || !packResp.isSuccess()) {
                 return ToolResultBlock.error("打包构建产物失败：" + (packResp != null ? packResp.output() : "null"));
             }
 
-            List<FileDownloadResponse> downloads = session.downloadFiles(List.of("/tmp/dist.tar.gz", "/tmp/src.tar.gz"));
+            List<FileDownloadResponse> downloads = fs.downloadFiles(rc, List.of("/tmp/dist.tar.gz", "/tmp/src.tar.gz"));
             if (downloads == null || downloads.size() < 2
                     || !downloads.get(0).isSuccess() || downloads.get(0).content() == null) {
                 return ToolResultBlock.error("从沙箱下载 dist.tar.gz 失败");
@@ -125,16 +132,11 @@ public class StageWebPreviewTool implements AgentTool {
     }
 
     private Long resolveSiteId(TurnExecutionContext turnCtx) {
-        Long siteId = session.getBoundSiteId();
-        if (siteId != null) {
-            return siteId;
+        if (turnCtx.siteId() != null) {
+            return turnCtx.siteId();
         }
         SiteDTO existing = siteService.findByConversationId(turnCtx.conversationId());
-        if (existing != null) {
-            session.bindSiteId(existing.getId());
-            return existing.getId();
-        }
-        return null;
+        return existing != null ? existing.getId() : null;
     }
 
     private ToolResultBlock stageAndEmit(
