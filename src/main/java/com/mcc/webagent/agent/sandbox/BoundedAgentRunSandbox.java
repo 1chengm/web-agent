@@ -87,6 +87,9 @@ public class BoundedAgentRunSandbox implements Sandbox, SandboxFileTransfer {
 
     @Override
     public void stop() throws Exception {
+        if (!delegate.isRunning()) {
+            return;
+        }
         SandboxState state = delegate.getState();
         SandboxSnapshot snapshot = state != null ? state.getSnapshot() : null;
         if (snapshot != null && snapshot.isPersistenceEnabled()) {

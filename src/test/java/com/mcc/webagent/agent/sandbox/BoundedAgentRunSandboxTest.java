@@ -244,6 +244,74 @@ class BoundedAgentRunSandboxTest {
         assertEquals(snapshot, state.getSnapshot(), "stop() 结束后应还原 state.snapshot 引用");
     }
 
+    @Test
+    void shouldSkipPersistWorkspaceInStopWhenDelegateNotRunning() throws Exception {
+        AgentRunSandboxState state = new AgentRunSandboxState();
+        state.setWorkspaceRoot("/workspace");
+        AtomicBoolean execCalled = new AtomicBoolean(false);
+        state.setSnapshot(new SandboxSnapshot() {
+            @Override
+            public String getType() {
+                return "test";
+            }
+
+            @Override
+            public String getId() {
+                return "snap-unstarted";
+            }
+
+            @Override
+            public boolean isPersistenceEnabled() {
+                return true;
+            }
+
+            @Override
+            public boolean isRestorable() {
+                return false;
+            }
+
+            @Override
+            public void persist(InputStream archive) {
+                throw new AssertionError("未启动成功的沙箱不应触发 snapshot.persist");
+            }
+
+            @Override
+            public InputStream restore() {
+                return InputStream.nullInputStream();
+            }
+        });
+
+        Sandbox delegate = new StubSandbox(state) {
+            @Override
+            public boolean isRunning() {
+                return false;
+            }
+
+            @Override
+            public ExecResult exec(RuntimeContext ctx, String command, Integer timeoutSeconds) {
+                execCalled.set(true);
+                return new ExecResult(0, "", "", false);
+            }
+        };
+
+        BoundedAgentRunSandbox sandbox = new BoundedAgentRunSandbox(delegate);
+        sandbox.stop();
+
+        assertTrue(!execCalled.get(), "未启动成功的沙箱 stop 时不应调用 MCP exec 打包快照");
+    }
+
+    @Test
+    void shouldHoistNestedDataStatusFromAliyunAgentRunDataPlaneResponse() {
+        String wrapped = "{\"code\":\"SUCCESS\",\"requestId\":\"req-1\",\"data\":{\"sandboxId\":\"sb-1\",\"status\":\"READY\"}}";
+        String hoisted = BoundedAgentRunSandboxClient.hoistNestedStatusIfPresent(wrapped);
+        assertTrue(hoisted.contains("\"status\":\"READY\""));
+        assertTrue(hoisted.contains("\"code\":\"SUCCESS\""));
+
+        String flat = "{\"sandboxId\":\"sb-1\",\"status\":\"RUNNING\"}";
+        assertEquals(flat, BoundedAgentRunSandboxClient.hoistNestedStatusIfPresent(flat));
+        assertEquals("not-json", BoundedAgentRunSandboxClient.hoistNestedStatusIfPresent("not-json"));
+    }
+
     private static class StubSandbox implements Sandbox {
 
         private final SandboxState state;

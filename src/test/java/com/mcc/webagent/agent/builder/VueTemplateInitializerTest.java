@@ -130,4 +130,29 @@ class VueTemplateInitializerTest {
 
         verify(fs, never()).uploadFiles(any(), anyList());
     }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    void ensureInitializedUploadsEmbeddedStarterAndInstallsDepsOnOfficialAioSandbox() {
+        AbstractSandboxFilesystem fs = Mockito.mock(AbstractSandboxFilesystem.class);
+        RuntimeContext ctx = RuntimeContext.builder().userId("1").sessionId("task:aio-1").build();
+
+        ExecuteResponse probeResp = Mockito.mock(ExecuteResponse.class);
+        when(probeResp.isSuccess()).thenReturn(true);
+        when(probeResp.output()).thenReturn(VueTemplateInitializer.NEED_EMBEDDED_STARTER_MARKER);
+
+        ExecuteResponse installResp = Mockito.mock(ExecuteResponse.class);
+        when(installResp.isSuccess()).thenReturn(true);
+        when(installResp.output()).thenReturn("ok");
+
+        when(fs.execute(eq(ctx), anyString(), anyInt())).thenReturn(probeResp, installResp);
+        when(fs.uploadFiles(eq(ctx), anyList())).thenReturn(List.of());
+
+        initializer.ensureInitialized(fs, ctx);
+
+        ArgumentCaptor<List<Map.Entry<String, byte[]>>> uploadCaptor = ArgumentCaptor.forClass(List.class);
+        verify(fs).uploadFiles(eq(ctx), uploadCaptor.capture());
+        List<String> paths = uploadCaptor.getValue().stream().map(Map.Entry::getKey).toList();
+        assertThat(paths).contains("package.json", "vite.config.ts", "vite-plugin-wa-source-tagger.ts", "src/main.ts");
+    }
 }

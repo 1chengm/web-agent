@@ -7,6 +7,7 @@ COPY .mvn/ci-settings.xml .mvn/ci-settings.xml
 COPY lombok.config .
 COPY pom.xml .
 COPY src ./src
+COPY builder-image/template ./builder-image/template
 RUN mvn -B -s .mvn/ci-settings.xml -DskipTests package
 
 # 仅提取静态 docker CLI 客户端（约 40MB），避免运行期 apt-get 膨胀或源抖动

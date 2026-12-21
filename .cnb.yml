@@ -61,7 +61,7 @@
   script: |
     set -e
     IMAGE="docker.cnb.cool/$CNB_REPO_SLUG_LOWERCASE/builder"
-    BUILDER_HASH=$(find builder-image -type f ! -name 'Dockerfile.agentrun' | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-12)
+    BUILDER_HASH=$(find builder-image -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-12)
     BUILDER_TAG="sha-$BUILDER_HASH"
     echo "检查沙箱镜像内容哈希: $IMAGE:$BUILDER_TAG"
     if docker manifest inspect "$IMAGE:$BUILDER_TAG" >/dev/null 2>&1; then
@@ -114,7 +114,7 @@
     TAG="${CNB_BRANCH##*/}"
     TAG=$(printf '%s' "$TAG" | tr '[:upper:]' '[:lower:]' | sed -e 's#[^a-z0-9_.-]#-#g' -e 's#^[.-]*##' -e 's#[-.]*$##' | cut -c1-128)
     [ -n "$TAG" ] || TAG="${CNB_COMMIT_SHORT:-unknown}"
-    BUILDER_HASH=$(find builder-image -type f ! -name 'Dockerfile.agentrun' | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-12)
+    BUILDER_HASH=$(find builder-image -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-12)
     BUILDER_TAG="sha-$BUILDER_HASH"
     ssh -o StrictHostKeyChecking=accept-new -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
       "sed -i 's/\r$//' /tmp/web-agent-remote-deploy.sh && bash /tmp/web-agent-remote-deploy.sh '$TAG' '$CNB_REPO_SLUG_LOWERCASE' '$DEPLOY_PATH' '$BUILDER_TAG'"
