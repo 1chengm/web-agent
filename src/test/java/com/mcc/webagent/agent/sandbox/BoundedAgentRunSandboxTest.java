@@ -312,6 +312,55 @@ class BoundedAgentRunSandboxTest {
         assertEquals("not-json", BoundedAgentRunSandboxClient.hoistNestedStatusIfPresent("not-json"));
     }
 
+    @Test
+    void shouldInterceptSlowProjectionInStartAndApplyFastGzipProjection() throws Exception {
+        java.nio.file.Path tempDir = java.nio.file.Files.createTempDirectory("wa-proj-test-");
+        java.nio.file.Path skillDir = tempDir.resolve("skills");
+        try {
+            java.nio.file.Files.createDirectories(skillDir);
+            java.nio.file.Files.writeString(skillDir.resolve("SKILL.md"), "# Demo Skill\n".repeat(500));
+            io.agentscope.harness.agent.sandbox.layout.WorkspaceProjectionEntry projEntry =
+                    new io.agentscope.harness.agent.sandbox.layout.WorkspaceProjectionEntry();
+            projEntry.setSourceRoot(tempDir.toString());
+            projEntry.setIncludeRoots(List.of("skills"));
+
+            WorkspaceSpec wsSpec = new WorkspaceSpec();
+            wsSpec.setRoot("/tmp/workspace");
+            wsSpec.setEntries(new java.util.LinkedHashMap<>(java.util.Map.of(".projection", projEntry)));
+
+            AgentRunSandboxState state = new AgentRunSandboxState();
+            state.setWorkspaceRoot("/tmp/workspace");
+            state.setWorkspaceSpec(wsSpec);
+
+            AtomicReference<String> hashSeenByDelegateStart = new AtomicReference<>();
+            List<String> executedCmds = new ArrayList<>();
+            Sandbox delegate = new StubSandbox(state) {
+                @Override
+                public void start() {
+                    hashSeenByDelegateStart.set(getState().getWorkspaceProjectionHash());
+                }
+
+                @Override
+                public ExecResult exec(RuntimeContext ctx, String command, Integer timeoutSeconds) {
+                    executedCmds.add(command);
+                    return new ExecResult(0, "", "", false);
+                }
+            };
+
+            BoundedAgentRunSandbox sandbox = new BoundedAgentRunSandbox(delegate);
+            sandbox.start();
+
+            assertTrue(hashSeenByDelegateStart.get() != null && !hashSeenByDelegateStart.get().isBlank(),
+                    "delegate.start() 应看到预置好的 projectionHash 以跳过官方 4KB 慢速分片");
+            assertTrue(executedCmds.stream().anyMatch(c -> c.contains("tar -xzf /tmp/.wa-proj.tar.gz -C '/tmp/workspace'")),
+                    "应以 gzip 压缩 + tar -xzf 快速解压至 /tmp/workspace");
+        } finally {
+            java.nio.file.Files.deleteIfExists(skillDir.resolve("SKILL.md"));
+            java.nio.file.Files.deleteIfExists(skillDir);
+            java.nio.file.Files.deleteIfExists(tempDir);
+        }
+    }
+
     private static class StubSandbox implements Sandbox {
 
         private final SandboxState state;

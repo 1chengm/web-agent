@@ -112,8 +112,8 @@ class TaskSandboxAndToolsTest {
         byte[] pngBytes = new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A};
         when(fs.execute(eq(rc), contains("os.path.realpath"), anyInt()))
                 .thenReturn(new ExecuteResponse("", 0, false));
-        when(fs.downloadFiles(eq(rc), eq(List.of("/workspace/output/chart.png"))))
-                .thenReturn(List.of(FileDownloadResponse.success("/workspace/output/chart.png", pngBytes)));
+        when(fs.downloadFiles(eq(rc), eq(List.of("output/chart.png"))))
+                .thenReturn(List.of(FileDownloadResponse.success("output/chart.png", pngBytes)));
 
         WorkspaceFileArtifactVO savedVo = WorkspaceFileArtifactVO.builder()
                 .artifactId(501L)

@@ -80,7 +80,7 @@ public class InitWebAppTool implements TaskAgentTool {
             Map<String, Object> out = new LinkedHashMap<>(6);
             out.put("success", Boolean.TRUE);
             out.put("siteId", site.getId());
-            out.put("workspace", "/workspace");
+            out.put("workspace", ".");
             out.put("message", "Vue 3 + Vite + Tailwind 工作区已就绪（请严格按 scaffoldGuide 批量写入业务源码后调用 stage_web_preview 发布预览）");
             out.put("scaffoldGuide", AgentPromptConstant.VUE_SCAFFOLD_GUIDE);
             return ToolResultBlock.text(JsonUtils.toJsonOrFallback(out, "{\"success\":true}"));

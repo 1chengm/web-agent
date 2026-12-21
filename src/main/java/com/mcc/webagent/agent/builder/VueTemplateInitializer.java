@@ -49,10 +49,10 @@ public class VueTemplateInitializer {
 
     static final String INSTALL_DEPS_SCRIPT = """
             set -e
-            chown -R "$(id -u):$(id -g)" /workspace || true
-            if [ ! -d /workspace/node_modules ]; then
+            chown -R "$(id -u):$(id -g)" . || true
+            if [ ! -d node_modules ]; then
               command -v pnpm >/dev/null 2>&1 || npm install -g pnpm@9 --registry=https://registry.npmmirror.com
-              cd /workspace && pnpm install --prefer-offline --registry=https://registry.npmmirror.com
+              pnpm install --prefer-offline --registry=https://registry.npmmirror.com
             fi
             """;
 

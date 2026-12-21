@@ -56,13 +56,13 @@ public class PublishWorkspaceFilesTool implements TaskAgentTool {
 
     @Override
     public String getDescription() {
-        return "将 /workspace 内脚本生成的结果文件（图表、表格、PDF/DOCX、Markdown 报告或代码文件）安全提取并交付给用户在线预览与下载。";
+        return "将工作区内脚本生成的结果文件（图表、表格、PDF/DOCX、Markdown 报告或代码文件）安全提取并交付给用户在线预览与下载。";
     }
 
     @Override
     public Map<String, Object> getParameters() {
         Map<String, Object> itemProps = new LinkedHashMap<>(6);
-        itemProps.put("path", Map.of("type", "string", "description", "相对于 /workspace 的文件路径，例如 output/chart.png"));
+        itemProps.put("path", Map.of("type", "string", "description", "相对于工作区根目录的文件路径，例如 output/chart.png"));
         itemProps.put("title", Map.of("type", "string", "description", "可选的展示标题"));
         itemProps.put("description", Map.of("type", "string", "description", "可选的一句话说明"));
 
@@ -112,8 +112,8 @@ public class PublishWorkspaceFilesTool implements TaskAgentTool {
                 return ToolResultBlock.error(verifyError);
             }
 
-            List<String> containerPaths = requested.stream().map(RequestedFile::containerPath).toList();
-            List<FileDownloadResponse> downloads = fs.downloadFiles(rc, containerPaths);
+            List<String> relativePaths = requested.stream().map(RequestedFile::relativePath).toList();
+            List<FileDownloadResponse> downloads = fs.downloadFiles(rc, relativePaths);
             if (downloads == null || downloads.size() != requested.size()) {
                 return ToolResultBlock.error("从沙箱提取文件字节流失败");
             }
@@ -166,7 +166,7 @@ public class PublishWorkspaceFilesTool implements TaskAgentTool {
             }
             String title = map.get("title") != null ? String.valueOf(map.get("title")).trim() : null;
             String desc = map.get("description") != null ? String.valueOf(map.get("description")).trim() : null;
-            requested.add(new RequestedFile(relPath, "/workspace/" + relPath, title, desc));
+            requested.add(new RequestedFile(relPath, title, desc));
         }
         return requested;
     }
@@ -177,9 +177,11 @@ public class PublishWorkspaceFilesTool implements TaskAgentTool {
         cmd.append("python3 -c ")
                 .append(singleQuote("import os, sys\n"
                         + "limit = int(sys.argv[1])\n"
+                        + "root = os.path.realpath('.')\n"
+                        + "prefix = root if root.endswith('/') else root + '/'\n"
                         + "for p in sys.argv[2:]:\n"
                         + "    real = os.path.realpath(p)\n"
-                        + "    if not real.startswith('/workspace/'):\n"
+                        + "    if not real.startswith(prefix):\n"
                         + "        print('SYMLINK_ESCAPE:' + p); sys.exit(2)\n"
                         + "    if not os.path.isfile(real):\n"
                         + "        print('NOT_A_FILE:' + p); sys.exit(3)\n"
@@ -190,7 +192,7 @@ public class PublishWorkspaceFilesTool implements TaskAgentTool {
                         + "        print('TOO_LARGE:' + p); sys.exit(5)\n"))
                 .append(' ').append(maxFileBytes);
         for (RequestedFile req : requested) {
-            cmd.append(' ').append(singleQuote(req.containerPath()));
+            cmd.append(' ').append(singleQuote(req.relativePath()));
         }
 
         ExecuteResponse resp = fs.execute(rc, cmd.toString(), 20);
@@ -199,7 +201,7 @@ public class PublishWorkspaceFilesTool implements TaskAgentTool {
         }
         String out = resp != null && resp.output() != null ? resp.output() : "";
         if (out.contains("SYMLINK_ESCAPE:")) {
-            return "禁止通过软链接导出 /workspace 以外的文件";
+            return "禁止通过软链接导出工作区以外的文件";
         }
         if (out.contains("EMPTY_FILE:")) {
             return "目标文件为空，无法交付";
@@ -292,6 +294,6 @@ public class PublishWorkspaceFilesTool implements TaskAgentTool {
         return "'" + value.replace("'", "'\"'\"'") + "'";
     }
 
-    private record RequestedFile(String relativePath, String containerPath, String title, String description) {
+    private record RequestedFile(String relativePath, String title, String description) {
     }
 }

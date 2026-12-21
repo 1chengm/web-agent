@@ -67,7 +67,7 @@ class ArtifactManagerTest {
 
         // 1. 路径列表与字节灌入共享同一 listUploadArtifacts 查询源
         List<String> paths = artifactManager.listUploadTargetPaths(1L, 100L, List.of());
-        assertEquals(List.of("/workspace/uploads/sales.csv"), paths);
+        assertEquals(List.of("uploads/sales.csv"), paths);
 
         List<ArtifactManager.StagedUploadFile> staged = artifactManager.listStagedUploadFiles(1L, 100L, List.of());
         assertEquals(1, staged.size());

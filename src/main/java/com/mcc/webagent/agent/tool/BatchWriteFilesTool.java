@@ -32,7 +32,7 @@ public class BatchWriteFilesTool implements TaskAgentTool {
     public static final String TOOL_NAME = "write_files";
 
     private static final int MAX_BATCH_WRITE_FILES = 20;
-    private static final String WORKSPACE_PREFIX = "/workspace/";
+    private static final List<String> KNOWN_WORKSPACE_ROOTS = List.of("/workspace", "/tmp/workspace");
     private static final Set<String> FORBIDDEN_DIR_PREFIXES = Set.of(
             "node_modules/", "dist/", ".git/", ".skills-cache/", "uploads/");
 
@@ -43,13 +43,13 @@ public class BatchWriteFilesTool implements TaskAgentTool {
 
     @Override
     public String getDescription() {
-        return "一次调用批量创建或覆写多个 /workspace 文件（最多 20 个，自动创建父目录）。同时写入多个脚本、数据或 Vue 组件文件时优先使用以提速。";
+        return "一次调用批量创建或覆写多个工作区文件（最多 20 个，自动创建父目录）。同时写入多个脚本、数据或 Vue 组件文件时优先使用以提速。";
     }
 
     @Override
     public Map<String, Object> getParameters() {
         Map<String, Object> itemProps = new LinkedHashMap<>(4);
-        itemProps.put("path", Map.of("type", "string", "description", "相对于 /workspace 的文件路径"));
+        itemProps.put("path", Map.of("type", "string", "description", "相对于工作区根目录的文件路径"));
         itemProps.put("content", Map.of("type", "string", "description", "完整文件内容（UTF-8）"));
 
         Map<String, Object> filesProp = new LinkedHashMap<>(4);
@@ -131,12 +131,22 @@ public class BatchWriteFilesTool implements TaskAgentTool {
         if (unix.indexOf('\0') >= 0) {
             throw new IllegalArgumentException("path 包含非法空字符");
         }
-        if (unix.startsWith(WORKSPACE_PREFIX)) {
-            unix = unix.substring(WORKSPACE_PREFIX.length());
-        } else if ("/workspace".equals(unix)) {
-            unix = ".";
-        } else if (unix.startsWith("/")) {
-            throw new IllegalArgumentException("禁止访问 /workspace 以外的绝对路径: " + rawPath);
+        if (unix.startsWith("/")) {
+            String stripped = null;
+            for (String root : KNOWN_WORKSPACE_ROOTS) {
+                if (unix.equals(root)) {
+                    stripped = ".";
+                    break;
+                }
+                if (unix.startsWith(root + "/")) {
+                    stripped = unix.substring(root.length() + 1);
+                    break;
+                }
+            }
+            if (stripped == null) {
+                throw new IllegalArgumentException("禁止访问工作区以外的绝对路径: " + rawPath);
+            }
+            unix = stripped;
         }
 
         String normalized = Path.of(unix).normalize().toString().replace('\\', '/');

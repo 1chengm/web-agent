@@ -9,6 +9,7 @@ import io.agentscope.harness.agent.sandbox.SandboxException;
 import io.agentscope.harness.agent.sandbox.SandboxFileTransfer;
 import io.agentscope.harness.agent.sandbox.SandboxState;
 import io.agentscope.harness.agent.sandbox.WorkspaceMountSupport;
+import io.agentscope.harness.agent.sandbox.WorkspaceProjectionApplier;
 import io.agentscope.harness.agent.sandbox.WorkspaceSpec;
 import io.agentscope.harness.agent.sandbox.snapshot.SandboxSnapshot;
 import lombok.extern.slf4j.Slf4j;
@@ -20,6 +21,7 @@ import java.io.InputStream;
 import java.nio.file.Path;
 import java.util.Base64;
 import java.util.Objects;
+import java.util.zip.GZIPOutputStream;
 
 /**
  * AgentRun 沙箱装饰器（与 {@link StdinDockerSandbox} 体验完全对齐），补齐官方 {@code AgentRunSandbox} 两项核心缺口：
@@ -48,8 +50,10 @@ public class BoundedAgentRunSandbox implements Sandbox, SandboxFileTransfer {
 
     private static final int TRANSFER_TIMEOUT_SECONDS = 120;
     private static final int PERSIST_TAR_TIMEOUT_SECONDS = 180;
-    private static final String DEFAULT_WORKSPACE_ROOT = "/workspace";
-    private static final String TMP_SNAPSHOT_TAR = "/tmp/.wa-ws-snapshot.tar";
+    private static final String DEFAULT_WORKSPACE_ROOT = "/tmp/workspace";
+    private static final String TMP_SNAPSHOT_TAR = "/tmp/.wa-ws-snapshot.tar.gz";
+    private static final String TMP_PROJECTION_TAR_GZ = "/tmp/.wa-proj.tar.gz";
+    private static final String TMP_HYDRATE_ARCHIVE = "/tmp/.wa-hydrate.tar";
 
     private static final String PYTHON_READ_CHUNK_SCRIPT =
             "import base64, os, sys\n"
@@ -82,7 +86,30 @@ public class BoundedAgentRunSandbox implements Sandbox, SandboxFileTransfer {
 
     @Override
     public void start() throws Exception {
-        delegate.start();
+        SandboxState state = delegate.getState();
+        WorkspaceSpec wsSpec = state != null ? state.getWorkspaceSpec() : null;
+        WorkspaceProjectionApplier.ProjectionPayload pendingProjection =
+                wsSpec != null ? WorkspaceProjectionApplier.build(wsSpec) : null;
+        boolean interceptProjection = pendingProjection != null
+                && pendingProjection.fileCount() > 0
+                && !Objects.equals(pendingProjection.hash(), state.getWorkspaceProjectionHash());
+
+        if (!interceptProjection) {
+            delegate.start();
+            return;
+        }
+
+        String previousHash = state.getWorkspaceProjectionHash();
+        // 预先写入投影哈希，跳过官方 AbstractBaseSandbox 内 4KB/片未压缩慢速投影；
+        // 待 delegate.start() 建好工作区后，改用 gzip + 48KB/片高速投影（耗时从 ~80s 降至 ~2s）。
+        state.setWorkspaceProjectionHash(pendingProjection.hash());
+        try {
+            delegate.start();
+            applyFastGzipProjection(pendingProjection);
+        } catch (Exception e) {
+            state.setWorkspaceProjectionHash(previousHash);
+            throw e;
+        }
     }
 
     @Override
@@ -181,7 +208,28 @@ public class BoundedAgentRunSandbox implements Sandbox, SandboxFileTransfer {
 
     @Override
     public void hydrateWorkspace(InputStream archive) throws Exception {
-        delegate.hydrateWorkspace(archive);
+        byte[] raw = archive != null ? archive.readAllBytes() : new byte[0];
+        if (raw.length == 0) {
+            return;
+        }
+        String workspaceRoot = resolveWorkspaceRoot();
+        uploadFile(TMP_HYDRATE_ARCHIVE, raw);
+        try {
+            String cmd = "set -e\nmkdir -p " + shellSingleQuote(workspaceRoot)
+                    + "\ntar -xf " + TMP_HYDRATE_ARCHIVE + " -C " + shellSingleQuote(workspaceRoot);
+            ExecResult res = delegate.exec(null, cmd, PERSIST_TAR_TIMEOUT_SECONDS);
+            if (!res.ok()) {
+                throw new SandboxException.SandboxRuntimeException(
+                        SandboxErrorCode.WORKSPACE_ARCHIVE_READ_ERROR,
+                        "AgentRun workspace hydrate failed: " + res.combinedOutput());
+            }
+        } finally {
+            try {
+                delegate.exec(null, "rm -f " + TMP_HYDRATE_ARCHIVE, 15);
+            } catch (Exception ignored) {
+                // 临时归档清理失败不影响主流程
+            }
+        }
     }
 
     @Override
@@ -264,10 +312,42 @@ public class BoundedAgentRunSandbox implements Sandbox, SandboxFileTransfer {
         for (String exclude : StdinDockerSandbox.SNAPSHOT_EXCLUDES) {
             sb.append(" --exclude=").append(shellSingleQuote(exclude));
         }
-        sb.append(" -cf ").append(TMP_SNAPSHOT_TAR)
+        sb.append(" -czf ").append(TMP_SNAPSHOT_TAR)
                 .append(" -C ").append(shellSingleQuote(workspaceRoot))
                 .append(" .\nstat -c %s ").append(TMP_SNAPSHOT_TAR);
         return sb.toString();
+    }
+
+    private void applyFastGzipProjection(WorkspaceProjectionApplier.ProjectionPayload payload) throws Exception {
+        byte[] gzBytes = gzip(payload.tarBytes());
+        String workspaceRoot = resolveWorkspaceRoot();
+        uploadFile(TMP_PROJECTION_TAR_GZ, gzBytes);
+        try {
+            String cmd = "set -e\nmkdir -p " + shellSingleQuote(workspaceRoot)
+                    + "\ntar -xzf " + TMP_PROJECTION_TAR_GZ + " -C " + shellSingleQuote(workspaceRoot);
+            ExecResult res = delegate.exec(null, cmd, TRANSFER_TIMEOUT_SECONDS);
+            if (!res.ok()) {
+                throw new SandboxException.SandboxRuntimeException(
+                        SandboxErrorCode.WORKSPACE_START_ERROR,
+                        "AgentRun fast projection extract failed: " + res.combinedOutput());
+            }
+            log.info("[sandbox-agentrun] 高速投影完成：files={}, rawBytes={}, gzipBytes={}, root={}",
+                    payload.fileCount(), payload.tarBytes().length, gzBytes.length, workspaceRoot);
+        } finally {
+            try {
+                delegate.exec(null, "rm -f " + TMP_PROJECTION_TAR_GZ, 15);
+            } catch (Exception ignored) {
+                // 临时投影归档清理失败不影响主流程
+            }
+        }
+    }
+
+    static byte[] gzip(byte[] raw) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(Math.max(256, raw.length / 4));
+        try (GZIPOutputStream gz = new GZIPOutputStream(out)) {
+            gz.write(raw);
+        }
+        return out.toByteArray();
     }
 
     private void execWriteChunk(String target, String mode, String base64Payload) throws Exception {

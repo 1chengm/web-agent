@@ -238,7 +238,7 @@ public class ArtifactManager {
         for (ArtifactPO art : uploads) {
             String safeName = ArtifactFileUtils.deduplicateFilename(
                     ArtifactFileUtils.sanitizeFilename(art.getFilename(), art.getId()), usedNames);
-            paths.add("/workspace/uploads/" + safeName);
+            paths.add("uploads/" + safeName);
         }
         return paths;
     }
@@ -274,7 +274,7 @@ public class ArtifactManager {
             staged.add(new StagedUploadFile(
                     art.getId(),
                     safeName,
-                    "/workspace/uploads/" + safeName,
+                    "uploads/" + safeName,
                     resolvedType,
                     bytes.length,
                     bytes));
@@ -327,7 +327,7 @@ public class ArtifactManager {
             }
             String safeName = ArtifactFileUtils.sanitizeFilename(art.getFilename(), art.getId());
             images.add(new StagedUploadFile(
-                    art.getId(), safeName, "/workspace/uploads/" + safeName, imageMime, bytes.length, bytes));
+                    art.getId(), safeName, "uploads/" + safeName, imageMime, bytes.length, bytes));
         }
         return images;
     }

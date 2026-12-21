@@ -73,7 +73,7 @@ class SandboxProviderExecutorTest {
         assertThat(options.getRegion()).isEqualTo("cn-beijing");
         assertThat(options.getTemplateName()).isEqualTo("task-sandbox-v1");
         assertThat(options.getMcpServerUrl()).isEqualTo("https://mcp.example.aliyuncs.com");
-        assertThat(options.getWorkspaceRoot()).isEqualTo("/workspace");
+        assertThat(options.getWorkspaceRoot()).isEqualTo(AgentRunSandboxStrategy.DEFAULT_WORKSPACE_ROOT);
         assertThat(options.getConnectTimeoutSeconds()).isEqualTo(30);
         assertThat(options.getReadTimeoutSeconds()).isEqualTo(120);
         assertThat(options.getMaxRetries()).isEqualTo(3);

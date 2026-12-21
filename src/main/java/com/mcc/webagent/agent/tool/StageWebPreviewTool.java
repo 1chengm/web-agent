@@ -91,7 +91,7 @@ public class StageWebPreviewTool implements TaskAgentTool {
             turnCtx.eventMapper().emitStatus(EventSourceEnum.MAIN, "正在构建 Vue 应用并校验产物…");
             int buildTimeout = Math.max(30, properties.getSandbox().getExecTimeoutSeconds());
             ExecuteResponse buildResp = fs.execute(
-                    rc, "set -e\ncd /workspace\npnpm run build\ntest -f /workspace/dist/index.html\n", buildTimeout);
+                    rc, "set -e\npnpm run build\ntest -f dist/index.html\n", buildTimeout);
             if (buildResp == null || !buildResp.isSuccess()) {
                 Map<String, Object> err = new LinkedHashMap<>(4);
                 err.put("success", Boolean.FALSE);
@@ -101,8 +101,8 @@ public class StageWebPreviewTool implements TaskAgentTool {
             }
 
             String packCmd = "set -e\nrm -f /tmp/dist.tar.gz /tmp/src.tar.gz\n"
-                    + "tar -czf /tmp/dist.tar.gz -C /workspace/dist .\n"
-                    + "tar -czf /tmp/src.tar.gz" + StdinDockerSandbox.buildSourcePackExcludeFlags() + " -C /workspace .\n";
+                    + "tar -czf /tmp/dist.tar.gz -C dist .\n"
+                    + "tar -czf /tmp/src.tar.gz" + StdinDockerSandbox.buildSourcePackExcludeFlags() + " -C . .\n";
             ExecuteResponse packResp = fs.execute(rc, packCmd, PACK_TIMEOUT_SECONDS);
             if (packResp == null || !packResp.isSuccess()) {
                 return ToolResultBlock.error("打包构建产物失败：" + (packResp != null ? packResp.output() : "null"));

@@ -24,6 +24,12 @@ public class AgentRunSandboxStrategy implements SandboxProviderStrategy {
 
     public static final String PROVIDER = "agentrun";
 
+    /**
+     * 阿里云官方 AIO 沙箱默认以非 root 用户 {@code user} 运行，无权在根目录 {@code /} 创建 {@code /workspace}；
+     * 默认落盘到所有用户均可写的 {@code /tmp/workspace}（显式配置了 NAS/自定义目录时原样透传）。
+     */
+    public static final String DEFAULT_WORKSPACE_ROOT = "/tmp/workspace";
+
     private final WebAgentProperties properties;
 
     @Override
@@ -50,18 +56,19 @@ public class AgentRunSandboxStrategy implements SandboxProviderStrategy {
         validateConfig();
         WebAgentProperties.Sandbox sandboxCfg = properties.getSandbox();
         WebAgentProperties.Sandbox.AgentRun cfg = sandboxCfg.getAgentrun();
+        String workspaceRoot = resolveWorkspaceRoot(sandboxCfg.getWorkspaceRoot());
 
         AgentRunSandboxClientOptions clientOptions = new AgentRunSandboxClientOptions()
                 .setApiKey(cfg.getApiKey().trim())
                 .setTemplateName(cfg.getTemplateName().trim())
                 .setMcpServerUrl(cfg.getMcpServerUrl().trim())
-                .setWorkspaceRoot(sandboxCfg.getWorkspaceRoot());
+                .setWorkspaceRoot(workspaceRoot);
 
         AgentRunFilesystemSpec spec = new AgentRunFilesystemSpec()
                 .apiKey(cfg.getApiKey().trim())
                 .templateName(cfg.getTemplateName().trim())
                 .mcpServerUrl(cfg.getMcpServerUrl().trim())
-                .workspaceRoot(sandboxCfg.getWorkspaceRoot());
+                .workspaceRoot(workspaceRoot);
 
         if (StringUtils.hasText(cfg.getAccountId())) {
             String accountId = cfg.getAccountId().trim();
@@ -80,5 +87,12 @@ public class AgentRunSandboxStrategy implements SandboxProviderStrategy {
         }
         spec.client(new BoundedAgentRunSandboxClient(clientOptions));
         return spec;
+    }
+
+    static String resolveWorkspaceRoot(String configuredRoot) {
+        if (!StringUtils.hasText(configuredRoot) || "/workspace".equals(configuredRoot.trim())) {
+            return DEFAULT_WORKSPACE_ROOT;
+        }
+        return configuredRoot.trim();
     }
 }
