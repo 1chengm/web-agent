@@ -127,9 +127,10 @@ class BoundedAgentRunSandboxTest {
         }
 
         String tarCmd = commands.get(0);
-        for (String exclude : StdinDockerSandbox.SNAPSHOT_EXCLUDES) {
+        for (String exclude : SandboxArchivePolicy.SNAPSHOT_EXCLUDES) {
             assertTrue(tarCmd.contains("--exclude='" + exclude + "'"), "应排除目录: " + exclude);
         }
+        assertTrue(tarCmd.contains(" -cf "), "快照应使用标准未压缩 tar 兼容原生 stdin tar xf - 恢复");
         assertTrue(commands.get(commands.size() - 1).contains("rm -f"), "快照读取完成后应清理容器内临时 tar");
     }
 
@@ -143,7 +144,7 @@ class BoundedAgentRunSandboxTest {
             @Override
             public ExecResult exec(RuntimeContext ctx, String command, Integer timeoutSeconds) {
                 if (command.contains("stat -c %s")) {
-                    long oversized = StdinDockerSandbox.MAX_PERSIST_SNAPSHOT_BYTES + 1L;
+                    long oversized = SandboxArchivePolicy.MAX_SNAPSHOT_BYTES + 1L;
                     return new ExecResult(0, String.valueOf(oversized), "", false);
                 }
                 return new ExecResult(0, "", "", false);

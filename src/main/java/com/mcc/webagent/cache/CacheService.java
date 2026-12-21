@@ -56,6 +56,11 @@ public interface CacheService {
     Long hIncrement(String key, String field, long delta, Duration ttlOnFirst);
 
     /**
+     * 删除 Hash 中的一个或多个字段。
+     */
+    void hDelete(String key, String... fields);
+
+    /**
      * 执行预注册的 Lua 原子脚本。
      */
     <T> T execute(LuaScriptTypeEnum scriptType, List<String> keys, Object... args);

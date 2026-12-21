@@ -2,7 +2,7 @@ package com.mcc.webagent.agent.mode;
 
 import com.mcc.webagent.agent.context.TurnExecutionContext;
 import com.mcc.webagent.agent.event.AgentEventMapper;
-import com.mcc.webagent.agent.sandbox.UserSandboxLock;
+import com.mcc.webagent.agent.sandbox.SandboxSlotQuota;
 import com.mcc.webagent.common.constant.AgentPromptConstant;
 import com.mcc.webagent.common.enums.AgentModeEnum;
 import com.mcc.webagent.common.enums.ChannelChatScopeEnum;
@@ -29,7 +29,7 @@ class TaskModeHandlerScratchTest {
                 mock(HarnessAgentExecutor.class),
                 mock(AgentSkillRepository.class),
                 mock(SandboxProviderExecutor.class),
-                mock(UserSandboxLock.class),
+                mock(SandboxSlotQuota.class),
                 List.of(),
                 mock(VisualSelectionService.class),
                 mock(ArtifactManager.class));

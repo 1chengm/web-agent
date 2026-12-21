@@ -39,6 +39,7 @@ class SandboxProviderExecutorTest {
         SandboxProviderExecutor executor = createExecutor(props);
 
         assertThat(executor.resolveStrategy()).isInstanceOf(DockerSandboxStrategy.class);
+        assertThat(executor.resolveMaxConcurrent()).isEqualTo(2);
         SandboxFilesystemSpec spec = executor.resolveSpec();
         assertThat(spec).isInstanceOf(DockerFilesystemSpec.class);
 
@@ -61,6 +62,7 @@ class SandboxProviderExecutorTest {
 
         SandboxProviderExecutor executor = createExecutor(props);
         assertThat(executor.resolveStrategy()).isInstanceOf(AgentRunSandboxStrategy.class);
+        assertThat(executor.resolveMaxConcurrent()).isEqualTo(10);
 
         SandboxFilesystemSpec spec = executor.resolveSpec();
         assertThat(spec).isInstanceOf(AgentRunFilesystemSpec.class);
@@ -102,8 +104,8 @@ class SandboxProviderExecutorTest {
         WebAgentProperties missingApiKey = new WebAgentProperties();
         missingApiKey.getSandbox().setProvider("agentrun");
         assertThatThrownBy(() -> createExecutor(missingApiKey))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("WEBAGENT_SANDBOX_AGENTRUN_API_KEY");
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("API key");
 
         WebAgentProperties missingMcpUrl = new WebAgentProperties();
         missingMcpUrl.getSandbox().setProvider("agentrun");
@@ -111,8 +113,8 @@ class SandboxProviderExecutorTest {
         missingMcpUrl.getSandbox().getAgentrun().setAccountId("12345");
         missingMcpUrl.getSandbox().getAgentrun().setTemplateName("tpl");
         assertThatThrownBy(() -> createExecutor(missingMcpUrl))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("WEBAGENT_SANDBOX_AGENTRUN_MCP_SERVER_URL");
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("MCP server URL");
 
         WebAgentProperties missingEndpoint = new WebAgentProperties();
         missingEndpoint.getSandbox().setProvider("agentrun");
@@ -120,13 +122,29 @@ class SandboxProviderExecutorTest {
         missingEndpoint.getSandbox().getAgentrun().setTemplateName("tpl");
         missingEndpoint.getSandbox().getAgentrun().setMcpServerUrl("https://mcp.example.com");
         assertThatThrownBy(() -> createExecutor(missingEndpoint))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("WEBAGENT_SANDBOX_AGENTRUN_ACCOUNT_ID");
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("accountId");
 
         WebAgentProperties invalidProvider = new WebAgentProperties();
         invalidProvider.getSandbox().setProvider("k8s");
         assertThatThrownBy(() -> createExecutor(invalidProvider))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("webagent.sandbox.provider");
+    }
+
+    @Test
+    void respectsExplicitWorkspaceRootForBothDockerAndAgentRun() {
+        WebAgentProperties props = new WebAgentProperties();
+        props.getSandbox().setProvider("agentrun");
+        props.getSandbox().setWorkspaceRoot("/mnt/nas/workspace");
+        props.getSandbox().getAgentrun().setApiKey("ak-test");
+        props.getSandbox().getAgentrun().setAccountId("12345");
+        props.getSandbox().getAgentrun().setTemplateName("tpl");
+        props.getSandbox().getAgentrun().setMcpServerUrl("https://mcp.example.com");
+
+        SandboxProviderExecutor executor = createExecutor(props);
+        AgentRunSandboxClientOptions options =
+                (AgentRunSandboxClientOptions) executor.resolveSpec().toSandboxContext().getClientOptions();
+        assertThat(options.getWorkspaceRoot()).isEqualTo("/mnt/nas/workspace");
     }
 }

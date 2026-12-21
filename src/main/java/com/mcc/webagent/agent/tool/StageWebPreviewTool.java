@@ -1,7 +1,7 @@
 package com.mcc.webagent.agent.tool;
 
 import com.mcc.webagent.agent.context.TurnExecutionContext;
-import com.mcc.webagent.agent.sandbox.StdinDockerSandbox;
+import com.mcc.webagent.agent.sandbox.SandboxArchivePolicy;
 import com.mcc.webagent.common.enums.ArtifactKindEnum;
 import com.mcc.webagent.common.enums.ArtifactStatusEnum;
 import com.mcc.webagent.common.enums.EventSourceEnum;
@@ -102,7 +102,7 @@ public class StageWebPreviewTool implements TaskAgentTool {
 
             String packCmd = "set -e\nrm -f /tmp/dist.tar.gz /tmp/src.tar.gz\n"
                     + "tar -czf /tmp/dist.tar.gz -C dist .\n"
-                    + "tar -czf /tmp/src.tar.gz" + StdinDockerSandbox.buildSourcePackExcludeFlags() + " -C . .\n";
+                    + "tar -czf /tmp/src.tar.gz" + SandboxArchivePolicy.buildTarExcludeFlags(true) + " -C . .\n";
             ExecuteResponse packResp = fs.execute(rc, packCmd, PACK_TIMEOUT_SECONDS);
             if (packResp == null || !packResp.isSuccess()) {
                 return ToolResultBlock.error("打包构建产物失败：" + (packResp != null ? packResp.output() : "null"));

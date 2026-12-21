@@ -16,13 +16,12 @@ public interface SandboxProviderStrategy {
     String provider();
 
     /**
-     * 校验当前引擎生效前的必填配置（无必填项的引擎可保持空实现）。
+     * 该引擎的默认全局最大并发沙箱数（可由 {@code webagent.sandbox.max-concurrent.<provider>} 覆盖）。
      */
-    default void validateConfig() {
-    }
+    int defaultMaxConcurrent();
 
     /**
-     * 构建当前引擎对应的 {@link SandboxFilesystemSpec}（公共的隔离级别、投影与快照策略由 {@link SandboxProviderExecutor} 统一装配）。
+     * 构建并校验当前引擎对应的 {@link SandboxFilesystemSpec}（隔离级别与分布式快照守卫由 {@link SandboxProviderExecutor} 统一装配）。
      */
     SandboxFilesystemSpec createSpec();
 }

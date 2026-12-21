@@ -56,12 +56,15 @@ class TaskSandboxAndToolsTest {
 
     @Test
     void batchWriteFilesToolShouldValidatePathsAndUploadInSingleBatch() {
-        assertEquals("output/chart.png", BatchWriteFilesTool.normalizeWorkspacePath("/workspace/output/chart.png", true));
+        assertEquals("output/chart.png", BatchWriteFilesTool.normalizeWorkspacePath("output/chart.png", true));
         assertEquals("src/App.vue", BatchWriteFilesTool.normalizeWorkspacePath("./src/App.vue", true));
         assertEquals(".skills-cache/global/pg/demo/SKILL.md",
                 BatchWriteFilesTool.normalizeWorkspacePath(".skills-cache/global/pg/demo/SKILL.md", false));
         assertEquals("uploads/sales.csv",
                 BatchWriteFilesTool.normalizeWorkspacePath("uploads/sales.csv", false));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> BatchWriteFilesTool.normalizeWorkspacePath("/workspace/output/chart.png", true));
 
         assertThrows(IllegalArgumentException.class,
                 () -> BatchWriteFilesTool.normalizeWorkspacePath("../etc/passwd", false));

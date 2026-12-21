@@ -90,6 +90,13 @@ public class RedisCacheServiceImpl implements CacheService {
     }
 
     @Override
+    public void hDelete(String key, String... fields) {
+        if (fields != null && fields.length > 0) {
+            stringRedisTemplate.opsForHash().delete(key, (Object[]) fields);
+        }
+    }
+
+    @Override
     public <T> T execute(LuaScriptTypeEnum scriptType, List<String> keys, Object... args) {
         DefaultRedisScript<T> script = luaScriptManager.getScript(scriptType);
         return stringRedisTemplate.execute(script, keys, args);

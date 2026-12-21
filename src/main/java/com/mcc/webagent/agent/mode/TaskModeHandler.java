@@ -3,7 +3,7 @@ package com.mcc.webagent.agent.mode;
 import com.mcc.webagent.agent.context.TurnExecutionContext;
 import com.mcc.webagent.agent.context.TurnExecutionHandle;
 import com.mcc.webagent.agent.middleware.TaskCircuitBreakerMiddleware;
-import com.mcc.webagent.agent.sandbox.UserSandboxLock;
+import com.mcc.webagent.agent.sandbox.SandboxSlotQuota;
 import com.mcc.webagent.agent.tool.TaskAgentTool;
 import com.mcc.webagent.common.constant.AgentPromptConstant;
 import com.mcc.webagent.common.enums.AgentModeEnum;
@@ -56,7 +56,7 @@ public class TaskModeHandler implements AgentModeHandler {
     private final HarnessAgentExecutor harnessAgentExecutor;
     private final AgentSkillRepository skillRepository;
     private final SandboxProviderExecutor sandboxProviderExecutor;
-    private final UserSandboxLock userSandboxLock;
+    private final SandboxSlotQuota sandboxSlotQuota;
     private final List<TaskAgentTool> taskTools;
     private final VisualSelectionService visualSelectionService;
     private final ArtifactManager artifactManager;
@@ -108,8 +108,9 @@ public class TaskModeHandler implements AgentModeHandler {
                 ctx.userId(), ctx.conversationId(), ctx.attachmentIds());
         String effectiveInput = buildEffectiveUserPrompt(ctx, selectedElementsContext, uploadTargetPaths);
 
-        try (UserSandboxLock.LockHandle ignored = userSandboxLock.acquire(
-                ctx.userId(), () -> ctx.stopRequested().get())) {
+        String activeProvider = sandboxProviderExecutor.resolveStrategy().provider();
+        try (SandboxSlotQuota.SlotHandle ignored = sandboxSlotQuota.acquire(
+                activeProvider, sandboxProviderExecutor.resolveMaxConcurrent())) {
             List<ArtifactManager.StagedUploadFile> uploads = artifactManager.listStagedUploadFiles(
                     ctx.userId(), ctx.conversationId(), ctx.attachmentIds());
             AtomicReference<AbstractSandboxFilesystem> sandboxFsRef = new AtomicReference<>();

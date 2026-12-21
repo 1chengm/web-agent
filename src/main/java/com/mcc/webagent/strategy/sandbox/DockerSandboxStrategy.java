@@ -25,6 +25,8 @@ import java.util.Set;
 public class DockerSandboxStrategy implements SandboxProviderStrategy {
 
     public static final String PROVIDER = "docker";
+    public static final String DEFAULT_WORKSPACE_ROOT = "/workspace";
+    public static final int DEFAULT_MAX_CONCURRENT = 2;
 
     private static final String ENV_CI_KEY = "CI";
     private static final String ENV_CI_VALUE = "1";
@@ -48,12 +50,20 @@ public class DockerSandboxStrategy implements SandboxProviderStrategy {
     }
 
     @Override
+    public int defaultMaxConcurrent() {
+        return DEFAULT_MAX_CONCURRENT;
+    }
+
+    @Override
     public SandboxFilesystemSpec createSpec() {
         WebAgentProperties.Sandbox cfg = properties.getSandbox();
+        String workspaceRoot = StringUtils.hasText(cfg.getWorkspaceRoot())
+                ? cfg.getWorkspaceRoot().trim()
+                : DEFAULT_WORKSPACE_ROOT;
         DockerFilesystemSpec spec = new DockerFilesystemSpec()
                 .client(new StdinDockerSandboxClient())
                 .image(cfg.getImage())
-                .workspaceRoot(cfg.getWorkspaceRoot())
+                .workspaceRoot(workspaceRoot)
                 .cpuCount(cfg.getCpuCount())
                 .memorySizeBytes(cfg.getMemorySizeBytes())
                 .environment(buildAllowListedEnv());

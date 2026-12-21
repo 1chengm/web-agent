@@ -15,8 +15,8 @@ import java.util.Map;
 
 /**
  * 沙箱执行引擎纯策略路由执行器（对齐 {@code MailSenderExecutor}）：
- * 仅负责按 {@code webagent.sandbox.provider} 路由到具体 {@link SandboxProviderStrategy}
- * 并统一挂接隔离范围、工作区静态投影（{@code .skills-cache} / {@code uploads}）与分布式快照守卫，零业务编排逻辑。
+ * 按 {@code webagent.sandbox.provider} 路由到具体 {@link SandboxProviderStrategy}，
+ * 统一装配会话级隔离、分布式快照守卫与并发上限解析；构造期调用一次 {@code createSpec()} 实现配置快速失败。
  *
  * @author web-agent
  * @since 2026-12-22
@@ -46,13 +46,10 @@ public class SandboxProviderExecutor {
         this.strategies = Map.copyOf(map);
 
         SandboxProviderStrategy active = resolveStrategy();
-        active.validateConfig();
-        log.info("Task 沙箱引擎已就绪：provider={}", active.provider());
+        active.createSpec();
+        log.info("Task 沙箱引擎已就绪：provider={}, maxConcurrent={}", active.provider(), resolveMaxConcurrent());
     }
 
-    /**
-     * 解析当前生效的沙箱策略实现；若配置了未知 provider 立即快速失败。
-     */
     public SandboxProviderStrategy resolveStrategy() {
         String configured = properties.getSandbox().getProvider();
         String provider = StringUtils.hasText(configured)
@@ -67,8 +64,15 @@ public class SandboxProviderExecutor {
     }
 
     /**
-     * 构建当前生效引擎的 {@link SandboxFilesystemSpec}，并统一装配会话级隔离与分布式快照守卫（工作区静态投影沿用框架默认配置）。
+     * 解析当前引擎生效的全局最大并发沙箱数：优先取 {@code webagent.sandbox.max-concurrent.<provider>}，未配则回退策略默认值。
      */
+    public int resolveMaxConcurrent() {
+        SandboxProviderStrategy strategy = resolveStrategy();
+        Map<String, Integer> configured = properties.getSandbox().getMaxConcurrent();
+        Integer limit = configured != null ? configured.get(strategy.provider()) : null;
+        return (limit != null && limit > 0) ? limit : strategy.defaultMaxConcurrent();
+    }
+
     public SandboxFilesystemSpec resolveSpec() {
         SandboxFilesystemSpec spec = resolveStrategy().createSpec();
         spec.isolationScope(IsolationScope.SESSION);

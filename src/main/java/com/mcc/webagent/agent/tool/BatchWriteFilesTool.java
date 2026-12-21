@@ -32,7 +32,6 @@ public class BatchWriteFilesTool implements TaskAgentTool {
     public static final String TOOL_NAME = "write_files";
 
     private static final int MAX_BATCH_WRITE_FILES = 20;
-    private static final List<String> KNOWN_WORKSPACE_ROOTS = List.of("/workspace", "/tmp/workspace");
     private static final Set<String> FORBIDDEN_DIR_PREFIXES = Set.of(
             "node_modules/", "dist/", ".git/", ".skills-cache/", "uploads/");
 
@@ -132,21 +131,7 @@ public class BatchWriteFilesTool implements TaskAgentTool {
             throw new IllegalArgumentException("path 包含非法空字符");
         }
         if (unix.startsWith("/")) {
-            String stripped = null;
-            for (String root : KNOWN_WORKSPACE_ROOTS) {
-                if (unix.equals(root)) {
-                    stripped = ".";
-                    break;
-                }
-                if (unix.startsWith(root + "/")) {
-                    stripped = unix.substring(root.length() + 1);
-                    break;
-                }
-            }
-            if (stripped == null) {
-                throw new IllegalArgumentException("禁止访问工作区以外的绝对路径: " + rawPath);
-            }
-            unix = stripped;
+            throw new IllegalArgumentException("请使用工作区相对路径，禁止访问绝对路径: " + rawPath);
         }
 
         String normalized = Path.of(unix).normalize().toString().replace('\\', '/');

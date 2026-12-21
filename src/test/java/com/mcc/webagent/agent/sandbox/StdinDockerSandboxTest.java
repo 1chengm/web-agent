@@ -131,7 +131,7 @@ class StdinDockerSandboxTest {
     }
 
     @Test
-    void buildBatchTarBytesWithModesPreservesExecutablePermissions() throws Exception {
+    void singleFileTarBuilderPacksWithSafeRelativePathAndRejectsTraversal() throws Exception {
         DockerSandboxState state = new DockerSandboxState();
         state.setWorkspaceRoot("/workspace");
         WorkspaceSpec wsSpec = new WorkspaceSpec();
@@ -139,37 +139,9 @@ class StdinDockerSandboxTest {
         state.setWorkspaceSpec(wsSpec);
         StdinDockerSandbox sandbox = new StdinDockerSandbox(state);
 
-        byte[] tarBytes = sandbox.buildBatchTarBytesWithModes(List.of(
-                new StdinDockerSandbox.UploadEntry(".skills-cache/global/pg/demo/scripts/run.sh",
-                        "#!/bin/sh\necho ok\n".getBytes(StandardCharsets.UTF_8),
-                        StdinDockerSandbox.TAR_EXECUTABLE_MODE),
-                new StdinDockerSandbox.UploadEntry("uploads/data.csv",
-                        "a,b\n1,2\n".getBytes(StandardCharsets.UTF_8),
-                        0644)));
-
-        Map<String, Integer> modes = new LinkedHashMap<>();
-        try (TarArchiveInputStream tis = new TarArchiveInputStream(new ByteArrayInputStream(tarBytes))) {
-            TarArchiveEntry entry;
-            while ((entry = tis.getNextEntry()) != null) {
-                modes.put(entry.getName(), entry.getMode() & 0777);
-            }
-        }
-        assertThat(modes).containsEntry(".skills-cache/global/pg/demo/scripts/run.sh", 0755);
-        assertThat(modes).containsEntry("uploads/data.csv", 0644);
-    }
-
-    @Test
-    void batchTarBuilderPacksMultipleFilesWithSafeRelativePaths() throws Exception {
-        DockerSandboxState state = new DockerSandboxState();
-        state.setWorkspaceRoot("/workspace");
-        WorkspaceSpec wsSpec = new WorkspaceSpec();
-        wsSpec.setRoot("/workspace");
-        state.setWorkspaceSpec(wsSpec);
-        StdinDockerSandbox sandbox = new StdinDockerSandbox(state);
-
-        byte[] tarBytes = sandbox.buildBatchTarBytes(List.of(
-                Map.entry("src/data/三角函数.ts", "export const title = '三角函数专题';".getBytes(StandardCharsets.UTF_8)),
-                Map.entry("/workspace/src/views/HomeView.vue", "<template><h1>主页</h1></template>".getBytes(StandardCharsets.UTF_8))));
+        byte[] tarBytes = sandbox.buildSingleFileTarBytes(
+                "src/data/三角函数.ts",
+                "export const title = '三角函数专题';".getBytes(StandardCharsets.UTF_8));
 
         Map<String, String> unpacked = new LinkedHashMap<>();
         try (TarArchiveInputStream tis = new TarArchiveInputStream(new ByteArrayInputStream(tarBytes), StandardCharsets.UTF_8.name())) {
@@ -179,12 +151,10 @@ class StdinDockerSandboxTest {
             }
         }
 
-        assertThat(unpacked)
-                .containsEntry("src/data/三角函数.ts", "export const title = '三角函数专题';")
-                .containsEntry("src/views/HomeView.vue", "<template><h1>主页</h1></template>");
+        assertThat(unpacked).containsEntry("src/data/三角函数.ts", "export const title = '三角函数专题';");
 
-        assertThatThrownBy(() -> sandbox.buildBatchTarBytes(List.of(
-                Map.entry("../escape.txt", "boom".getBytes(StandardCharsets.UTF_8)))))
+        assertThatThrownBy(() -> sandbox.buildSingleFileTarBytes(
+                "../escape.txt", "boom".getBytes(StandardCharsets.UTF_8)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("escapes workspace root");
     }

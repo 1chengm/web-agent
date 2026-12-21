@@ -50,7 +50,7 @@ class ChannelEnumsAndConfigTest {
         assertEquals("channel:bind:code:482910", RedisKeyConstant.buildChannelBindCodeKey("482910"));
         assertEquals("channel:group:limit:2026120516:qq_bot:g1",
                 RedisKeyConstant.buildChannelGroupLimitKey("2026120516", "qq_bot", "g1"));
-        assertEquals("sandbox:lock:user:42", RedisKeyConstant.buildUserSandboxLockKey(42L));
+        assertEquals("sandbox:slots", RedisKeyConstant.SANDBOX_SLOTS_KEY);
         assertEquals(9, RedisKeyConstant.class.getDeclaredFields().length, "RedisKeyConstant 应仅保留 9 个键前缀常量");
 
         WebAgentProperties props = new WebAgentProperties();

@@ -19,9 +19,9 @@ public enum LuaScriptTypeEnum {
     GET_AND_DELETE("get_and_delete.lua", String.class),
 
     /**
-     * 校验锁令牌一致后原子删除分布式锁。
+     * 原子清理过期租约并按沙箱引擎配额抢占并发槽位（Redis Hash）。
      */
-    RELEASE_LOCK("release_lock.lua", Long.class),
+    ACQUIRE_SANDBOX_SLOT("acquire_sandbox_slot.lua", Long.class),
 
     /**
      * 原子校验邮箱验证码哈希、累加错误次数并在成功/超限时删除。

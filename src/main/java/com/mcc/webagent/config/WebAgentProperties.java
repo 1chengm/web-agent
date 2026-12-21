@@ -227,7 +227,10 @@ public class WebAgentProperties {
          */
         private String provider = "docker";
         private String image = "webagent/task-sandbox:v1";
-        private String workspaceRoot = "/workspace";
+        /**
+         * 可选显式工作区根目录（留空时由各沙箱策略使用各自安全默认值：Docker 为 {@code /workspace}，AgentRun 为 {@code /tmp/workspace}）。
+         */
+        private String workspaceRoot = "";
         private String network = "none";
         private long cpuCount = 1L;
         private long memorySizeBytes = 1L << 30;
@@ -239,9 +242,11 @@ public class WebAgentProperties {
          * 覆盖长脚本执行、批量文件处理或 Vue 构建校验的完整耗时。
          */
         private int toolTimeoutSeconds = 1200;
-        private int maxConcurrentPerUser = 1;
-        private int lockWaitSeconds = 180;
-        private int lockTtlSeconds = 600;
+
+        /**
+         * 按沙箱引擎划分的全局最大并发沙箱数（基于单一 Redis Hash 管控，默认 {@code docker=2}、{@code agentrun=10}）。
+         */
+        private Map<String, Integer> maxConcurrent = new LinkedHashMap<>(Map.of("docker", 2, "agentrun", 10));
         private long maxWorkspaceFileBytes = 20L * 1024 * 1024;
         private int maxWorkspaceFilesPerTurn = 10;
         private Map<String, String> env = new LinkedHashMap<>(Map.of("CI", "1"));

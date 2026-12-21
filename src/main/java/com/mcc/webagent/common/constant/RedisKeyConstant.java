@@ -14,9 +14,9 @@ public final class RedisKeyConstant {
     public static final String TURN_EVENTS_PREFIX = "turn:events:";
 
     /**
-     * 用户沙箱互斥锁键前缀，完整格式：sandbox:lock:user:{userId}。
+     * 全局沙箱并发槽位 Redis Hash 键（field 为 {@code <provider>:<leaseId>}，value 为过期毫秒时间戳）。
      */
-    public static final String USER_SANDBOX_LOCK_PREFIX = "sandbox:lock:user:";
+    public static final String SANDBOX_SLOTS_KEY = "sandbox:slots";
 
     /**
      * 邮箱验证码键前缀，完整格式：auth:email:code:{purpose}:{email}。
@@ -65,16 +65,6 @@ public final class RedisKeyConstant {
      */
     public static String buildTurnStreamKey(Long turnId) {
         return TURN_EVENTS_PREFIX + turnId;
-    }
-
-    /**
-     * 构造用户级沙箱分布式锁 Redis 键。
-     *
-     * @param userId 用户主键 ID
-     * @return Redis 键名
-     */
-    public static String buildUserSandboxLockKey(Long userId) {
-        return USER_SANDBOX_LOCK_PREFIX + userId;
     }
 
     /**
