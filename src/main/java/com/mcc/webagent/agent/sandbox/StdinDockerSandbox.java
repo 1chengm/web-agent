@@ -57,7 +57,7 @@ public class StdinDockerSandbox extends DockerSandbox {
     /**
      * 快照归档体积硬上限（16MB）：正常源码工作区通常小于 1MB，超限立即熔断以保护 JVM 与数据库。
      */
-    static final int MAX_PERSIST_SNAPSHOT_BYTES = 16 * 1024 * 1024;
+    public static final int MAX_PERSIST_SNAPSHOT_BYTES = 16 * 1024 * 1024;
 
     /**
      * 工作区快照打包命令超时时间（秒）。

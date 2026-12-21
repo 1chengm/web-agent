@@ -1,0 +1,296 @@
+package com.mcc.webagent.agent.sandbox;
+
+import io.agentscope.core.agent.RuntimeContext;
+import io.agentscope.extensions.sandbox.agentrun.AgentRunSandboxState;
+import io.agentscope.harness.agent.sandbox.ExecResult;
+import io.agentscope.harness.agent.sandbox.Sandbox;
+import io.agentscope.harness.agent.sandbox.SandboxException;
+import io.agentscope.harness.agent.sandbox.SandboxState;
+import io.agentscope.harness.agent.sandbox.WorkspaceSpec;
+import io.agentscope.harness.agent.sandbox.snapshot.SandboxSnapshot;
+import org.junit.jupiter.api.Test;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * {@link BoundedAgentRunSandbox} 单元测试：验证分片二进制下载/上传、排除依赖的有界快照持久化与熔断保护。
+ *
+ * @author web-agent
+ * @since 2026-12-22
+ */
+class BoundedAgentRunSandboxTest {
+
+    @Test
+    void shouldDownloadLargeBinaryFileAcrossMultipleChunksWithoutTruncation() throws Exception {
+        byte[] expected = new byte[BoundedAgentRunSandbox.DOWNLOAD_CHUNK_BYTES * 2 + 1234];
+        for (int i = 0; i < expected.length; i++) {
+            expected[i] = (byte) (i * 31 + 7);
+        }
+        AtomicInteger callCount = new AtomicInteger();
+
+        Sandbox delegate = new StubSandbox(new AgentRunSandboxState()) {
+            @Override
+            public ExecResult exec(RuntimeContext ctx, String command, Integer timeoutSeconds) {
+                int idx = callCount.getAndIncrement();
+                int offset = idx * BoundedAgentRunSandbox.DOWNLOAD_CHUNK_BYTES;
+                int end = Math.min(expected.length, offset + BoundedAgentRunSandbox.DOWNLOAD_CHUNK_BYTES);
+                byte[] slice = Arrays.copyOfRange(expected, offset, end);
+                int eof = end >= expected.length ? 1 : 0;
+                String stdout = expected.length + ":" + eof + ":" + Base64.getEncoder().encodeToString(slice);
+                return new ExecResult(0, stdout, "", false);
+            }
+        };
+
+        BoundedAgentRunSandbox sandbox = new BoundedAgentRunSandbox(delegate);
+        byte[] actual = sandbox.downloadFile("/tmp/dist.tar.gz");
+
+        assertEquals(3, callCount.get(), "超过 2*256KB 的二进制文件应分为 3 片拉取，避免触碰 512KB stdout 截断");
+        assertArrayEquals(expected, actual);
+    }
+
+    @Test
+    void shouldUploadLargeBinaryFileInMultipleChunksAndPreserveBytes() throws Exception {
+        byte[] expected = new byte[BoundedAgentRunSandbox.UPLOAD_CHUNK_BYTES * 2 + 500];
+        for (int i = 0; i < expected.length; i++) {
+            expected[i] = (byte) (i % 251);
+        }
+        ByteArrayOutputStream assembled = new ByteArrayOutputStream();
+        List<String> modes = new ArrayList<>();
+
+        Sandbox delegate = new StubSandbox(new AgentRunSandboxState()) {
+            @Override
+            public ExecResult exec(RuntimeContext ctx, String command, Integer timeoutSeconds) {
+                // 命令尾部为: '<target>' '<mode>' '<base64>'
+                String[] quoted = command.split("'");
+                // 倒数第二段为 base64，倒数第四段为 mode
+                String b64 = quoted[quoted.length - 1];
+                String mode = quoted[quoted.length - 3];
+                modes.add(mode);
+                if (!b64.isEmpty()) {
+                    try {
+                        assembled.write(Base64.getDecoder().decode(b64));
+                    } catch (IOException e) {
+                        throw new RuntimeException(e);
+                    }
+                }
+                return new ExecResult(0, "", "", false);
+            }
+        };
+
+        BoundedAgentRunSandbox sandbox = new BoundedAgentRunSandbox(delegate);
+        sandbox.uploadFile("uploads/report.pdf", expected);
+
+        assertEquals(List.of("wb", "ab", "ab"), modes);
+        assertArrayEquals(expected, assembled.toByteArray());
+    }
+
+    @Test
+    void shouldExcludeDependenciesAndEnforceSizeLimitDuringPersistWorkspace() throws Exception {
+        AgentRunSandboxState state = new AgentRunSandboxState();
+        state.setWorkspaceRoot("/workspace");
+        state.setWorkspaceOnNas(false);
+        List<String> commands = new ArrayList<>();
+        byte[] fakeTar = "fake-tar-bytes".getBytes();
+
+        Sandbox delegate = new StubSandbox(state) {
+            @Override
+            public ExecResult exec(RuntimeContext ctx, String command, Integer timeoutSeconds) {
+                commands.add(command);
+                if (command.contains("stat -c %s")) {
+                    return new ExecResult(0, String.valueOf(fakeTar.length) + "\n", "", false);
+                }
+                if (command.contains("os.path.getsize")) {
+                    String b64 = Base64.getEncoder().encodeToString(fakeTar);
+                    return new ExecResult(0, fakeTar.length + ":1:" + b64, "", false);
+                }
+                return new ExecResult(0, "", "", false);
+            }
+        };
+
+        BoundedAgentRunSandbox sandbox = new BoundedAgentRunSandbox(delegate);
+        try (InputStream in = sandbox.persistWorkspace()) {
+            assertArrayEquals(fakeTar, in.readAllBytes());
+        }
+
+        String tarCmd = commands.get(0);
+        for (String exclude : StdinDockerSandbox.SNAPSHOT_EXCLUDES) {
+            assertTrue(tarCmd.contains("--exclude='" + exclude + "'"), "应排除目录: " + exclude);
+        }
+        assertTrue(commands.get(commands.size() - 1).contains("rm -f"), "快照读取完成后应清理容器内临时 tar");
+    }
+
+    @Test
+    void shouldCircuitBreakWhenSnapshotExceedsMaxLimit() {
+        AgentRunSandboxState state = new AgentRunSandboxState();
+        state.setWorkspaceRoot("/workspace");
+        state.setWorkspaceOnNas(false);
+
+        Sandbox delegate = new StubSandbox(state) {
+            @Override
+            public ExecResult exec(RuntimeContext ctx, String command, Integer timeoutSeconds) {
+                if (command.contains("stat -c %s")) {
+                    long oversized = StdinDockerSandbox.MAX_PERSIST_SNAPSHOT_BYTES + 1L;
+                    return new ExecResult(0, String.valueOf(oversized), "", false);
+                }
+                return new ExecResult(0, "", "", false);
+            }
+        };
+
+        BoundedAgentRunSandbox sandbox = new BoundedAgentRunSandbox(delegate);
+        assertThrows(SandboxException.SandboxRuntimeException.class, sandbox::persistWorkspace);
+    }
+
+    @Test
+    void shouldSkipSnapshotTarWhenWorkspaceIsOnNas() throws Exception {
+        AgentRunSandboxState state = new AgentRunSandboxState();
+        state.setWorkspaceRoot("/mnt/nas/workspace");
+        state.setWorkspaceOnNas(true);
+        AtomicBoolean execCalled = new AtomicBoolean(false);
+
+        Sandbox delegate = new StubSandbox(state) {
+            @Override
+            public ExecResult exec(RuntimeContext ctx, String command, Integer timeoutSeconds) {
+                execCalled.set(true);
+                return new ExecResult(0, "", "", false);
+            }
+        };
+
+        BoundedAgentRunSandbox sandbox = new BoundedAgentRunSandbox(delegate);
+        try (InputStream in = sandbox.persistWorkspace()) {
+            assertEquals(0, in.readAllBytes().length);
+        }
+        assertTrue(!execCalled.get(), "挂载 NAS/OSS 时不应执行 tar 打包");
+    }
+
+    @Test
+    void shouldPersistBoundedSnapshotOnceDuringStopAndRestoreSnapshotRef() throws Exception {
+        AgentRunSandboxState state = new AgentRunSandboxState();
+        state.setWorkspaceRoot("/workspace");
+        state.setWorkspaceOnNas(false);
+        byte[] fakeTar = "bounded-snapshot".getBytes();
+        AtomicReference<byte[]> persistedBytes = new AtomicReference<>();
+        AtomicBoolean delegateSawNullSnapshot = new AtomicBoolean(false);
+
+        SandboxSnapshot snapshot = new SandboxSnapshot() {
+            @Override
+            public String getType() {
+                return "test";
+            }
+
+            @Override
+            public String getId() {
+                return "snap-1";
+            }
+
+            @Override
+            public boolean isPersistenceEnabled() {
+                return true;
+            }
+
+            @Override
+            public boolean isRestorable() {
+                return true;
+            }
+
+            @Override
+            public void persist(InputStream archive) throws Exception {
+                persistedBytes.set(archive.readAllBytes());
+            }
+
+            @Override
+            public InputStream restore() {
+                return InputStream.nullInputStream();
+            }
+        };
+        state.setSnapshot(snapshot);
+
+        Sandbox delegate = new StubSandbox(state) {
+            @Override
+            public void stop() {
+                delegateSawNullSnapshot.set(getState().getSnapshot() == null);
+            }
+
+            @Override
+            public ExecResult exec(RuntimeContext ctx, String command, Integer timeoutSeconds) {
+                if (command.contains("stat -c %s")) {
+                    return new ExecResult(0, String.valueOf(fakeTar.length), "", false);
+                }
+                if (command.contains("os.path.getsize")) {
+                    return new ExecResult(0, fakeTar.length + ":1:" + Base64.getEncoder().encodeToString(fakeTar), "", false);
+                }
+                return new ExecResult(0, "", "", false);
+            }
+        };
+
+        BoundedAgentRunSandbox sandbox = new BoundedAgentRunSandbox(delegate);
+        sandbox.stop();
+
+        assertArrayEquals(fakeTar, persistedBytes.get());
+        assertTrue(delegateSawNullSnapshot.get(), "委托 delegate.stop() 时应临时摘除 snapshot 防止官方二次裸 tar");
+        assertEquals(snapshot, state.getSnapshot(), "stop() 结束后应还原 state.snapshot 引用");
+    }
+
+    private static class StubSandbox implements Sandbox {
+
+        private final SandboxState state;
+
+        StubSandbox(SandboxState state) {
+            this.state = state;
+            if (state.getWorkspaceSpec() == null) {
+                WorkspaceSpec spec = new WorkspaceSpec();
+                spec.setRoot("/workspace");
+                state.setWorkspaceSpec(spec);
+            }
+        }
+
+        @Override
+        public void start() {
+        }
+
+        @Override
+        public void stop() {
+        }
+
+        @Override
+        public void close() {
+        }
+
+        @Override
+        public boolean isRunning() {
+            return true;
+        }
+
+        @Override
+        public SandboxState getState() {
+            return state;
+        }
+
+        @Override
+        public ExecResult exec(RuntimeContext ctx, String command, Integer timeoutSeconds) {
+            return new ExecResult(0, "", "", false);
+        }
+
+        @Override
+        public InputStream persistWorkspace() {
+            return InputStream.nullInputStream();
+        }
+
+        @Override
+        public void hydrateWorkspace(InputStream archive) {
+        }
+    }
+}

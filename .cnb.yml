@@ -61,7 +61,7 @@
   script: |
     set -e
     IMAGE="docker.cnb.cool/$CNB_REPO_SLUG_LOWERCASE/builder"
-    BUILDER_HASH=$(find builder-image -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-12)
+    BUILDER_HASH=$(find builder-image -type f ! -name 'Dockerfile.agentrun' | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-12)
     BUILDER_TAG="sha-$BUILDER_HASH"
     echo "检查沙箱镜像内容哈希: $IMAGE:$BUILDER_TAG"
     if docker manifest inspect "$IMAGE:$BUILDER_TAG" >/dev/null 2>&1; then
@@ -73,6 +73,26 @@
     docker push "$IMAGE:$BUILDER_TAG"
     if [ "${CNB_IS_TAG:-false}" = "true" ] || [ "$CNB_BRANCH" = "master" ] || [ "$CNB_BRANCH" = "main" ]; then
       docker tag "$IMAGE:$BUILDER_TAG" "$IMAGE:latest"
+      docker push "$IMAGE:latest"
+    fi
+
+.builder_agentrun_stage: &builder_agentrun_stage
+  name: Build & Push AgentRun Sandbox Builder (Content-Hashed)
+  script: |
+    set -e
+    IMAGE="docker.cnb.cool/$CNB_REPO_SLUG_LOWERCASE/builder-agentrun"
+    AR_HASH=$(find builder-image -type f ! -name 'Dockerfile' | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-12)
+    AR_TAG="sha-$AR_HASH"
+    echo "检查 AgentRun 沙箱镜像内容哈希: $IMAGE:$AR_TAG"
+    if docker manifest inspect "$IMAGE:$AR_TAG" >/dev/null 2>&1; then
+      echo "AgentRun 沙箱镜像内容未变化（$IMAGE:$AR_TAG 已存在），0 秒跳过构建与推送"
+      exit 0
+    fi
+    echo "检测到 AgentRun 沙箱镜像变更，开始构建: $IMAGE:$AR_TAG"
+    docker build -t "$IMAGE:$AR_TAG" -f ./builder-image/Dockerfile.agentrun ./builder-image
+    docker push "$IMAGE:$AR_TAG"
+    if [ "${CNB_IS_TAG:-false}" = "true" ] || [ "$CNB_BRANCH" = "master" ] || [ "$CNB_BRANCH" = "main" ]; then
+      docker tag "$IMAGE:$AR_TAG" "$IMAGE:latest"
       docker push "$IMAGE:latest"
     fi
 
@@ -114,7 +134,7 @@
     TAG="${CNB_BRANCH##*/}"
     TAG=$(printf '%s' "$TAG" | tr '[:upper:]' '[:lower:]' | sed -e 's#[^a-z0-9_.-]#-#g' -e 's#^[.-]*##' -e 's#[-.]*$##' | cut -c1-128)
     [ -n "$TAG" ] || TAG="${CNB_COMMIT_SHORT:-unknown}"
-    BUILDER_HASH=$(find builder-image -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-12)
+    BUILDER_HASH=$(find builder-image -type f ! -name 'Dockerfile.agentrun' | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-12)
     BUILDER_TAG="sha-$BUILDER_HASH"
     ssh -o StrictHostKeyChecking=accept-new -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
       "sed -i 's/\r$//' /tmp/web-agent-remote-deploy.sh && bash /tmp/web-agent-remote-deploy.sh '$TAG' '$CNB_REPO_SLUG_LOWERCASE' '$DEPLOY_PATH' '$BUILDER_TAG'"
@@ -132,6 +152,7 @@
     - *backend_stage
     - *frontend_stage
     - *builder_stage
+    - *builder_agentrun_stage
 
 "v*":
   push:
@@ -150,6 +171,7 @@
         - *backend_stage
         - *frontend_stage
         - *builder_stage
+        - *builder_agentrun_stage
         - *deploy_stage
 
 $:

@@ -1,7 +1,9 @@
 package com.mcc.webagent.strategy.sandbox;
 
+import com.mcc.webagent.agent.sandbox.BoundedAgentRunSandboxClient;
 import com.mcc.webagent.config.WebAgentProperties;
 import io.agentscope.extensions.sandbox.agentrun.AgentRunFilesystemSpec;
+import io.agentscope.extensions.sandbox.agentrun.AgentRunSandboxClientOptions;
 import io.agentscope.harness.agent.filesystem.spec.SandboxFilesystemSpec;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -10,7 +12,8 @@ import org.springframework.util.StringUtils;
 
 /**
  * 阿里云 AgentRun（FC 3.0 MicroVM）云沙箱策略（{@code provider = "agentrun"}）：
- * 仅透传必填认证与模板参数，超时、重试及空闲休眠回收全部沿用 SDK 官方默认值。
+ * 仅透传必填认证与模板参数，超时、重试及空闲休眠回收全部沿用 SDK 官方默认值，
+ * 并通过 {@link BoundedAgentRunSandboxClient} 补齐分片大文件收发与有界排除快照，与 Docker 模式保持一致体验。
  *
  * @author web-agent
  * @since 2026-12-22
@@ -48,20 +51,34 @@ public class AgentRunSandboxStrategy implements SandboxProviderStrategy {
         WebAgentProperties.Sandbox sandboxCfg = properties.getSandbox();
         WebAgentProperties.Sandbox.AgentRun cfg = sandboxCfg.getAgentrun();
 
+        AgentRunSandboxClientOptions clientOptions = new AgentRunSandboxClientOptions()
+                .setApiKey(cfg.getApiKey().trim())
+                .setTemplateName(cfg.getTemplateName().trim())
+                .setMcpServerUrl(cfg.getMcpServerUrl().trim())
+                .setWorkspaceRoot(sandboxCfg.getWorkspaceRoot());
+
         AgentRunFilesystemSpec spec = new AgentRunFilesystemSpec()
                 .apiKey(cfg.getApiKey().trim())
                 .templateName(cfg.getTemplateName().trim())
                 .mcpServerUrl(cfg.getMcpServerUrl().trim())
                 .workspaceRoot(sandboxCfg.getWorkspaceRoot());
+
         if (StringUtils.hasText(cfg.getAccountId())) {
-            spec.accountId(cfg.getAccountId().trim());
+            String accountId = cfg.getAccountId().trim();
+            spec.accountId(accountId);
+            clientOptions.setAccountId(accountId);
         }
         if (StringUtils.hasText(cfg.getRegion())) {
-            spec.region(cfg.getRegion().trim());
+            String region = cfg.getRegion().trim();
+            spec.region(region);
+            clientOptions.setRegion(region);
         }
         if (StringUtils.hasText(cfg.getDataPlaneBaseUrl())) {
-            spec.dataPlaneBaseUrl(cfg.getDataPlaneBaseUrl().trim());
+            String baseUrl = cfg.getDataPlaneBaseUrl().trim();
+            spec.dataPlaneBaseUrl(baseUrl);
+            clientOptions.setDataPlaneBaseUrl(baseUrl);
         }
+        spec.client(new BoundedAgentRunSandboxClient(clientOptions));
         return spec;
     }
 }

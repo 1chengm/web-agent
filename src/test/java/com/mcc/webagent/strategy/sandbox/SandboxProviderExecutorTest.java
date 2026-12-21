@@ -1,9 +1,9 @@
 package com.mcc.webagent.strategy.sandbox;
 
+import com.mcc.webagent.agent.sandbox.BoundedAgentRunSandboxClient;
 import com.mcc.webagent.agent.sandbox.StdinDockerSandboxClient;
 import com.mcc.webagent.config.WebAgentProperties;
 import io.agentscope.extensions.sandbox.agentrun.AgentRunFilesystemSpec;
-import io.agentscope.extensions.sandbox.agentrun.AgentRunSandboxClient;
 import io.agentscope.extensions.sandbox.agentrun.AgentRunSandboxClientOptions;
 import io.agentscope.harness.agent.filesystem.spec.SandboxFilesystemSpec;
 import io.agentscope.harness.agent.sandbox.SandboxContext;
@@ -66,7 +66,7 @@ class SandboxProviderExecutorTest {
         assertThat(spec).isInstanceOf(AgentRunFilesystemSpec.class);
 
         SandboxContext context = spec.toSandboxContext();
-        assertThat(context.getClient()).isInstanceOf(AgentRunSandboxClient.class);
+        assertThat(context.getClient()).isInstanceOf(BoundedAgentRunSandboxClient.class);
         AgentRunSandboxClientOptions options = (AgentRunSandboxClientOptions) context.getClientOptions();
         assertThat(options.getApiKey()).isEqualTo("ak-test-secret");
         assertThat(options.getAccountId()).isEqualTo("1234567890");
