@@ -1,20 +1,11 @@
 # ============================================
 # web-agent CNB 流水线
 #
-#   任意分支 push（main / master / feature/xxx / hotfix/xxx …）
-#       → 构建 + 推送 backend / frontend / builder 三镜像（不部署），
-#         镜像 tag = 分支名最后一段归一化结果
-#   tag push（v*）
-#       → 构建 + 推送三镜像 + SSH 部署到 118.24.57.135（端口 80），
-#         镜像 tag = tag 名本身（v1.0.0 → v1.0.0）
+#   仅 tag push（v*）触发构建 + 推送 backend / frontend / builder 三镜像
+#   并 SSH 部署到 118.24.57.135（端口 80），镜像 tag = tag 名本身（v1.0.0 → v1.0.0）
+#   普通分支 commit push 不触发镜像构建，节省 CI 耗时与算力。
 #
 # 依赖：密钥仓库 1chengm/my-secrets/web-agent.yml（仅部署阶段用；未配置 DEPLOY_HOST 时自动跳过部署）
-#
-# 沿用 im-service 踩坑经验：
-#   1) 触发过滤只靠顶层 glob key（CNB 无 pipeline 级 if）。
-#   2) 镜像 tag 归一化逻辑内联在各 stage，不依赖外部脚本文件。
-#   3) latest 仅由 main / master 与 v* tag 维护，feature 分支不覆盖 latest。
-#   4) "v*" 下同时声明 push，避免以 v 开头的分支命中 glob 后漏构建。
 # ============================================
 
 # ---------- 可复用 stage ----------
@@ -119,23 +110,8 @@
     ssh -o StrictHostKeyChecking=accept-new -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" \
       "sed -i 's/\r$//' /tmp/web-agent-remote-deploy.sh && bash /tmp/web-agent-remote-deploy.sh '$TAG' '$CNB_REPO_SLUG_LOWERCASE' '$DEPLOY_PATH' '$BUILDER_TAG'"
 
-# ---------- 流水线 ----------
-.build_pipeline: &build_pipeline
-  name: build
-  services:
-    - docker
-  runner:
-    tags: cnb:arch:amd64
-    cpus: 4
-  stages:
-    - *login_stage
-    - *backend_stage
-    - *frontend_stage
-    - *builder_stage
-
+# ---------- 流水线（仅 v* tag push 触发构建与部署） ----------
 "v*":
-  push:
-    - *build_pipeline
   tag_push:
     - name: build-deploy
       imports:
@@ -151,7 +127,3 @@
         - *frontend_stage
         - *builder_stage
         - *deploy_stage
-
-$:
-  push:
-    - *build_pipeline

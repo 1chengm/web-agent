@@ -6,10 +6,12 @@ target
 logs
 data
 frontend
-builder-image
+builder-image/*
 deploy
 docs
 *.md
+!builder-image/template
+!builder-image/template/**
 .env
 .env.*
 src/main/resources/application-dev*
