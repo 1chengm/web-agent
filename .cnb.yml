@@ -76,26 +76,6 @@
       docker push "$IMAGE:latest"
     fi
 
-.builder_agentrun_stage: &builder_agentrun_stage
-  name: Build & Push AgentRun Sandbox Builder (Content-Hashed)
-  script: |
-    set -e
-    IMAGE="docker.cnb.cool/$CNB_REPO_SLUG_LOWERCASE/builder-agentrun"
-    AR_HASH=$(find builder-image -type f ! -name 'Dockerfile' | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-12)
-    AR_TAG="sha-$AR_HASH"
-    echo "检查 AgentRun 沙箱镜像内容哈希: $IMAGE:$AR_TAG"
-    if docker manifest inspect "$IMAGE:$AR_TAG" >/dev/null 2>&1; then
-      echo "AgentRun 沙箱镜像内容未变化（$IMAGE:$AR_TAG 已存在），0 秒跳过构建与推送"
-      exit 0
-    fi
-    echo "检测到 AgentRun 沙箱镜像变更，开始构建: $IMAGE:$AR_TAG"
-    docker build -t "$IMAGE:$AR_TAG" -f ./builder-image/Dockerfile.agentrun ./builder-image
-    docker push "$IMAGE:$AR_TAG"
-    if [ "${CNB_IS_TAG:-false}" = "true" ] || [ "$CNB_BRANCH" = "master" ] || [ "$CNB_BRANCH" = "main" ]; then
-      docker tag "$IMAGE:$AR_TAG" "$IMAGE:latest"
-      docker push "$IMAGE:latest"
-    fi
-
 .deploy_stage: &deploy_stage
   name: Deploy via SSH
   image: alpine:3.20
@@ -152,7 +132,6 @@
     - *backend_stage
     - *frontend_stage
     - *builder_stage
-    - *builder_agentrun_stage
 
 "v*":
   push:
@@ -171,7 +150,6 @@
         - *backend_stage
         - *frontend_stage
         - *builder_stage
-        - *builder_agentrun_stage
         - *deploy_stage
 
 $:
