@@ -42,7 +42,11 @@ public final class ArtifactFileUtils {
             Map.entry("sql", "text/plain; charset=utf-8"),
             Map.entry("sh", "text/plain; charset=utf-8"),
             Map.entry("css", "text/css; charset=utf-8"),
-            Map.entry("log", "text/plain; charset=utf-8"));
+            Map.entry("log", "text/plain; charset=utf-8"),
+            Map.entry("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+            Map.entry("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+            Map.entry("xls", "application/vnd.ms-excel"),
+            Map.entry("pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"));
 
     private ArtifactFileUtils() {
     }
@@ -51,7 +55,14 @@ public final class ArtifactFileUtils {
         Map<String, Object> meta = po.getMeta() != null ? po.getMeta() : Collections.emptyMap();
         String sourcePath = meta.get("sourcePath") instanceof String s ? s : po.getFilename();
         String extension = meta.get("extension") instanceof String s ? s : extractExtension(po.getFilename());
-        String previewMode = meta.get("previewMode") instanceof String s ? s : resolvePreviewMode(extension);
+        String storedPreviewMode = meta.get("previewMode") instanceof String s ? s : null;
+        String resolvedPreviewMode = resolvePreviewMode(extension);
+        String previewMode = (storedPreviewMode == null
+                || storedPreviewMode.isBlank()
+                || "binary".equalsIgnoreCase(storedPreviewMode)
+                || "download".equalsIgnoreCase(storedPreviewMode))
+                ? resolvedPreviewMode
+                : storedPreviewMode;
         String description = meta.get("description") instanceof String s ? s : null;
         return WorkspaceFileArtifactVO.builder()
                 .artifactId(po.getId())
@@ -77,6 +88,9 @@ public final class ArtifactFileUtils {
             case "png", "jpg", "jpeg", "webp", "gif" -> "image";
             case "svg" -> "svg";
             case "pdf" -> "pdf";
+            case "docx" -> "docx";
+            case "xlsx", "xls" -> "excel";
+            case "pptx" -> "pptx";
             case "md", "markdown" -> "markdown";
             case "csv", "tsv" -> "csv";
             case "html", "htm" -> "html";

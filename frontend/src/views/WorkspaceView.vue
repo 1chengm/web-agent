@@ -10,6 +10,11 @@ import ProfileDialog from '@/components/ProfileDialog.vue';
 import Sidebar from '@/components/Sidebar.vue';
 import SkillManagerModal from '@/components/SkillManagerModal.vue';
 import ThemeToggle from '@/components/ThemeToggle.vue';
+import {
+  MAX_CHAT_RATIO,
+  MIN_CHAT_RATIO,
+  useCanvasShell,
+} from '@/composables/useCanvasShell';
 import { useAuthStore } from '@/stores/auth';
 import { type DraftMode, useConversationStore } from '@/stores/conversation';
 import { useFileArtifactStore } from '@/stores/fileArtifact';
@@ -26,6 +31,16 @@ const fileArtifactStore = useFileArtifactStore();
 const pptStore = usePptStore();
 const turnStore = useTurnStore();
 
+const {
+  chatPaneRatio,
+  isCanvasFullscreen,
+  isResizingSplit,
+  setChatPaneRatio,
+  resetChatPaneRatio,
+  setCanvasFullscreen,
+  setResizingSplit,
+} = useCanvasShell();
+
 function isMobileViewport(): boolean {
   return typeof window !== 'undefined' && window.innerWidth < 768;
 }
@@ -36,10 +51,17 @@ const skillManagerOpen = ref(false);
 const profileInitialTab = ref<'profile' | 'security' | 'memory'>('profile');
 const profileNotice = ref<string | null>(null);
 const composerRef = ref<InstanceType<typeof Composer> | null>(null);
+const mainSplitRef = ref<HTMLElement | null>(null);
 
 const isAnyCanvasOpen = computed(
   () => siteStore.isCanvasOpen || fileArtifactStore.isCanvasOpen || pptStore.isCanvasOpen,
 );
+
+watch(isAnyCanvasOpen, (open) => {
+  if (!open && isCanvasFullscreen.value) {
+    setCanvasFullscreen(false);
+  }
+});
 
 const isEmptyCenteredLayout = computed(
   () =>
@@ -71,6 +93,7 @@ function toggleActiveCanvas(): void {
     return;
   }
   if (isAnyCanvasOpen.value) {
+    setCanvasFullscreen(false);
     siteStore.toggleCanvas(false);
     fileArtifactStore.toggleCanvas(false);
     return;
@@ -85,6 +108,63 @@ function toggleActiveCanvas(): void {
     siteStore.toggleCanvas(true);
   }
 }
+
+function handleSplitPointerDown(event: PointerEvent): void {
+  const container = mainSplitRef.value;
+  if (!container) return;
+  const rect = container.getBoundingClientRect();
+  if (rect.width <= 0) return;
+
+  event.preventDefault();
+  setResizingSplit(true);
+  const target = event.currentTarget as HTMLElement | null;
+  target?.setPointerCapture?.(event.pointerId);
+
+  const onMove = (moveEvent: PointerEvent) => {
+    const pct = ((moveEvent.clientX - rect.left) / rect.width) * 100;
+    setChatPaneRatio(pct, false);
+  };
+
+  const onEnd = (endEvent: PointerEvent) => {
+    setResizingSplit(false);
+    const pct = ((endEvent.clientX - rect.left) / rect.width) * 100;
+    setChatPaneRatio(pct, true);
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onEnd);
+    window.removeEventListener('pointercancel', onEnd);
+  };
+
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onEnd);
+  window.addEventListener('pointercancel', onEnd);
+}
+
+function handleSplitKeydown(event: KeyboardEvent): void {
+  if (event.key === 'ArrowLeft') {
+    event.preventDefault();
+    setChatPaneRatio(chatPaneRatio.value - 2, true);
+  } else if (event.key === 'ArrowRight') {
+    event.preventDefault();
+    setChatPaneRatio(chatPaneRatio.value + 2, true);
+  } else if (event.key === 'Home') {
+    event.preventDefault();
+    setChatPaneRatio(MIN_CHAT_RATIO, true);
+  } else if (event.key === 'End') {
+    event.preventDefault();
+    setChatPaneRatio(MAX_CHAT_RATIO, true);
+  } else if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    resetChatPaneRatio();
+  }
+}
+
+const chatPaneStyle = computed<Record<string, string> | undefined>(() => {
+  if (!isAnyCanvasOpen.value || isCanvasFullscreen.value) return undefined;
+  return {
+    '--wa-chat-split-width': `${chatPaneRatio.value}%`,
+    borderColor: 'var(--wa-border)',
+  };
+});
 
 async function syncConversationFromRoute(): Promise<void> {
   const rawParam = route.params.conversationId;
@@ -183,6 +263,7 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  setResizingSplit(false);
   if (typeof document !== 'undefined') {
     document.removeEventListener('visibilitychange', handleVisibilityResume);
   }
@@ -212,6 +293,7 @@ async function handleNewDraft(mode: DraftMode): Promise<void> {
   if (isMobileViewport()) {
     sidebarOpen.value = false;
   }
+  setCanvasFullscreen(false);
   conversationStore.startNewDraft(mode);
   if (route.name !== 'workspace') {
     await router.push({ name: 'workspace' });
@@ -222,6 +304,7 @@ async function handleSelectConversation(id: number): Promise<void> {
   if (isMobileViewport()) {
     sidebarOpen.value = false;
   }
+  setCanvasFullscreen(false);
   if (route.params.conversationId !== String(id)) {
     await router.push({
       name: 'conversation',
@@ -264,7 +347,7 @@ function handleUsePrompt(prompt: string): void {
       @click="sidebarOpen = false"
     />
     <Sidebar
-      v-if="sidebarOpen"
+      v-if="sidebarOpen && !isCanvasFullscreen"
       class="fixed inset-y-0 left-0 z-50 shadow-2xl md:static md:z-auto md:shadow-none"
       @new-draft="handleNewDraft"
       @select-conversation="handleSelectConversation"
@@ -294,8 +377,11 @@ function handleUsePrompt(prompt: string): void {
 
     <!-- Main Workspace Area -->
     <div class="flex min-w-0 flex-1 flex-col overflow-hidden">
-      <!-- Compact Single-Row Top Bar -->
-      <header class="flex h-12 shrink-0 items-center justify-between gap-2 px-3 sm:gap-3 sm:px-4 wa-glass-header">
+      <!-- Compact Single-Row Top Bar (hidden during fullscreen canvas to maximize stage height) -->
+      <header
+        v-if="!isCanvasFullscreen"
+        class="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-3 sm:gap-3 sm:px-4 wa-glass-header"
+      >
         <div class="flex min-w-0 flex-1 items-center gap-2.5">
           <button
             v-if="!sidebarOpen"
@@ -359,18 +445,24 @@ function handleUsePrompt(prompt: string): void {
         </div>
       </header>
 
-      <!-- Adaptive Split Content -->
-      <main class="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+      <!-- Adaptive Resizable Split Content -->
+      <main
+        ref="mainSplitRef"
+        class="flex min-h-0 min-w-0 flex-1 overflow-hidden"
+        :class="isAnyCanvasOpen ? 'wa-canvas-outer' : ''"
+      >
         <!-- Left/Center Chat Column -->
         <div
+          v-show="!isCanvasFullscreen"
           data-testid="chat-pane"
-          class="flex min-h-0 min-w-0 flex-col overflow-hidden transition-all duration-200 wa-canvas-bg"
+          class="flex min-h-0 min-w-0 flex-col overflow-hidden wa-canvas-bg"
           :class="[
+            isResizingSplit ? '' : 'transition-[width] duration-150',
             isAnyCanvasOpen
-              ? 'hidden lg:flex lg:w-[44%] lg:min-w-[380px] lg:max-w-[580px] lg:border-r'
+              ? 'hidden lg:flex lg:w-[var(--wa-chat-split-width,40%)] lg:min-w-[320px] lg:shrink-0 lg:border-r'
               : 'w-full max-w-full flex-1',
           ]"
-          :style="isAnyCanvasOpen ? 'border-color: var(--wa-border)' : undefined"
+          :style="chatPaneStyle"
         >
           <div
             class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
@@ -382,8 +474,35 @@ function handleUsePrompt(prompt: string): void {
           <IcpFooter v-if="isEmptyCenteredLayout" compact class="shrink-0 pb-2" />
         </div>
 
-        <!-- Right Polymorphic ArtifactCanvas -->
-        <ArtifactCanvas v-if="isAnyCanvasOpen" />
+        <!-- Draggable Split Handle (Desktop Split Mode) -->
+        <div
+          v-if="isAnyCanvasOpen && !isCanvasFullscreen"
+          data-testid="canvas-split-handle"
+          role="separator"
+          tabindex="0"
+          aria-orientation="vertical"
+          aria-label="拖动调节对话区与画布宽度（双击还原默认比例）"
+          :aria-valuemin="MIN_CHAT_RATIO"
+          :aria-valuemax="MAX_CHAT_RATIO"
+          :aria-valuenow="Math.round(chatPaneRatio)"
+          :data-dragging="isResizingSplit ? 'true' : undefined"
+          title="左右拖动调节宽度，双击还原默认比例"
+          class="hidden shrink-0 select-none lg:flex wa-split-handle"
+          @pointerdown="handleSplitPointerDown"
+          @dblclick="resetChatPaneRatio"
+          @keydown="handleSplitKeydown"
+        />
+
+        <!-- Right Polymorphic Framed ArtifactCanvas -->
+        <div
+          v-if="isAnyCanvasOpen"
+          class="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+          :class="isCanvasFullscreen ? 'p-0' : 'lg:py-2 lg:pr-2 lg:pl-0.5'"
+        >
+          <ArtifactCanvas />
+          <!-- Transparent pointer shield during split-pane drag so iframes never swallow pointermove -->
+          <div v-if="isResizingSplit" class="absolute inset-0 z-50 cursor-col-resize" aria-hidden="true" />
+        </div>
       </main>
     </div>
   </div>

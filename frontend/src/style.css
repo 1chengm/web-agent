@@ -14,6 +14,8 @@
   --wa-subtle-dark: #262b36;
   --wa-hover-light: #eef1f6;
   --wa-hover-dark: #2c3240;
+  --wa-stage-light: #f2f4f8;
+  --wa-stage-dark: #0f1116;
 
   --wa-border-light: rgba(15, 23, 42, 0.08);
   --wa-border-dark: rgba(148, 163, 184, 0.14);
@@ -69,6 +71,7 @@
   --wa-bg-elevated: var(--wa-elevated-light);
   --wa-bg-subtle: var(--wa-subtle-light);
   --wa-bg-hover: var(--wa-hover-light);
+  --wa-bg-stage: var(--wa-stage-light);
   --wa-border: var(--wa-border-light);
   --wa-border-strong: var(--wa-border-strong-light);
   --wa-composer-focus-border: var(--wa-composer-focus-light);
@@ -96,6 +99,7 @@
     --wa-bg-elevated: var(--wa-elevated-dark);
     --wa-bg-subtle: var(--wa-subtle-dark);
     --wa-bg-hover: var(--wa-hover-dark);
+    --wa-bg-stage: var(--wa-stage-dark);
     --wa-border: var(--wa-border-dark);
     --wa-border-strong: var(--wa-border-strong-dark);
     --wa-composer-focus-border: var(--wa-composer-focus-dark);
@@ -124,6 +128,7 @@
     --wa-bg-elevated: light-dark(var(--wa-elevated-light), var(--wa-elevated-dark));
     --wa-bg-subtle: light-dark(var(--wa-subtle-light), var(--wa-subtle-dark));
     --wa-bg-hover: light-dark(var(--wa-hover-light), var(--wa-hover-dark));
+    --wa-bg-stage: light-dark(var(--wa-stage-light), var(--wa-stage-dark));
     --wa-border: light-dark(var(--wa-border-light), var(--wa-border-dark));
     --wa-border-strong: light-dark(var(--wa-border-strong-light), var(--wa-border-strong-dark));
     --wa-composer-focus-border: light-dark(var(--wa-composer-focus-light), var(--wa-composer-focus-dark));
@@ -373,6 +378,171 @@ button:not(:disabled):active {
   color: #e6edf3;
   accent-color: #60a5fa;
   scrollbar-color: #475569 #0d1117;
+}
+
+/* GitHub-Dark inspired syntax highlight palette scoped strictly inside .wa-code-surface */
+.wa-code-surface .hljs-comment,
+.wa-code-surface .hljs-quote {
+  color: #8b949e;
+  font-style: italic;
+}
+
+.wa-code-surface .hljs-keyword,
+.wa-code-surface .hljs-selector-tag,
+.wa-code-surface .hljs-subst,
+.wa-code-surface .hljs-meta-keyword {
+  color: #ff7b72;
+}
+
+.wa-code-surface .hljs-string,
+.wa-code-surface .hljs-regexp,
+.wa-code-surface .hljs-addition,
+.wa-code-surface .hljs-attribute {
+  color: #a5d6ff;
+}
+
+.wa-code-surface .hljs-number,
+.wa-code-surface .hljs-literal,
+.wa-code-surface .hljs-variable,
+.wa-code-surface .hljs-template-variable,
+.wa-code-surface .hljs-attr,
+.wa-code-surface .hljs-property {
+  color: #79c0ff;
+}
+
+.wa-code-surface .hljs-title,
+.wa-code-surface .hljs-section,
+.wa-code-surface .hljs-selector-id,
+.wa-code-surface .hljs-function {
+  color: #d2a8ff;
+}
+
+.wa-code-surface .hljs-type,
+.wa-code-surface .hljs-class,
+.wa-code-surface .hljs-built_in,
+.wa-code-surface .hljs-builtin-name,
+.wa-code-surface .hljs-selector-class {
+  color: #ffa657;
+}
+
+.wa-code-surface .hljs-name,
+.wa-code-surface .hljs-tag,
+.wa-code-surface .hljs-symbol {
+  color: #7ee787;
+}
+
+.wa-code-surface .hljs-meta,
+.wa-code-surface .hljs-doctag {
+  color: #c9d1d9;
+}
+
+.wa-code-surface .hljs-deletion {
+  color: #ffdcd7;
+}
+
+/* Framed Artifact Canvas Shell (v0 / Lovable / Kimi OK Computer aesthetic + Container Queries) */
+.wa-canvas-outer {
+  background-color: var(--wa-bg-stage);
+}
+
+.wa-canvas-frame {
+  container-type: inline-size;
+  background-color: var(--wa-bg-surface);
+  border-color: var(--wa-border-strong);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 10px 28px -12px rgba(15, 23, 42, 0.14);
+}
+
+.wa-reading-stage {
+  background-color: var(--wa-bg-stage);
+}
+
+.wa-dot-stage {
+  background-color: var(--wa-bg-stage);
+  background-image: radial-gradient(
+    color-mix(in oklab, var(--wa-border-strong) 80%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 18px 18px;
+}
+
+.wa-checkerboard {
+  background-color: var(--wa-bg-stage);
+  background-image:
+    linear-gradient(45deg, color-mix(in oklab, var(--wa-border) 70%, transparent) 25%, transparent 25%),
+    linear-gradient(-45deg, color-mix(in oklab, var(--wa-border) 70%, transparent) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, color-mix(in oklab, var(--wa-border) 70%, transparent) 75%),
+    linear-gradient(-45deg, transparent 75%, color-mix(in oklab, var(--wa-border) 70%, transparent) 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+
+/* Resizable split divider between chat pane and artifact canvas */
+.wa-split-handle {
+  width: 9px;
+  cursor: col-resize;
+  background-color: var(--wa-bg-stage);
+  position: relative;
+  touch-action: none;
+}
+
+.wa-split-handle::after {
+  content: '';
+  position: absolute;
+  inset-block: 50%;
+  inset-inline-start: 50%;
+  width: 3px;
+  height: 36px;
+  transform: translate(-50%, -50%);
+  border-radius: 9999px;
+  background-color: var(--wa-border-strong);
+  transition:
+    background-color 150ms ease-out,
+    height 150ms ease-out;
+}
+
+@media (hover: hover) {
+  .wa-split-handle:hover::after {
+    background-color: var(--wa-brand);
+    height: 56px;
+  }
+}
+
+.wa-split-handle[data-dragging="true"]::after,
+.wa-split-handle:focus-visible::after {
+  background-color: var(--wa-brand);
+  height: 64px;
+}
+
+/* Container-query driven adaptive visibility inside ArtifactCanvas */
+.wa-cq-md-show {
+  display: none;
+}
+
+.wa-cq-lg-show {
+  display: none;
+}
+
+@container (min-width: 560px) {
+  .wa-cq-md-show {
+    display: inline-flex;
+  }
+}
+
+@container (min-width: 760px) {
+  .wa-cq-lg-show {
+    display: inline-flex;
+  }
+}
+
+@supports not (container-type: inline-size) {
+  @media (min-width: 1280px) {
+    .wa-cq-md-show,
+    .wa-cq-lg-show {
+      display: inline-flex;
+    }
+  }
 }
 
 /* Semantic theme surfaces & borders */

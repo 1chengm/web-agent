@@ -141,7 +141,13 @@ describe('Sidebar, Composer & WorkspaceView Layout (Features #27–#28)', () => 
     await wrapper.vm.$nextTick();
 
     expect(wrapper.find('[data-testid="webapp-canvas"]').exists()).toBe(true);
-    expect(chatPane.classes()).toContain('lg:w-[44%]');
+    expect(chatPane.classes()).toContain('lg:w-[var(--wa-chat-split-width,40%)]');
+    const splitHandle = wrapper.find('[data-testid="canvas-split-handle"]');
+    expect(splitHandle.exists()).toBe(true);
+    await splitHandle.trigger('keydown', { key: 'ArrowRight' });
+    expect(chatPane.attributes('style')).toContain('--wa-chat-split-width: 42%');
+    await splitHandle.trigger('dblclick');
+    expect(chatPane.attributes('style')).toContain('--wa-chat-split-width: 40%');
 
     // Polymorphic ArtifactCanvas switches cleanly to PptCanvas when in PPT mode
     siteStore.resetCanvas();
@@ -168,7 +174,7 @@ describe('Sidebar, Composer & WorkspaceView Layout (Features #27–#28)', () => 
     expect(wrapper.find('[data-testid="ppt-canvas"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="ppt-outline-editor"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="webapp-canvas"]').exists()).toBe(false);
-    expect(chatPane.classes()).toContain('lg:w-[44%]');
+    expect(chatPane.classes()).toContain('lg:w-[var(--wa-chat-split-width,40%)]');
   });
 
   it('Composer toggles draft mode capsules, hides removed cross-mode fork buttons, swaps Send/Stop, guards IME, and preserves input on 409', async () => {

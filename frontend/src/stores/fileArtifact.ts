@@ -3,32 +3,12 @@ import { defineStore } from 'pinia';
 import type { WorkspaceFileArtifact } from '@/types/conversation';
 import type { ArtifactBlock } from '@/types/message';
 import type { ArtifactUpdatePayload } from '@/types/sse';
+import {
+  inferFileExtension,
+  resolveEffectivePreviewMode,
+} from '@/utils/filePreview';
 
 export type TaskCanvasView = 'files' | 'web_app';
-
-function inferExtension(filename: string): string {
-  const idx = filename.lastIndexOf('.');
-  if (idx < 0 || idx === filename.length - 1) return '';
-  return filename.slice(idx + 1).toLowerCase();
-}
-
-function inferPreviewMode(ext: string): string {
-  const lower = ext.toLowerCase();
-  if (['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(lower)) return 'image';
-  if (lower === 'pdf') return 'pdf';
-  if (lower === 'md' || lower === 'markdown') return 'markdown';
-  if (lower === 'csv' || lower === 'tsv') return 'table';
-  if (lower === 'html' || lower === 'htm') return 'html';
-  if (lower === 'svg') return 'svg';
-  if (
-    ['txt', 'json', 'py', 'js', 'ts', 'tsx', 'jsx', 'vue', 'xml', 'yaml', 'yml', 'sql', 'sh', 'css', 'log'].includes(
-      lower,
-    )
-  ) {
-    return 'code';
-  }
-  return 'download';
-}
 
 export const useFileArtifactStore = defineStore('fileArtifact', () => {
   const files = ref<WorkspaceFileArtifact[]>([]);
@@ -78,10 +58,10 @@ export const useFileArtifactStore = defineStore('fileArtifact', () => {
       `file-${payload.artifactId}`;
     const ext =
       (typeof payload.meta?.extension === 'string' && payload.meta.extension.trim()) ||
-      inferExtension(filename);
-    const previewMode =
-      (typeof payload.meta?.previewMode === 'string' && payload.meta.previewMode.trim()) ||
-      inferPreviewMode(ext);
+      inferFileExtension(filename);
+    const rawPreviewMode =
+      typeof payload.meta?.previewMode === 'string' ? payload.meta.previewMode.trim() : null;
+    const previewMode = resolveEffectivePreviewMode(rawPreviewMode, ext, filename);
 
     upsertFile({
       artifactId: payload.artifactId,
@@ -113,10 +93,10 @@ export const useFileArtifactStore = defineStore('fileArtifact', () => {
         `file-${block.artifactId}`;
       const ext =
         (typeof meta.extension === 'string' && meta.extension.trim()) ||
-        inferExtension(filename);
-      const previewMode =
-        (typeof meta.previewMode === 'string' && meta.previewMode.trim()) ||
-        inferPreviewMode(ext);
+        inferFileExtension(filename);
+      const rawPreviewMode =
+        typeof meta.previewMode === 'string' ? meta.previewMode.trim() : null;
+      const previewMode = resolveEffectivePreviewMode(rawPreviewMode, ext, filename);
       upsertFile({
         artifactId: block.artifactId,
         title: block.title ?? filename,

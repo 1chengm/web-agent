@@ -10,7 +10,10 @@ import {
   Download,
   ExternalLink,
   Eye,
+  Globe,
   Loader2,
+  Maximize2,
+  Minimize2,
   Monitor,
   MousePointerClick,
   RefreshCw,
@@ -21,6 +24,7 @@ import {
   Tablet,
   X,
 } from 'lucide-vue-next';
+import { useCanvasShell } from '@/composables/useCanvasShell';
 import { useAuthStore } from '@/stores/auth';
 import { useSelectionStore } from '@/stores/selection';
 import { useSiteStore } from '@/stores/site';
@@ -35,6 +39,7 @@ type PreviewViewport = 'desktop' | 'tablet' | 'mobile';
 const authStore = useAuthStore();
 const siteStore = useSiteStore();
 const selectionStore = useSelectionStore();
+const { isCanvasFullscreen, toggleCanvasFullscreen, setCanvasFullscreen } = useCanvasShell();
 
 const previewIframeRef = ref<HTMLIFrameElement | null>(null);
 const inspectorUnavailable = ref(false);
@@ -167,16 +172,23 @@ const rollbackMenuRef = ref<HTMLElement | null>(null);
 
 const previewViewport = ref<PreviewViewport>('desktop');
 const urlCopied = ref(false);
+const statusAnnouncement = ref('');
 
 const viewportFrameClass = computed(() => {
   switch (previewViewport.value) {
     case 'tablet':
-      return 'mx-auto my-3 h-[calc(100%-1.5rem)] w-full max-w-[768px] overflow-hidden rounded-2xl border shadow-xl';
+      return 'mx-auto my-4 flex h-[calc(100%-2rem)] w-full max-w-[768px] flex-col overflow-hidden rounded-2xl border shadow-2xl wa-elevated';
     case 'mobile':
-      return 'mx-auto my-3 h-[calc(100%-1.5rem)] w-full max-w-[390px] overflow-hidden rounded-3xl border shadow-xl';
+      return 'mx-auto my-4 flex h-[calc(100%-2rem)] w-full max-w-[390px] flex-col overflow-hidden rounded-[28px] border shadow-2xl wa-elevated';
     default:
       return 'h-full w-full';
   }
+});
+
+const viewportDimensionLabel = computed(() => {
+  if (previewViewport.value === 'tablet') return 'Tablet · 768px';
+  if (previewViewport.value === 'mobile') return 'Mobile · 390px';
+  return '';
 });
 
 function closeVersionMenu(restoreFocus = false): void {
@@ -236,6 +248,9 @@ function handleDocumentKeydown(event: KeyboardEvent): void {
     } else if (selectionStore.inspectMode) {
       event.stopPropagation();
       selectionStore.setInspectMode(false);
+    } else if (isCanvasFullscreen.value) {
+      event.stopPropagation();
+      setCanvasFullscreen(false);
     }
   }
 }
@@ -329,12 +344,18 @@ async function copyPreviewUrl(): Promise<void> {
     const fullUrl = new URL(siteStore.activePreviewUrl, window.location.origin).href;
     await navigator.clipboard?.writeText(fullUrl);
     urlCopied.value = true;
+    statusAnnouncement.value = '预览链接已复制';
     setTimeout(() => {
       urlCopied.value = false;
     }, 1500);
   } catch {
-    // Ignore clipboard errors in non-secure test contexts
+    statusAnnouncement.value = '复制预览链接失败';
   }
+}
+
+function handleCloseCanvas(): void {
+  setCanvasFullscreen(false);
+  siteStore.toggleCanvas(false);
 }
 
 onMounted(() => {
@@ -384,19 +405,78 @@ async function handleRollback(version: number): Promise<void> {
     data-testid="webapp-canvas"
     class="flex h-full min-w-0 flex-1 flex-col wa-surface"
   >
-    <!-- Top Header: Site Info & Publish / Rollback Actions (z-20 keeps dropdowns above sub-toolbar & iframe while staying below mobile sidebar z-50) -->
+    <!-- Single-Row Unified v0 / Lovable Style Chrome (z-20 keeps menus above iframe while below mobile sidebar z-50) -->
     <header
-      class="relative z-20 flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2 sm:px-4 sm:py-2.5 wa-glass-header"
+      role="toolbar"
+      aria-label="Web 应用画布工具栏"
+      class="relative z-20 flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 wa-glass-header"
     >
-      <div class="flex min-w-0 items-center gap-2.5">
-        <h2 class="truncate text-sm font-semibold" style="color: var(--wa-text-primary)">
-          {{ siteStore.site?.title || 'Web 应用预览' }}
-        </h2>
+      <!-- Left: Segmented Preview/Code Switcher + Version Pill + Status -->
+      <div class="flex min-w-0 items-center gap-2">
+        <div
+          role="tablist"
+          aria-label="画布视图切换"
+          class="inline-flex shrink-0 items-center gap-0.5 rounded-lg border p-0.5 wa-subtle"
+          style="border-color: var(--wa-border)"
+          @keydown="handleTablistKeydown"
+        >
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="siteStore.activeTab === 'preview'"
+            data-testid="tab-preview"
+            class="inline-flex min-h-6 items-center gap-1 rounded-md px-2.5 py-0.5 text-xs font-medium transition"
+            :class="
+              siteStore.activeTab === 'preview'
+                ? 'wa-elevated shadow-2xs'
+                : 'opacity-70 hover:opacity-100'
+            "
+            :style="
+              siteStore.activeTab === 'preview'
+                ? 'color: var(--wa-text-primary)'
+                : 'color: var(--wa-text-secondary)'
+            "
+            @click="siteStore.setActiveTab('preview')"
+          >
+            <Eye class="h-3.5 w-3.5" aria-hidden="true" />
+            <span>预览</span>
+          </button>
 
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="siteStore.activeTab === 'code'"
+            data-testid="tab-code"
+            class="inline-flex min-h-6 items-center gap-1 rounded-md px-2.5 py-0.5 text-xs font-medium transition"
+            :class="
+              siteStore.activeTab === 'code'
+                ? 'wa-elevated shadow-2xs'
+                : 'opacity-70 hover:opacity-100'
+            "
+            :style="
+              siteStore.activeTab === 'code'
+                ? 'color: var(--wa-text-primary)'
+                : 'color: var(--wa-text-secondary)'
+            "
+            @click="siteStore.setActiveTab('code')"
+          >
+            <Code2 class="h-3.5 w-3.5" aria-hidden="true" />
+            <span>代码</span>
+          </button>
+        </div>
+
+        <span
+          role="separator"
+          aria-orientation="vertical"
+          class="h-4 border-l"
+          style="border-color: var(--wa-border)"
+        />
+
+        <!-- Version Dropdown -->
         <div
           v-if="availableVersionNumbers.length > 0"
           ref="versionDropdownRef"
-          class="relative"
+          class="relative shrink-0"
         >
           <button
             id="canvas-version-trigger"
@@ -406,14 +486,14 @@ async function handleRollback(version: number): Promise<void> {
             aria-label="选择预览版本"
             aria-haspopup="listbox"
             :aria-expanded="versionMenuOpen"
-            class="inline-flex min-h-7.5 items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-xs font-semibold transition hover:shadow-2xs wa-surface"
+            class="inline-flex min-h-7 items-center gap-1 rounded-lg border px-2 py-0.5 font-mono text-xs font-semibold transition hover:bg-black/[0.04] dark:hover:bg-white/[0.06] wa-surface"
             style="color: var(--wa-text-primary)"
             @click="toggleVersionMenu"
             @keydown.down.prevent="openVersionMenuByKeyboard"
           >
             <span>v{{ siteStore.activePreviewVersion ?? availableVersionNumbers[0] }}</span>
             <ChevronDown
-              class="h-3.5 w-3.5 opacity-60 transition-transform duration-150"
+              class="h-3 w-3 opacity-60 transition-transform duration-150"
               :class="versionMenuOpen ? 'rotate-180' : ''"
               aria-hidden="true"
             />
@@ -425,7 +505,7 @@ async function handleRollback(version: number): Promise<void> {
             data-testid="version-menu"
             role="listbox"
             aria-labelledby="canvas-version-trigger"
-            class="absolute left-0 z-50 mt-1.5 w-44 rounded-2xl border py-1.5 shadow-xl wa-elevated wa-dropdown-enter-left"
+            class="absolute left-0 z-50 mt-1.5 w-44 rounded-xl border py-1.5 shadow-xl wa-elevated wa-dropdown-enter-left"
             @keydown="handleVersionMenuKeydown"
           >
             <div
@@ -441,7 +521,7 @@ async function handleRollback(version: number): Promise<void> {
               role="option"
               :aria-selected="ver === siteStore.activePreviewVersion"
               :data-testid="`version-option-v${ver}`"
-              class="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+              class="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs transition hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
               :class="ver === siteStore.activePreviewVersion ? 'font-semibold' : ''"
               :style="
                 ver === siteStore.activePreviewVersion
@@ -468,12 +548,13 @@ async function handleRollback(version: number): Promise<void> {
           </div>
         </div>
 
+        <!-- Compact Publish Status Badge -->
         <span
           data-testid="published-badge"
-          class="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium"
+          class="hidden items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium sm:inline-flex"
           :class="
             siteStore.site?.currentVersion != null
-              ? 'border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+              ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
               : 'wa-subtle'
           "
           :style="
@@ -497,9 +578,105 @@ async function handleRollback(version: number): Promise<void> {
         </span>
       </div>
 
-      <!-- Top-Right Action Controls -->
-      <div class="flex flex-wrap items-center gap-2">
-        <!-- Visual Element Selection Toggle (Latest Version Only, alongside 下载源码 / 访问线上) -->
+      <!-- Center: Lovable / v0 Browser Address & Viewport Pill (Preview Mode) -->
+      <div
+        v-if="siteStore.activeTab === 'preview' && siteStore.activePreviewUrl"
+        class="flex min-w-0 items-center gap-1.5"
+      >
+        <div
+          class="flex min-w-0 items-center gap-1 rounded-full border px-1.5 py-0.5 wa-subtle"
+          style="border-color: var(--wa-border)"
+        >
+          <!-- Device Viewport Group -->
+          <div role="group" aria-label="预览设备尺寸" class="flex items-center gap-0.5">
+            <button
+              type="button"
+              aria-label="桌面端视口"
+              title="桌面端"
+              :aria-pressed="previewViewport === 'desktop'"
+              class="inline-flex min-h-6 min-w-6 items-center justify-center rounded-full p-1 transition"
+              :class="previewViewport === 'desktop' ? 'wa-elevated shadow-2xs' : 'opacity-60 hover:opacity-100'"
+              style="color: var(--wa-text-primary)"
+              @click="previewViewport = 'desktop'"
+            >
+              <Monitor class="h-3 w-3" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              aria-label="平板视口"
+              title="平板 (768px)"
+              :aria-pressed="previewViewport === 'tablet'"
+              class="inline-flex min-h-6 min-w-6 items-center justify-center rounded-full p-1 transition"
+              :class="previewViewport === 'tablet' ? 'wa-elevated shadow-2xs' : 'opacity-60 hover:opacity-100'"
+              style="color: var(--wa-text-primary)"
+              @click="previewViewport = 'tablet'"
+            >
+              <Tablet class="h-3 w-3" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              aria-label="手机视口"
+              title="手机 (390px)"
+              :aria-pressed="previewViewport === 'mobile'"
+              class="inline-flex min-h-6 min-w-6 items-center justify-center rounded-full p-1 transition"
+              :class="previewViewport === 'mobile' ? 'wa-elevated shadow-2xs' : 'opacity-60 hover:opacity-100'"
+              style="color: var(--wa-text-primary)"
+              @click="previewViewport = 'mobile'"
+            >
+              <Smartphone class="h-3 w-3" aria-hidden="true" />
+            </button>
+          </div>
+
+          <!-- Address Copy Chip (visible when canvas container >= 760px) -->
+          <button
+            type="button"
+            :aria-label="urlCopied ? '预览链接已复制' : '复制预览链接'"
+            title="点击复制预览地址"
+            class="wa-cq-lg-show max-w-[180px] items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[11px] transition hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+            style="color: var(--wa-text-secondary)"
+            @click="copyPreviewUrl"
+          >
+            <ShieldCheck class="h-3 w-3 shrink-0 text-emerald-500" aria-hidden="true" />
+            <span class="truncate">{{ siteStore.activePreviewUrl }}</span>
+            <Check v-if="urlCopied" class="h-3 w-3 shrink-0 text-emerald-500" aria-hidden="true" />
+            <Copy v-else class="h-2.5 w-2.5 shrink-0 opacity-60" aria-hidden="true" />
+          </button>
+
+          <span
+            role="separator"
+            aria-orientation="vertical"
+            class="h-3.5 border-l"
+            style="border-color: var(--wa-border)"
+          />
+
+          <button
+            type="button"
+            data-testid="refresh-preview-btn"
+            aria-label="刷新预览"
+            title="刷新预览"
+            class="inline-flex min-h-6 min-w-6 items-center justify-center rounded-full p-1 transition hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+            style="color: var(--wa-text-secondary)"
+            @click="siteStore.refreshPreview()"
+          >
+            <RefreshCw class="h-3 w-3" aria-hidden="true" />
+          </button>
+          <a
+            data-testid="open-preview-link"
+            :href="siteStore.activePreviewUrl"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="在新标签页打开预览"
+            title="新标签页打开预览"
+            class="inline-flex min-h-6 min-w-6 items-center justify-center rounded-full p-1 transition hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+            style="color: var(--wa-text-secondary)"
+          >
+            <ExternalLink class="h-3 w-3" aria-hidden="true" />
+          </a>
+        </div>
+      </div>
+
+      <!-- Right: Inspect + Compact Utility Icons + Publish Primary CTA + Fullscreen / Close -->
+      <div class="flex shrink-0 items-center gap-1.5">
         <button
           v-if="siteStore.activeTab === 'preview' && siteStore.activePreviewUrl"
           type="button"
@@ -507,29 +684,29 @@ async function handleRollback(version: number): Promise<void> {
           :disabled="!canInspect || inspectorUnavailable"
           :aria-pressed="selectionStore.inspectMode && canInspect"
           :title="inspectDisabledTooltip"
-          class="inline-flex min-h-8 items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition hover:shadow-2xs disabled:cursor-not-allowed disabled:opacity-45"
+          class="inline-flex min-h-7 items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium transition hover:bg-black/[0.04] disabled:cursor-not-allowed disabled:opacity-45 dark:hover:bg-white/[0.06]"
           :class="selectionStore.inspectMode && canInspect ? '' : 'wa-surface'"
           :style="
             selectionStore.inspectMode && canInspect
               ? 'background-color: var(--wa-brand-soft); border-color: color-mix(in oklab, var(--wa-brand) 48%, transparent); color: var(--wa-brand-text)'
-              : 'color: var(--wa-text-primary)'
+              : 'color: var(--wa-text-secondary)'
           "
           @click="selectionStore.toggleInspectMode()"
         >
           <MousePointerClick class="h-3.5 w-3.5" aria-hidden="true" />
-          <span>{{ selectionStore.inspectMode && canInspect ? '退出点选' : '选择元素' }}</span>
+          <span class="wa-cq-md-show">{{ selectionStore.inspectMode && canInspect ? '退出点选' : '点选' }}</span>
         </button>
 
-        <!-- Download Vue Project Source ZIP (left of 访问线上) -->
+        <!-- Download Vue Source ZIP -->
         <button
           v-if="siteStore.activePreviewVersion != null"
           type="button"
           data-testid="download-source-btn"
           aria-label="下载 Vue 项目源码压缩包"
-          title="下载当前版本 Vue 项目源码 (.zip)"
+          title="下载源码 (.zip)"
           :disabled="siteStore.downloadingSource"
-          class="inline-flex min-h-8 items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition hover:shadow-2xs disabled:opacity-50 wa-surface"
-          style="color: var(--wa-text-primary)"
+          class="inline-flex min-h-7 min-w-7 items-center justify-center rounded-lg border p-1.5 text-xs font-medium transition hover:bg-black/[0.04] disabled:opacity-50 dark:hover:bg-white/[0.06] wa-surface"
+          style="color: var(--wa-text-secondary)"
           @click="siteStore.downloadSourceZip()"
         >
           <Loader2
@@ -537,24 +714,25 @@ async function handleRollback(version: number): Promise<void> {
             class="h-3.5 w-3.5 animate-spin"
             aria-hidden="true"
           />
-          <Download v-else class="h-3.5 w-3.5" style="color: var(--wa-brand)" aria-hidden="true" />
-          <span>下载源码</span>
+          <Download v-else class="h-3.5 w-3.5" aria-hidden="true" />
         </button>
 
+        <!-- Live Published Site Link -->
         <a
           v-if="siteStore.resolvedPublishUrl"
           data-testid="published-link"
           :href="siteStore.resolvedPublishUrl"
           target="_blank"
           rel="noopener noreferrer"
-          class="inline-flex min-h-8 items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition hover:shadow-2xs wa-surface"
-          style="color: var(--wa-text-primary)"
+          aria-label="访问线上站点"
+          title="访问线上站点"
+          class="inline-flex min-h-7 min-w-7 items-center justify-center rounded-lg border p-1.5 text-xs font-medium transition hover:bg-black/[0.04] dark:hover:bg-white/[0.06] wa-surface"
+          style="color: var(--wa-emerald-text)"
         >
-          <ExternalLink class="h-3.5 w-3.5 text-sky-500" aria-hidden="true" />
-          <span>访问线上</span>
+          <Globe class="h-3.5 w-3.5" aria-hidden="true" />
         </a>
 
-        <!-- Rollback Dropdown Menu -->
+        <!-- Rollback Menu Trigger -->
         <div
           v-if="siteStore.publishableVersions.length > 0"
           ref="rollbackDropdownRef"
@@ -565,11 +743,13 @@ async function handleRollback(version: number): Promise<void> {
             ref="rollbackTriggerRef"
             type="button"
             data-testid="rollback-trigger"
+            aria-label="版本回滚"
+            title="切换/回滚线上版本"
             aria-haspopup="menu"
             :aria-expanded="rollbackMenuOpen"
             :disabled="siteStore.rollingBack || siteStore.publishing"
-            class="inline-flex min-h-8 items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition hover:shadow-2xs disabled:opacity-50 wa-surface"
-            style="color: var(--wa-text-primary)"
+            class="inline-flex min-h-7 min-w-7 items-center justify-center rounded-lg border p-1.5 text-xs font-medium transition hover:bg-black/[0.04] disabled:opacity-50 dark:hover:bg-white/[0.06] wa-surface"
+            style="color: var(--wa-text-secondary)"
             @click="toggleRollbackMenu"
             @keydown.down.prevent="openRollbackMenuByKeyboard"
           >
@@ -579,8 +759,6 @@ async function handleRollback(version: number): Promise<void> {
               aria-hidden="true"
             />
             <RotateCcw v-else class="h-3.5 w-3.5" aria-hidden="true" />
-            <span>回滚</span>
-            <ChevronDown class="h-3 w-3 opacity-70" aria-hidden="true" />
           </button>
 
           <div
@@ -589,7 +767,7 @@ async function handleRollback(version: number): Promise<void> {
             data-testid="rollback-menu"
             role="menu"
             aria-labelledby="rollback-menu-trigger"
-            class="absolute right-0 z-50 mt-1.5 w-52 rounded-2xl border py-1.5 shadow-xl wa-elevated wa-dropdown-enter"
+            class="absolute right-0 z-50 mt-1.5 w-52 rounded-xl border py-1.5 shadow-xl wa-elevated wa-dropdown-enter"
             @keydown="handleMenuKeydown"
           >
             <div
@@ -604,7 +782,7 @@ async function handleRollback(version: number): Promise<void> {
               type="button"
               role="menuitem"
               :data-testid="`rollback-option-v${ver.version}`"
-              class="flex w-full items-center justify-between px-3 py-2 text-left text-xs transition hover:bg-indigo-500/10"
+              class="flex w-full items-center justify-between px-3 py-1.5 text-left text-xs transition hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
               :class="
                 ver.version === siteStore.site?.currentVersion
                   ? 'font-semibold text-emerald-600 dark:text-emerald-400'
@@ -629,7 +807,7 @@ async function handleRollback(version: number): Promise<void> {
           </div>
         </div>
 
-        <!-- Publish Button -->
+        <!-- Primary Publish CTA -->
         <button
           type="button"
           data-testid="publish-btn"
@@ -638,7 +816,7 @@ async function handleRollback(version: number): Promise<void> {
             siteStore.rollingBack ||
             siteStore.activePreviewVersion == null
           "
-          class="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
+          class="inline-flex min-h-7 items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white shadow-2xs transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
           @click="siteStore.publishVersion()"
         >
           <Loader2
@@ -650,172 +828,51 @@ async function handleRollback(version: number): Promise<void> {
           <span>发布 v{{ siteStore.activePreviewVersion ?? '-' }}</span>
         </button>
 
+        <span
+          role="separator"
+          aria-orientation="vertical"
+          class="h-4 border-l"
+          style="border-color: var(--wa-border)"
+        />
+
+        <!-- Fullscreen Toggle -->
+        <button
+          type="button"
+          data-testid="canvas-fullscreen-btn"
+          :aria-pressed="isCanvasFullscreen"
+          :aria-label="isCanvasFullscreen ? '退出画布全屏' : '展开画布全屏'"
+          :title="isCanvasFullscreen ? '退出全屏 (Esc)' : '展开全屏'"
+          class="inline-flex min-h-7 min-w-7 items-center justify-center rounded-lg p-1.5 transition hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+          style="color: var(--wa-text-muted)"
+          @click="toggleCanvasFullscreen"
+        >
+          <Minimize2 v-if="isCanvasFullscreen" class="h-3.5 w-3.5" aria-hidden="true" />
+          <Maximize2 v-else class="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+
+        <!-- Close Canvas -->
         <button
           type="button"
           data-testid="close-canvas-btn"
           aria-label="收起画布"
-          class="inline-flex min-h-8 min-w-8 items-center justify-center rounded-lg p-1.5 transition hover:opacity-80"
+          title="收起画布"
+          class="inline-flex min-h-7 min-w-7 items-center justify-center rounded-lg p-1.5 transition hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
           style="color: var(--wa-text-muted)"
-          @click="siteStore.toggleCanvas(false)"
+          @click="handleCloseCanvas"
         >
           <X class="h-4 w-4" aria-hidden="true" />
         </button>
       </div>
     </header>
 
-    <!-- Sub-Toolbar: Preview / Code Tabs, Viewport Switcher & URL Controls -->
-    <div
-      class="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-1.5 wa-subtle"
-    >
-      <div class="flex items-center gap-2.5">
-        <div
-          role="tablist"
-          aria-label="画布视图切换"
-          class="flex items-center gap-1 rounded-xl border p-0.5 wa-surface"
-          @keydown="handleTablistKeydown"
-        >
-          <button
-            type="button"
-            role="tab"
-            :aria-selected="siteStore.activeTab === 'preview'"
-            data-testid="tab-preview"
-            class="inline-flex min-h-7 items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold transition"
-            :class="
-              siteStore.activeTab === 'preview'
-                ? 'shadow-2xs'
-                : 'opacity-75 hover:opacity-100'
-            "
-            :style="
-              siteStore.activeTab === 'preview'
-                ? 'background-color: var(--wa-brand); color: var(--wa-brand-fg)'
-                : 'color: var(--wa-text-secondary)'
-            "
-            @click="siteStore.setActiveTab('preview')"
-          >
-            <Eye class="h-3.5 w-3.5" aria-hidden="true" />
-            <span>预览</span>
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            :aria-selected="siteStore.activeTab === 'code'"
-            data-testid="tab-code"
-            class="inline-flex min-h-7 items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold transition"
-            :class="
-              siteStore.activeTab === 'code'
-                ? 'shadow-2xs'
-                : 'opacity-75 hover:opacity-100'
-            "
-            :style="
-              siteStore.activeTab === 'code'
-                ? 'background-color: var(--wa-brand); color: var(--wa-brand-fg)'
-                : 'color: var(--wa-text-secondary)'
-            "
-            @click="siteStore.setActiveTab('code')"
-          >
-            <Code2 class="h-3.5 w-3.5" aria-hidden="true" />
-            <span>代码</span>
-          </button>
-        </div>
-
-        <!-- Responsive Viewport Switcher (Desktop / Tablet / Mobile) -->
-        <div
-          v-if="siteStore.activeTab === 'preview' && siteStore.activePreviewUrl"
-          role="group"
-          aria-label="预览设备尺寸"
-          class="hidden items-center gap-0.5 rounded-xl border p-0.5 md:flex wa-surface"
-        >
-          <button
-            type="button"
-            aria-label="桌面端视口"
-            :aria-pressed="previewViewport === 'desktop'"
-            class="rounded-lg p-1.5 transition"
-            :class="previewViewport === 'desktop' ? 'wa-subtle' : 'opacity-65 hover:opacity-100'"
-            style="color: var(--wa-text-primary)"
-            @click="previewViewport = 'desktop'"
-          >
-            <Monitor class="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            aria-label="平板视口"
-            :aria-pressed="previewViewport === 'tablet'"
-            class="rounded-lg p-1.5 transition"
-            :class="previewViewport === 'tablet' ? 'wa-subtle' : 'opacity-65 hover:opacity-100'"
-            style="color: var(--wa-text-primary)"
-            @click="previewViewport = 'tablet'"
-          >
-            <Tablet class="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            aria-label="手机视口"
-            :aria-pressed="previewViewport === 'mobile'"
-            class="rounded-lg p-1.5 transition"
-            :class="previewViewport === 'mobile' ? 'wa-subtle' : 'opacity-65 hover:opacity-100'"
-            style="color: var(--wa-text-primary)"
-            @click="previewViewport = 'mobile'"
-          >
-            <Smartphone class="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-        </div>
-      </div>
-
-      <!-- URL Address Bar & Refresh / Open Actions -->
-      <div
-        v-if="siteStore.activeTab === 'preview' && siteStore.activePreviewUrl"
-        class="flex items-center gap-1.5"
-      >
-        <div
-          class="hidden max-w-xs items-center gap-1.5 rounded-lg border px-2.5 py-1 xl:flex wa-surface"
-        >
-          <ShieldCheck class="h-3.5 w-3.5 shrink-0 text-emerald-500" aria-hidden="true" />
-          <span class="truncate font-mono text-[11px]" style="color: var(--wa-text-secondary)">
-            {{ siteStore.activePreviewUrl }}
-          </span>
-          <button
-            type="button"
-            :aria-label="urlCopied ? '预览链接已复制' : '复制预览链接'"
-            class="ml-0.5 rounded p-0.5 transition hover:opacity-80"
-            style="color: var(--wa-text-muted)"
-            @click="copyPreviewUrl"
-          >
-            <Check v-if="urlCopied" class="h-3 w-3 text-emerald-500" aria-hidden="true" />
-            <Copy v-else class="h-3 w-3" aria-hidden="true" />
-          </button>
-        </div>
-
-        <button
-          type="button"
-          data-testid="refresh-preview-btn"
-          aria-label="刷新预览"
-          class="inline-flex min-h-7 min-w-7 items-center justify-center rounded-lg border p-1.5 transition hover:shadow-2xs wa-surface"
-          style="color: var(--wa-text-secondary)"
-          @click="siteStore.refreshPreview()"
-        >
-          <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
-        </button>
-        <a
-          data-testid="open-preview-link"
-          :href="siteStore.activePreviewUrl"
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label="在新标签页打开预览"
-          class="inline-flex min-h-7 min-w-7 items-center justify-center rounded-lg border p-1.5 transition hover:shadow-2xs wa-surface"
-          style="color: var(--wa-text-secondary)"
-        >
-          <ExternalLink class="h-3.5 w-3.5" aria-hidden="true" />
-        </a>
-      </div>
-    </div>
+    <p role="status" class="visually-hidden">{{ statusAnnouncement }}</p>
 
     <!-- Active Inspect Mode Hint Bar -->
     <div
       v-if="selectionStore.inspectMode && canInspect"
       data-testid="inspect-hint-bar"
       role="status"
-      class="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-1.5 text-xs"
+      class="flex flex-wrap items-center justify-between gap-2 border-b px-3.5 py-1.5 text-xs"
       style="background-color: var(--wa-brand-soft); border-color: var(--wa-border); color: var(--wa-brand-text)"
     >
       <span class="flex items-center gap-1.5">
@@ -836,11 +893,11 @@ async function handleRollback(version: number): Promise<void> {
       </button>
     </div>
 
-    <!-- Action Feedback Toast -->
+    <!-- Action Feedback Banner -->
     <div
       v-if="siteStore.actionError"
       role="alert"
-      class="flex items-center justify-between border-b border-red-500/30 bg-red-500/10 px-4 py-2 text-xs text-red-600 dark:text-red-300 wa-enter"
+      class="flex items-center justify-between border-b border-red-500/30 bg-red-500/10 px-3.5 py-1.5 text-xs text-red-600 dark:text-red-300 wa-enter"
     >
       <span class="flex items-center gap-1.5">
         <AlertCircle class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -859,7 +916,7 @@ async function handleRollback(version: number): Promise<void> {
       v-else-if="siteStore.actionSuccess"
       role="status"
       aria-live="polite"
-      class="flex items-center justify-between border-b border-emerald-500/30 bg-emerald-500/10 px-4 py-2 text-xs text-emerald-700 dark:text-emerald-300 wa-enter"
+      class="flex items-center justify-between border-b border-emerald-500/30 bg-emerald-500/10 px-3.5 py-1.5 text-xs text-emerald-700 dark:text-emerald-300 wa-enter"
     >
       <span class="flex items-center gap-1.5">
         <CheckCircle2 class="h-3.5 w-3.5 shrink-0 text-emerald-500" aria-hidden="true" />
@@ -874,8 +931,11 @@ async function handleRollback(version: number): Promise<void> {
       </button>
     </div>
 
-    <!-- Body: Preview Iframe or CodeViewer -->
-    <div class="relative min-h-0 flex-1 overflow-auto wa-canvas-bg">
+    <!-- Body: Live Preview Stage or Syntax-Highlighted CodeViewer -->
+    <div
+      class="relative min-h-0 flex-1 overflow-auto"
+      :class="siteStore.activeTab === 'preview' && previewViewport !== 'desktop' ? 'wa-dot-stage' : 'wa-canvas-bg'"
+    >
       <template v-if="siteStore.activeTab === 'preview'">
         <div
           v-if="siteStore.activePreviewUrl"
@@ -883,12 +943,27 @@ async function handleRollback(version: number): Promise<void> {
           :class="viewportFrameClass"
           :style="previewViewport !== 'desktop' ? 'border-color: var(--wa-border-strong)' : undefined"
         >
+          <!-- Device Simulator Header Bar (Tablet / Mobile) -->
+          <div
+            v-if="previewViewport !== 'desktop'"
+            class="flex h-7 shrink-0 items-center justify-between border-b px-3 text-[10.5px] font-medium wa-subtle"
+            style="border-color: var(--wa-border); color: var(--wa-text-muted)"
+          >
+            <div class="flex items-center gap-1.5" aria-hidden="true">
+              <span class="h-2 w-2 rounded-full bg-slate-400/50" />
+              <span class="h-2 w-2 rounded-full bg-slate-400/50" />
+              <span class="h-2 w-2 rounded-full bg-slate-400/50" />
+            </div>
+            <span class="font-mono">{{ viewportDimensionLabel }}</span>
+            <span class="w-8" aria-hidden="true" />
+          </div>
+
           <iframe
             :key="`${siteStore.activePreviewUrl}::${siteStore.previewRefreshNonce}`"
             ref="previewIframeRef"
             data-testid="preview-iframe"
             :src="siteStore.activePreviewUrl"
-            class="h-full w-full border-0 bg-white"
+            class="min-h-0 flex-1 h-full w-full border-0 bg-white"
             title="Web App Preview"
             @load="handleIframeLoad"
           />

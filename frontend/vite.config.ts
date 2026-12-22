@@ -12,6 +12,27 @@ export default defineConfig({
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/docx-preview') || id.includes('node_modules/jszip')) {
+            return 'preview-docx';
+          }
+          if (id.includes('node_modules/xlsx')) {
+            return 'preview-excel';
+          }
+          if (id.includes('node_modules/pptx-preview') || id.includes('node_modules/echarts') || id.includes('node_modules/zrender')) {
+            return 'preview-pptx';
+          }
+          if (id.includes('node_modules/highlight.js')) {
+            return 'syntax-highlight';
+          }
+          return undefined;
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     proxy: {

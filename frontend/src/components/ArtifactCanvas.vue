@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { AppWindow, Files } from 'lucide-vue-next';
+import { useCanvasShell } from '@/composables/useCanvasShell';
 import { useConversationStore } from '@/stores/conversation';
 import { useFileArtifactStore } from '@/stores/fileArtifact';
 import { usePptStore } from '@/stores/ppt';
@@ -13,6 +14,7 @@ const conversationStore = useConversationStore();
 const siteStore = useSiteStore();
 const fileArtifactStore = useFileArtifactStore();
 const pptStore = usePptStore();
+const { isCanvasFullscreen } = useCanvasShell();
 
 const hasWebApp = computed(
   () =>
@@ -53,51 +55,80 @@ function switchTaskCanvas(view: 'web_app' | 'files'): void {
 </script>
 
 <template>
-  <PptCanvas v-if="activeCanvasKind === 'ppt'" />
-  <div v-else class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-    <!-- Dual-Artifact Switcher when a Task conversation produces both WebApp and Workspace Files -->
-    <div
-      v-if="showTaskDualSwitcher"
-      data-testid="task-canvas-dual-switcher"
-      class="flex shrink-0 items-center gap-1.5 border-b px-3 py-1.5 wa-subtle"
-      style="border-color: var(--wa-border)"
-    >
-      <button
-        type="button"
-        data-testid="switch-task-webapp-btn"
-        :aria-pressed="activeCanvasKind === 'web_app'"
-        class="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition"
-        :class="activeCanvasKind === 'web_app' ? 'wa-elevated shadow-2xs' : ''"
-        :style="
-          activeCanvasKind === 'web_app'
-            ? 'color: var(--wa-brand-text)'
-            : 'color: var(--wa-text-secondary)'
-        "
-        @click="switchTaskCanvas('web_app')"
+  <div
+    class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden wa-canvas-frame"
+    :class="isCanvasFullscreen ? 'rounded-none border-0' : 'lg:rounded-2xl lg:border'"
+  >
+    <PptCanvas v-if="activeCanvasKind === 'ppt'" />
+    <div v-else class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <!-- Sleek Compact Dual-Artifact Switcher Pill (shown only when both WebApp & Workspace Files exist) -->
+      <div
+        v-if="showTaskDualSwitcher"
+        data-testid="task-canvas-dual-switcher"
+        role="tablist"
+        aria-label="产物视图切换"
+        class="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5 wa-subtle"
+        style="border-color: var(--wa-border)"
       >
-        <AppWindow class="h-3.5 w-3.5" aria-hidden="true" />
-        <span>网页应用预览</span>
-      </button>
+        <div
+          class="inline-flex items-center gap-0.5 rounded-lg border p-0.5 wa-surface"
+          style="border-color: var(--wa-border)"
+        >
+          <button
+            type="button"
+            role="tab"
+            data-testid="switch-task-webapp-btn"
+            :aria-selected="activeCanvasKind === 'web_app'"
+            :aria-pressed="activeCanvasKind === 'web_app'"
+            class="inline-flex min-h-6 items-center gap-1.5 rounded-md px-2.5 py-0.5 text-xs font-medium transition"
+            :class="activeCanvasKind === 'web_app' ? 'wa-elevated shadow-2xs' : 'opacity-75 hover:opacity-100'"
+            :style="
+              activeCanvasKind === 'web_app'
+                ? 'background-color: var(--wa-brand-soft); color: var(--wa-brand-text)'
+                : 'color: var(--wa-text-secondary)'
+            "
+            @click="switchTaskCanvas('web_app')"
+          >
+            <AppWindow class="h-3.5 w-3.5" aria-hidden="true" />
+            <span>网页应用</span>
+          </button>
 
-      <button
-        type="button"
-        data-testid="switch-task-files-btn"
-        :aria-pressed="activeCanvasKind === 'files'"
-        class="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition"
-        :class="activeCanvasKind === 'files' ? 'wa-elevated shadow-2xs' : ''"
-        :style="
-          activeCanvasKind === 'files'
-            ? 'color: var(--wa-brand-text)'
-            : 'color: var(--wa-text-secondary)'
-        "
-        @click="switchTaskCanvas('files')"
-      >
-        <Files class="h-3.5 w-3.5" aria-hidden="true" />
-        <span>工作区文件 ({{ fileArtifactStore.files.length }})</span>
-      </button>
+          <button
+            type="button"
+            role="tab"
+            data-testid="switch-task-files-btn"
+            :aria-selected="activeCanvasKind === 'files'"
+            :aria-pressed="activeCanvasKind === 'files'"
+            class="inline-flex min-h-6 items-center gap-1.5 rounded-md px-2.5 py-0.5 text-xs font-medium transition"
+            :class="activeCanvasKind === 'files' ? 'wa-elevated shadow-2xs' : 'opacity-75 hover:opacity-100'"
+            :style="
+              activeCanvasKind === 'files'
+                ? 'background-color: var(--wa-brand-soft); color: var(--wa-brand-text)'
+                : 'color: var(--wa-text-secondary)'
+            "
+            @click="switchTaskCanvas('files')"
+          >
+            <Files class="h-3.5 w-3.5" aria-hidden="true" />
+            <span>工作区文件</span>
+            <span
+              class="rounded-full px-1.5 py-0 font-mono text-[10px] leading-4"
+              style="background-color: color-mix(in oklab, var(--wa-brand) 14%, transparent)"
+            >
+              {{ fileArtifactStore.files.length }}
+            </span>
+          </button>
+        </div>
+
+        <span
+          class="hidden text-[11px] sm:inline"
+          style="color: var(--wa-text-muted)"
+        >
+          同一工作区双产物随时切换
+        </span>
+      </div>
+
+      <FileArtifactCanvas v-if="activeCanvasKind === 'files'" />
+      <WebAppCanvas v-else />
     </div>
-
-    <FileArtifactCanvas v-if="activeCanvasKind === 'files'" />
-    <WebAppCanvas v-else />
   </div>
 </template>

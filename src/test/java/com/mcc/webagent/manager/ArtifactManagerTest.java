@@ -100,6 +100,10 @@ class ArtifactManagerTest {
     void artifactFileUtilsShouldNormalizeFilenameExtensionAndPreviewMode() {
         assertEquals("csv", ArtifactFileUtils.extractExtension("report.CSV"));
         assertEquals("csv", ArtifactFileUtils.resolvePreviewMode("csv"));
+        assertEquals("docx", ArtifactFileUtils.resolvePreviewMode("docx"));
+        assertEquals("excel", ArtifactFileUtils.resolvePreviewMode("xlsx"));
+        assertEquals("excel", ArtifactFileUtils.resolvePreviewMode("xls"));
+        assertEquals("pptx", ArtifactFileUtils.resolvePreviewMode("pptx"));
         assertTrue(ArtifactFileUtils.sanitizeFilename("../../bad:name?.txt", null).endsWith(".txt"));
     }
 

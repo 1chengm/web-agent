@@ -1,6 +1,6 @@
 # Epsilon（web-agent）系统架构设计文档（v5.0 · 当前代码实态版）
 
-> **对应代码版本**：`v0.8.7`（2026-12-22）  
+> **对应代码版本**：`v0.8.8`（2026-12-22）  
 > **线上地址**：`https://www.epsilon.beauty`（兜底 IP：`http://118.24.57.135`）  
 > **代码仓库**：`https://cnb.cool/1chengm/web-agent`  
 > **关联文档**：[文档总目录](README.md) · [认证、RBAC、邮件与 OAuth 专题](auth-rbac-oauth.md) · [PostgreSQL Schema](schema.sql) · [CNB CI/CD 部署指南](deploy/cicd.md)
@@ -190,7 +190,7 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
   - `SandboxUploadStagingMiddleware` 直接从框架原生 `RuntimeContext.get(AbstractFilesystem.class)` 获取沙箱文件系统，在 Docker 与 AgentRun 下统一优先经 5 分钟有效期 **OSS 预签名 URL 差量 `curl` 直拉 `uploads/`**（零后端 JVM 内存与带宽，无预签名或离线环境自动差量降级内存上传）；
   - `BoundedAgentRunSandboxClient` 针对 100+ 同 Host 并发显式调优 `OkHttpClient` 连接池与分发器（`maxRequests=256`、`maxRequestsPerHost=128`、`ConnectionPool=128`），仅对 JSON 响应执行嵌套 `data.status` 解包；底层分片传输抽离至 `AgentRunTransferSupport`。
 - **渐进式领域提示词与原生工具精准裁剪**：`TASK_SYSTEM_PROMPT` 保持精简通用；通过框架原生 `ToolsConfig` 精准禁用内置 `write_file`，保留原生 `read_file` / `edit_file` / `list_files` / `grep_files` / `glob_files` / `execute`；5 个自定义无状态 `@Component AgentTool`（`BatchWriteFilesTool` / `InitWebAppTool` / `StageWebPreviewTool` / `PublishWorkspaceFilesTool` / `WebFetchAgentTool`）显式装配、直接消费框架原生 `RuntimeContext.get(AbstractFilesystem.class)`（零自定义标记接口与手工文件系统注入）。
-- **安全二进制预览与多端交付**：鉴权路由 `GET /api/artifacts/{id}/raw`（仅安全光栅图与 PDF 允许 `inline`，HTML/SVG 及其他强制 `attachment` + `Content-Security-Policy: default-src 'none'; sandbox` + `X-Content-Type-Options: nosniff`）；IM 无状态 HMAC 下载 `GET /api/artifacts/{id}/public-download/{filename}` 放行 `PPT_FILE + WORKSPACE_FILE`；`ConversationDetailVO.workspaceFiles` 与 `ChannelTaskInspectTool`（IM 主干 L2 深查）均返回完整文件产物清单，保障多端刷新与追问零丢失。
+- **安全二进制预览与多端交付（v0.8.8 画布焕新 + 纯前端 Office 三件套预览）**：鉴权路由 `GET /api/artifacts/{id}/raw`（仅安全光栅图与 PDF 允许 `inline`，HTML/SVG 及其他强制 `attachment` + `Content-Security-Policy: default-src 'none'; sandbox` + `X-Content-Type-Options: nosniff`）；前端右侧 `ArtifactCanvas` 升级为浮岛圆角画布壳 + 可拖拽分屏手柄（持久化宽度）+ 一键全屏模式 + 单行极简顶栏（CSS 容器查询自适应）、零 `v-html` 语法高亮（`highlight.js` 按需语言包）、可折叠多文件目录抽屉，以及按需懒加载拆包的纯前端 **Word（`docx-preview`）/ Excel（`xlsx` 多 Sheet 检索预览）/ PPTX（`pptx-preview` 连续与分页放映）** 在线预览；IM 无状态 HMAC 下载 `GET /api/artifacts/{id}/public-download/{filename}` 放行 `PPT_FILE + WORKSPACE_FILE`；`ConversationDetailVO.workspaceFiles` 与 `ChannelTaskInspectTool`（IM 主干 L2 深查）均返回完整文件产物清单，保障多端刷新与追问零丢失。
 
 ### 5.4 PPT 生成流水线（`processor/ppt/*` + `strategy/ppt/*`）
 - **高内聚 PPT 领域模型与参考文档摄取**：静态内置主题与 Flex 预设收敛至纯只读资产类 `PptThemeCatalog`（零 Manager 冗余）；参考文档解析抽为纯无状态 `DocumentTextExtractor`（PDFBox 3.0.5 + POI 5.4.1 + Markdown/TXT），并由 `PptDeckManager.ingestSourceAttachments(...)` 统一组合 `ArtifactMapper` 与 MinIO 聚合调用；
@@ -288,7 +288,7 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
 | **存储与文档** | Aliyun OSS / MinIO / Apache POI / PDFBox | `aliyun-sdk-oss 3.18.5` / `minio 9.0.4`（OkHttp `5.5.1`）/ `poi-ooxml 5.4.1` / `pdfbox 3.0.5` | `ObjectStorageManager` 统一隔离 `oss`/`minio` |
 | **IM 渠道 SDK** | Feishu `oapi-sdk` / OkHttp | `oapi-sdk 2.8.2` / `okhttp 5.5.1` | 飞书内置 shaded OkHttp 与主工程零冲突；QQ Gateway 复用 `externalOkHttpClient` |
 | **认证** | JJWT | `0.13.0` | 纯无状态 HS256 JWT + `HttpOnly` Cookie |
-| **前端** | Vue / Vite / Pinia / Router / Tailwind / Vitest | Vue `3.5.46` / Vite `8.3.8` / Pinia `4.1.0` / Router `4.6.5` / Tailwind `4.3.5` / Vitest `5.1.1` | 包管理器 `pnpm@9` |
+| **前端** | Vue / Vite / Pinia / Router / Tailwind / Vitest / 预览引擎 | Vue `3.5.46` / Vite `8.3.8` / Pinia `4.1.0` / Router `4.6.5` / Tailwind `4.3.5` / Vitest `5.1.1` / `docx-preview` / `xlsx` / `pptx-preview` / `highlight.js` | 包管理器 `pnpm@9`；三件套与高亮全部懒加载独立拆包 |
 
 > **Jackson 2 / 3 共存说明**：Spring Boot 4 WebMVC 使用 Jackson 3（`tools.jackson`），AgentScope 2.0.5 依赖 Jackson 2（`com.fasterxml.jackson`），后端通过 `Jackson2Config` 独立提供 `@Qualifier("jackson2ObjectMapper")` Bean，避免混用。
 
@@ -308,17 +308,17 @@ web-agent/
 │   ├── processor/      # 通用 Pipeline 责任链框架 + processor/ppt/*
 │   ├── rpc/http/       # 外部 HTTP 防腐层（GitHubOAuthHttpClient、QqOAuthHttpClient、FeishuBotHttpClient、QqBotHttpClient、ResendMailHttpClient、ExternalAvatarHttpClient）
 │   ├── service/        # 业务 Service 接口与 impl 实现（含 ChannelBindServiceImpl、ChannelIngressServiceImpl、ChannelTaskDeliveryHelper）
-│   └── strategy/       # channel / mail / oauth / site / ppt(block, export, image) 策略与 Executor
+│   └── strategy/       # channel / mail / oauth / sandbox / site / ppt(block, image) 策略与 Executor
 ├── frontend/
 │   ├── public/         # favicon.svg、epsilon-logo.png（128×128 邮件与品牌图标）
 │   ├── src/
-│   │   ├── api/        # client、auth、user、channel、conversation、site、ppt
-│   │   ├── components/ # BrandLogo、GitHubIcon、QqIcon、ProfileDialog、Sidebar、ChatStream、Composer、ArtifactCanvas、WebAppCanvas、PptCanvas、IcpFooter 等
-│   │   ├── composables/# useEmailCountdown 等
+│   │   ├── api/        # client、auth、user、channel、conversation、site、ppt、artifact、skill
+│   │   ├── components/ # BrandLogo、ProfileDialog、Sidebar、ChatStream、Composer、ArtifactCanvas、WebAppCanvas、FileArtifactCanvas、CodeViewer、PptCanvas、preview(DocxPreview/ExcelPreview/PptxPreview) 等
+│   │   ├── composables/# useCanvasShell、useEmailCountdown
 │   │   ├── router/     # /login、/register、/forgot-password、/oauth/:provider/callback、/、/c/:conversationId
-│   │   ├── stores/     # auth、conversation、turn、site、ppt、selection
-│   │   ├── types/      # auth、channel、conversation、message、site、ppt、sse
-│   │   ├── utils/      # auth、blocks、clipboard、previewInspector 等
+│   │   ├── stores/     # auth、conversation、turn、site、fileArtifact、ppt、selection
+│   │   ├── types/      # auth、channel、conversation、message、site、ppt、skill、sse
+│   │   ├── utils/      # auth、blocks、clipboard、codeHighlight、filePreview、previewInspector 等
 │   │   └── views/      # LoginView、RegisterView、ForgotPasswordView、OAuthCallbackView、WorkspaceView
 │   ├── nginx.conf / nginx-app-locations.inc / nginx-ssl.conf.template / docker-entrypoint-ssl.sh
 │   └── tests/          # Vitest 单元测试套件
@@ -338,7 +338,7 @@ web-agent/
 | **RBAC 权限控制** | 已落地 `AdminRoleInterceptor` 实时查库校验 `/api/admin/**` 与 `/api/skills/**`（排除 `/api/skills/available`）的 `ADMIN` 角色，`UserVO.roles` 同步驱动前端技能管理入口显示 | 后续按需基于 `permissions` / `role_permissions` 与资源归属权开放普通用户上传私有 Skill |
 | **更多登录方式** | 已上线 邮箱密码 / 邮箱验证码 / GitHub / QQ 互联；手机号登录暂缓（受国内个人开发者短信签名政策限制） | 后续按需评估阿里云「号码认证服务（短信认证）」+ 人机校验，或办理个体户后一次性解锁微信扫码 + 企业短信 |
 | **云端构建沙箱** | 已落地 `strategy/sandbox/` 双引擎策略：支持本地 Docker（默认 1C/1GB）与阿里云 AgentRun（FC 3.0 MicroVM）按 `WEBAGENT_SANDBOX_PROVIDER` 一键切换；接入阿里云 OSS 统一承接业务存储、预签名 `uploads/` 直拉与官方 `OssSnapshotSpec` 快照，支持 100+ 并发连接池 | 后续按需以单类零侵入扩展 E2B / OpenSandbox 策略，并可为 AgentRun 模板配 ACR 自定义镜像预热依赖 |
-| **自动化验证** | 后端 `mvn test` 302 用例 + 前端 Vitest 124 用例及 `vite build` 全部自动化通过 | 同步更新 `e2e-tests/` Playwright 端到端用例适配 Task 模式与 Skill 管理流程 |
+| **自动化验证** | 后端 `mvn test` 302 用例 + 前端 Vitest 129 用例及 `vite build` 全部自动化通过 | 同步更新 `e2e-tests/` Playwright 端到端用例适配 Task 模式、Office 预览与 Skill 管理流程 |
 
 ---
 
