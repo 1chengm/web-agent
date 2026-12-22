@@ -26,6 +26,7 @@ public class AgentRunSandboxStrategy implements SandboxProviderStrategy {
     public static final String PROVIDER = "agentrun";
     public static final String DEFAULT_WORKSPACE_ROOT = "/tmp/workspace";
     public static final int DEFAULT_MAX_CONCURRENT = 10;
+    public static final int MIN_READ_TIMEOUT_SECONDS = 120;
 
     private final WebAgentProperties properties;
     private volatile OkHttpClient sharedHttpClient;
@@ -50,7 +51,9 @@ public class AgentRunSandboxStrategy implements SandboxProviderStrategy {
                 ? sandboxCfg.getWorkspaceRoot().trim()
                 : DEFAULT_WORKSPACE_ROOT;
 
-        AgentRunFilesystemSpec spec = new AgentRunFilesystemSpec().workspaceRoot(workspaceRoot);
+        AgentRunFilesystemSpec spec = new AgentRunFilesystemSpec()
+                .workspaceRoot(workspaceRoot)
+                .readTimeoutSeconds(Math.max(MIN_READ_TIMEOUT_SECONDS, sandboxCfg.getExecTimeoutSeconds()));
         if (StringUtils.hasText(cfg.getApiKey())) {
             spec.apiKey(cfg.getApiKey().trim());
         }
@@ -77,6 +80,23 @@ public class AgentRunSandboxStrategy implements SandboxProviderStrategy {
         options.setHttpClient(getSharedHttpClient(options));
         spec.client(new BoundedAgentRunSandboxClient(options));
         return spec;
+    }
+
+    @Override
+    public String environmentGuide() {
+        WebAgentProperties.Sandbox cfg = properties.getSandbox();
+        String workspaceRoot = StringUtils.hasText(cfg.getWorkspaceRoot())
+                ? cfg.getWorkspaceRoot().trim()
+                : DEFAULT_WORKSPACE_ROOT;
+        return """
+                <sandbox_environment>
+                运行环境：阿里云 AgentRun 云端 Linux 沙箱（工作区根目录 `%s`，支持联网）。
+                已预装核心能力：
+                - 运行时：Node 20（npm）、Python 3（pip）、Bash、git、curl、jq。
+                - 常用 Python 库：已预装通用数据与办公文档基础库（numpy、pandas、openpyxl、python-docx、Pillow、requests；定制镜像同步预装 matplotlib、seaborn、pypdf、reportlab、markdown、python-pptx 与中文字体）。
+                - 浏览器：沙箱内 Chrome 已常驻运行并开放 CDP 端口 `127.0.0.1:9222`；使用 `agent-browser` 时通过 `agent-browser --cdp 9222 ...` 直接复用常驻浏览器（无需下载浏览器内核）。
+                - 若任务需要上述清单之外的依赖，先用 1 次合并命令探测是否已安装再按需处理。
+                </sandbox_environment>""".formatted(workspaceRoot);
     }
 
     private OkHttpClient getSharedHttpClient(AgentRunSandboxClientOptions options) {

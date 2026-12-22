@@ -86,4 +86,12 @@ public class SandboxProviderExecutor {
         }
         return spec;
     }
+
+    /**
+     * 解析当前生效沙箱引擎的精简环境能力卡片（委托至具体策略实现）。
+     */
+    public String resolveEnvironmentGuide() {
+        String guide = resolveStrategy().environmentGuide();
+        return StringUtils.hasText(guide) ? guide.trim() : "";
+    }
 }

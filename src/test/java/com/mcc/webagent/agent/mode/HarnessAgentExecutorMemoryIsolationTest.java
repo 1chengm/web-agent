@@ -3,6 +3,7 @@ package com.mcc.webagent.agent.mode;
 import com.mcc.webagent.agent.context.TurnExecutionContext;
 import com.mcc.webagent.agent.memory.SharedUserMemoryStore;
 import com.mcc.webagent.agent.model.ModelFactory;
+import com.mcc.webagent.agent.model.NonThinkingModelDecorator;
 import com.mcc.webagent.agent.tool.ChannelTaskInspectTool;
 import com.mcc.webagent.agent.tool.WebFetchAgentTool;
 import com.mcc.webagent.common.constant.AgentPromptConstant;
@@ -16,9 +17,14 @@ import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.harness.agent.DistributedStore;
 import io.agentscope.harness.agent.HarnessAgent;
 import io.agentscope.harness.agent.filesystem.remote.store.BaseStore;
+import io.agentscope.harness.agent.memory.MemoryConfig;
+import io.agentscope.harness.agent.memory.compaction.CompactionConfig;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
+
+import java.time.Duration;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -144,5 +150,51 @@ class HarnessAgentExecutorMemoryIsolationTest {
         assertFalse(specCaptor.getValue().systemPrompt().contains("memory_save"));
         assertFalse(specCaptor.getValue().systemPrompt().contains("memory_search"));
         assertEquals("[发言人: 张三] 帮我总结一下", specCaptor.getValue().effectiveUserInput());
+    }
+
+    @Test
+    void shouldConfigureTokenBasedNonThinkingCompactionAndModeScopedMemoryFlush() {
+        WebAgentProperties props = new WebAgentProperties();
+
+        ModelFactory modelFactory = Mockito.mock(ModelFactory.class);
+        Model compactModel = Mockito.mock(Model.class);
+        Model memoryModel = Mockito.mock(Model.class);
+        when(modelFactory.resolveFirstAvailable("compact", "memory", "chat"))
+                .thenReturn(Optional.of(new ModelFactory.ResolvedModel(
+                        ModelSlotEnum.COMPACT, "compact", "qwen3.8-flash", compactModel)));
+        when(modelFactory.resolve(ModelSlotEnum.MEMORY))
+                .thenReturn(new ModelFactory.ResolvedModel(
+                        ModelSlotEnum.MEMORY, "memory", "qwen3.8-flash", memoryModel));
+
+        DistributedStore distributedStore = Mockito.mock(DistributedStore.class);
+        BaseStore baseStore = Mockito.mock(BaseStore.class);
+        HarnessAgentExecutor executor = new HarnessAgentExecutor(
+                props, modelFactory, distributedStore, new SharedUserMemoryStore(baseStore), null, new WebFetchAgentTool());
+
+        HarnessRunSpec chatSpec = HarnessRunSpec.simple(AgentModeEnum.CHAT, ModelSlotEnum.CHAT, "sys", 12, "hi");
+        HarnessRunSpec taskSpec = HarnessRunSpec.simple(AgentModeEnum.TASK, ModelSlotEnum.TASK, "sys", 80, "run");
+
+        CompactionConfig chatCompaction = executor.buildCompactionConfig(chatSpec, true);
+        assertEquals(0, chatCompaction.getTriggerMessages());
+        assertEquals(700_000, chatCompaction.getTriggerTokens());
+        assertEquals(24, chatCompaction.getKeepMessages());
+        assertTrue(chatCompaction.isFlushBeforeCompact());
+        assertTrue(chatCompaction.getModel() instanceof NonThinkingModelDecorator);
+        assertEquals(compactModel, ((NonThinkingModelDecorator) chatCompaction.getModel()).getDelegate());
+
+        CompactionConfig taskCompaction = executor.buildCompactionConfig(taskSpec, true);
+        assertEquals(0, taskCompaction.getTriggerMessages());
+        assertEquals(700_000, taskCompaction.getTriggerTokens());
+        assertFalse(taskCompaction.isFlushBeforeCompact());
+        assertTrue(taskCompaction.getModel() instanceof NonThinkingModelDecorator);
+
+        MemoryConfig chatMemory = executor.buildMemoryConfig(chatSpec);
+        assertEquals(MemoryConfig.FlushTrigger.throttled(Duration.ofMinutes(30L)), chatMemory.flushTrigger());
+        assertTrue(chatMemory.model() instanceof NonThinkingModelDecorator);
+        assertTrue(chatMemory.flushPrompt().contains("NO_REPLY"));
+
+        MemoryConfig taskMemory = executor.buildMemoryConfig(taskSpec);
+        assertEquals(MemoryConfig.FlushTrigger.never(), taskMemory.flushTrigger());
+        assertTrue(taskMemory.model() instanceof NonThinkingModelDecorator);
     }
 }

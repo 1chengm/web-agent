@@ -198,6 +198,18 @@ class TaskSandboxAndToolsTest {
         ModelFactory factoryWithTask = new ModelFactory(props, null);
         assertEquals(ModelSlotEnum.TASK, factoryWithTask.resolve(ModelSlotEnum.TASK).getSlot());
         assertEquals("qwen4-task", factoryWithTask.resolve(ModelSlotEnum.TASK).getModelName());
+
+        assertEquals(ModelSlotEnum.CHAT, factoryWithTask.resolveFirstAvailable("compact", "memory", "chat").orElseThrow().getSlot());
+
+        WebAgentProperties.ModelSlot compactSlot = new WebAgentProperties.ModelSlot();
+        compactSlot.setProvider("openai");
+        compactSlot.setModel("qwen3.8-flash");
+        compactSlot.setApiKey("sk-test-compact");
+        props.getModels().getSlots().put("compact", compactSlot);
+
+        ModelFactory factoryWithCompact = new ModelFactory(props, null);
+        assertEquals(ModelSlotEnum.COMPACT, factoryWithCompact.resolveFirstAvailable("compact", "memory", "chat").orElseThrow().getSlot());
+        assertEquals("qwen3.8-flash", factoryWithCompact.resolveFirstAvailable("compact", "memory", "chat").orElseThrow().getModelName());
     }
 
     @Test

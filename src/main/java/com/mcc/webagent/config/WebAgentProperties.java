@@ -24,7 +24,7 @@ public class WebAgentProperties {
     private DashScope dashscope = new DashScope();
 
     /**
-     * 多槽位大模型配置（chat / task / memory / ppt / router）。
+     * 多槽位大模型配置（chat / task / memory / ppt / router / compact）。
      */
     private Models models = new Models();
 

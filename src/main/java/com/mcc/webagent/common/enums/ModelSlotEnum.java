@@ -33,7 +33,12 @@ public enum ModelSlotEnum {
     /**
      * IM 渠道 Slow Path 轻量意图分类路由模型槽位（非思考、低延迟、JSON 输出）。
      */
-    ROUTER("router");
+    ROUTER("router"),
+
+    /**
+     * 对话上下文压缩摘要专用非思考模型槽位（未配置时自动降级 MEMORY -> CHAT）。
+     */
+    COMPACT("compact");
 
     private final String code;
 

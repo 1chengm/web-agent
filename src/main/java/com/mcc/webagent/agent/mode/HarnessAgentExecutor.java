@@ -8,7 +8,9 @@ import com.mcc.webagent.agent.memory.SharedUserMemoryStore;
 import com.mcc.webagent.agent.middleware.ToolArgsCaptureMiddleware;
 import com.mcc.webagent.agent.middleware.TurnOptionsMiddleware;
 import com.mcc.webagent.agent.model.ModelFactory;
+import com.mcc.webagent.agent.model.NonThinkingModelDecorator;
 import com.mcc.webagent.agent.tool.WebFetchAgentTool;
+import com.mcc.webagent.common.constant.AgentPromptConstant;
 import com.mcc.webagent.common.enums.AgentModeEnum;
 import com.mcc.webagent.common.enums.EventSourceEnum;
 import com.mcc.webagent.common.enums.ModelSlotEnum;
@@ -24,6 +26,7 @@ import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
 import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.model.ExecutionConfig;
+import io.agentscope.core.model.Model;
 import io.agentscope.core.permission.PermissionContextState;
 import io.agentscope.core.permission.PermissionMode;
 import io.agentscope.core.tool.Toolkit;
@@ -33,6 +36,7 @@ import io.agentscope.harness.agent.IsolationScope;
 import io.agentscope.harness.agent.filesystem.remote.RemoteFilesystem;
 import io.agentscope.harness.agent.filesystem.spec.RemoteFilesystemSpec;
 import io.agentscope.harness.agent.memory.MemoryConfig;
+import io.agentscope.harness.agent.memory.compaction.CompactionConfig;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -63,6 +67,9 @@ import java.util.function.Consumer;
 public class HarnessAgentExecutor {
 
     public static final long CANCEL_FALLBACK_DELAY_MS = 1500L;
+    static final int COMPACTION_TRIGGER_TOKENS = 700_000;
+    static final int COMPACTION_KEEP_MESSAGES = 24;
+    static final Duration CHAT_MEMORY_FLUSH_MIN_GAP = Duration.ofMinutes(30);
 
     private static final String WORKSPACE_ROOT_DIR = "web-agent-workspaces";
 
@@ -262,12 +269,10 @@ public class HarnessAgentExecutor {
                         .timeout(Duration.ofSeconds(properties.getSandbox().getToolTimeoutSeconds()))
                         .build())
                 .middleware(new TurnOptionsMiddleware())
-                .middleware(new ToolArgsCaptureMiddleware(EventSourceEnum.MAIN));
+                .middleware(new ToolArgsCaptureMiddleware(EventSourceEnum.MAIN))
+                .compaction(buildCompactionConfig(spec, enableLongTermMemory));
         if (enableLongTermMemory) {
-            builder.memory(MemoryConfig.builder()
-                    .model(modelFactory.resolve(ModelSlotEnum.MEMORY).getModel())
-                    .flushTrigger(MemoryConfig.FlushTrigger.always())
-                    .build());
+            builder.memory(buildMemoryConfig(spec));
         } else {
             builder.disableMemoryHooks()
                     .disableMemoryTools()
@@ -275,6 +280,38 @@ public class HarnessAgentExecutor {
                     .disableTranscript();
         }
         return builder;
+    }
+
+    CompactionConfig buildCompactionConfig(HarnessRunSpec spec, boolean enableLongTermMemory) {
+        return CompactionConfig.builder()
+                .triggerMessages(0)
+                .triggerTokens(COMPACTION_TRIGGER_TOKENS)
+                .keepMessages(COMPACTION_KEEP_MESSAGES)
+                .flushBeforeCompact(enableLongTermMemory && spec.mode() == AgentModeEnum.CHAT)
+                .model(resolveCompactModel(spec))
+                .build();
+    }
+
+    MemoryConfig buildMemoryConfig(HarnessRunSpec spec) {
+        Model memoryModel = new NonThinkingModelDecorator(modelFactory.resolve(ModelSlotEnum.MEMORY).getModel());
+        MemoryConfig.FlushTrigger flushTrigger = spec.mode() == AgentModeEnum.CHAT
+                ? MemoryConfig.FlushTrigger.throttled(CHAT_MEMORY_FLUSH_MIN_GAP)
+                : MemoryConfig.FlushTrigger.never();
+        return MemoryConfig.builder()
+                .model(memoryModel)
+                .flushPrompt(AgentPromptConstant.MEMORY_FLUSH_PROMPT)
+                .flushTrigger(flushTrigger)
+                .build();
+    }
+
+    private Model resolveCompactModel(HarnessRunSpec spec) {
+        Model base = modelFactory.resolveFirstAvailable(
+                        ModelSlotEnum.COMPACT.getCode(),
+                        ModelSlotEnum.MEMORY.getCode(),
+                        ModelSlotEnum.CHAT.getCode())
+                .map(ModelFactory.ResolvedModel::getModel)
+                .orElseGet(() -> modelFactory.resolve(spec.primaryModelSlot()).getModel());
+        return new NonThinkingModelDecorator(base);
     }
 
     private static Path resolveWorkspaceDir(String agentId) {

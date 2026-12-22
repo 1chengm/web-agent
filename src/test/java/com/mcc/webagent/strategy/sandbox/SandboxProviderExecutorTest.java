@@ -77,11 +77,44 @@ class SandboxProviderExecutorTest {
         assertThat(options.getMcpServerUrl()).isEqualTo("https://mcp.example.aliyuncs.com");
         assertThat(options.getWorkspaceRoot()).isEqualTo(AgentRunSandboxStrategy.DEFAULT_WORKSPACE_ROOT);
         assertThat(options.getConnectTimeoutSeconds()).isEqualTo(30);
-        assertThat(options.getReadTimeoutSeconds()).isEqualTo(120);
+        assertThat(options.getReadTimeoutSeconds()).isEqualTo(180);
         assertThat(options.getMaxRetries()).isEqualTo(3);
         assertThat(options.getSandboxIdleTimeoutSeconds()).isEqualTo(1800);
         assertThatCode(options::validate).doesNotThrowAnyException();
         assertThat(options.getResolvedDataPlaneBaseUrl()).contains("1234567890").contains("cn-beijing");
+    }
+
+    @Test
+    void providesConciseEngineSpecificEnvironmentGuidesWithoutOverfitting() {
+        WebAgentProperties dockerProps = new WebAgentProperties();
+        SandboxProviderExecutor dockerExecutor = createExecutor(dockerProps);
+        String dockerGuide = dockerExecutor.resolveEnvironmentGuide();
+        assertThat(dockerGuide)
+                .contains("<sandbox_environment>")
+                .contains("/workspace")
+                .contains("agent-browser")
+                .contains("none")
+                .doesNotContain("browsertool");
+
+        WebAgentProperties agentRunProps = new WebAgentProperties();
+        agentRunProps.getSandbox().setProvider("agentrun");
+        agentRunProps.getSandbox().setExecTimeoutSeconds(240);
+        agentRunProps.getSandbox().getAgentrun().setApiKey("ak-test");
+        agentRunProps.getSandbox().getAgentrun().setAccountId("12345");
+        agentRunProps.getSandbox().getAgentrun().setTemplateName("tpl");
+        agentRunProps.getSandbox().getAgentrun().setMcpServerUrl("https://mcp.example.com");
+
+        SandboxProviderExecutor agentRunExecutor = createExecutor(agentRunProps);
+        AgentRunSandboxClientOptions options =
+                (AgentRunSandboxClientOptions) agentRunExecutor.resolveSpec().toSandboxContext().getClientOptions();
+        assertThat(options.getReadTimeoutSeconds()).isEqualTo(240);
+
+        String agentRunGuide = agentRunExecutor.resolveEnvironmentGuide();
+        assertThat(agentRunGuide)
+                .contains("<sandbox_environment>")
+                .contains("/tmp/workspace")
+                .contains("--cdp 9222")
+                .doesNotContain("browsertool");
     }
 
     @Test

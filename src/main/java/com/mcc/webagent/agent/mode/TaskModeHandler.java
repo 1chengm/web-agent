@@ -124,13 +124,21 @@ public class TaskModeHandler implements AgentModeHandler {
                 .mode(mode())
                 .profileKey(disableLongTermMemory ? PROFILE_GROUP : PROFILE_DM)
                 .primaryModelSlot(primaryModelSlot())
-                .systemPrompt(AgentPromptConstant.TASK_SYSTEM_PROMPT)
+                .systemPrompt(buildTaskSystemPrompt())
                 .maxIters(properties.getSandbox().getMaxIters())
                 .disableLongTermMemory(disableLongTermMemory)
                 .toolkitSupplier(this::createToolkit)
                 .builderCustomizer(builder -> configureTaskAgentBuilder(builder, !disableLongTermMemory))
                 .effectiveUserInput(effectiveInput)
                 .build();
+    }
+
+    String buildTaskSystemPrompt() {
+        String envGuide = sandboxProviderExecutor != null ? sandboxProviderExecutor.resolveEnvironmentGuide() : "";
+        if (envGuide == null || envGuide.isBlank()) {
+            return AgentPromptConstant.TASK_SYSTEM_PROMPT;
+        }
+        return AgentPromptConstant.TASK_SYSTEM_PROMPT + "\n" + envGuide.trim() + "\n";
     }
 
     private void configureTaskAgentBuilder(HarnessAgent.Builder builder, boolean enableLongTermMemory) {

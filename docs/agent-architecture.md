@@ -1,6 +1,6 @@
 # Epsilon（web-agent）系统架构设计文档（v5.0 · 当前代码实态版）
 
-> **对应代码版本**：`v0.8.8`（2026-12-22）  
+> **对应代码版本**：`v0.8.9`（2026-12-23）  
 > **线上地址**：`https://www.epsilon.beauty`（兜底 IP：`http://118.24.57.135`）  
 > **代码仓库**：`https://cnb.cool/1chengm/web-agent`  
 > **关联文档**：[文档总目录](README.md) · [认证、RBAC、邮件与 OAuth 专题](auth-rbac-oauth.md) · [PostgreSQL Schema](schema.sql) · [CNB CI/CD 部署指南](deploy/cicd.md)
@@ -167,7 +167,8 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
 
 ### 5.1 AgentScope 2.0.5 集成与模型槽位
 - **官方持久化与 OSS 沙箱快照混搭**：通过 `AgentScopeAutoConfiguration` 以 `DistributedStore.builder()` 组合 `agentscope-extensions-jdbc:2.0.5`（PostgreSQL 承接 `agentStateStore`、`baseStore`、`sandboxExecutionGuard`）与官方 `agentscope-extensions-oss:2.0.5`（当 `webagent.storage.provider=oss` 时，自动将 `sandboxSnapshotSpec` 切至 `OssSnapshotSpec`，与业务对象存储复用同一 `OSS` 客户端 Bean；本地 `minio` 开发态自动回退 JDBC 快照）；
-- **动态模型槽位（`webagent.models.slots.*`）**：通过 `ModelFactory` 按槽位动态创建 DashScope 或 OpenAI 兼容客户端，当前默认配置 `chat` / `task` / `memory` / `ppt` / `router` 五个槽位（`TaskModeHandler` 采用 `TASK -> CHAT` 回退链，已清理废弃的 `builder` 槽位；`router` 专用于 IM Slow Path 非思考轻量意图路由），单轮多槽位用量汇总写入 `chat_turn.usage_detail`。
+- **动态模型槽位（`webagent.models.slots.*`）**：通过 `ModelFactory` 按槽位动态创建 DashScope 或 OpenAI 兼容客户端，当前配置 `chat` / `task` / `memory` / `ppt` / `router` / `compact` 六个槽位（`TaskModeHandler` 采用 `TASK -> CHAT` 回退链；`compact` 为可选压缩摘要槽位，未配时按 `compact -> memory -> chat` 自动降级并统一经 `NonThinkingModelDecorator` 强制禁用思考且流式剔除 `ThinkingBlock`，根除 `ConversationCompactor` 因思考块拒收摘要的死循环；`router` 专用于 IM Slow Path 非思考轻量意图路由），单轮多槽位用量汇总写入 `chat_turn.usage_detail`。
+- **上下文压缩与按模式收紧长期记忆**：`HarnessAgentExecutor` 统一显式装配 `CompactionConfig`（关闭默认 50 条消息硬触发 `triggerMessages=0`，按 1M 上下文 70% 水位固定 `triggerTokens=700000` + `keepMessages=24`，不早熟触发压缩以保护 Prompt Cache）；`MemoryConfig` 按模式区分：`chat` 模式采用 `FlushTrigger.throttled(30m)` + 精简白名单 `MEMORY_FLUSH_PROMPT`（保留 `NO_REPLY` 哨兵），`task` / `ppt` 模式采用 `FlushTrigger.never()` 并关闭 `flushBeforeCompact`（仅靠显式 `memory_save` 按需记录用户偏好），防止沙箱排障流水账污染共享 `MEMORY.md`。
 - **平台 Skill 仓库与安全治理（v0.7.0）**：
   - 集成 AgentScope 2.0.5 `agentscope-extensions-skill-postgresql-repository` 与 `agentscope-extensions-skill-git-repository`（`agentscope_skills` + `agentscope_skill_resources`），Spring 容器注册具体类型 `LazyPostgresSkillRepository`（供 `SkillRepositoryManager` 读写，零 `@Qualifier`）与 `@Primary AgentSkillRepository`（`EnabledSkillRepositoryDecorator`，运行时仅暴露 `enabled=true` 的 Skill）；
   - 领域层彻底去 `Admin` 前缀，统一收口于 `SkillController`（`/api/skills/**`，采用参数化 `SkillDTO` 与 `/detail`、`/save`、`/status`、`/delete`、`/import-git` 零路径冲突契约）+ `SkillService` / `SkillServiceImpl` + `SkillRepositoryManager`；`AdminRoleInterceptor` 当前守卫 `/api/admin/**` 与 `/api/skills/**`（显式排除 `/api/skills/available`），实时查库校验 `ADMIN` 角色，未来开放用户上传个人 Skill 时可直接按角色/归属权平滑演进；
@@ -189,7 +190,7 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
   - 沙箱快照经官方 `OssSnapshotSpec` 统一落盘阿里云 OSS（标准未压缩 tar + `SandboxArchivePolicy` 排除清单 + 16MB 熔断），Docker 与 AgentRun 完全互通；
   - `SandboxUploadStagingMiddleware` 直接从框架原生 `RuntimeContext.get(AbstractFilesystem.class)` 获取沙箱文件系统，在 Docker 与 AgentRun 下统一优先经 5 分钟有效期 **OSS 预签名 URL 差量 `curl` 直拉 `uploads/`**（零后端 JVM 内存与带宽，无预签名或离线环境自动差量降级内存上传）；
   - `BoundedAgentRunSandboxClient` 针对 100+ 同 Host 并发显式调优 `OkHttpClient` 连接池与分发器（`maxRequests=256`、`maxRequestsPerHost=128`、`ConnectionPool=128`），仅对 JSON 响应执行嵌套 `data.status` 解包；底层分片传输抽离至 `AgentRunTransferSupport`。
-- **渐进式领域提示词与原生工具精准裁剪**：`TASK_SYSTEM_PROMPT` 保持精简通用；通过框架原生 `ToolsConfig` 精准禁用内置 `write_file`，保留原生 `read_file` / `edit_file` / `list_files` / `grep_files` / `glob_files` / `execute`；5 个自定义无状态 `@Component AgentTool`（`BatchWriteFilesTool` / `InitWebAppTool` / `StageWebPreviewTool` / `PublishWorkspaceFilesTool` / `WebFetchAgentTool`）显式装配、直接消费框架原生 `RuntimeContext.get(AbstractFilesystem.class)`（零自定义标记接口与手工文件系统注入）。
+- **高泛化领域提示词、策略级环境卡片与原生工具精准裁剪**：`TASK_SYSTEM_PROMPT` 聚焦通用结果导向执行纪律（统一工作区相对路径与 `scratch/`/`output/` 目录规范、优先 `write_files` 批量落盘、修正 `load_skill_through_path`、合并命令与够好即交付止损原则），并通过 `SandboxProviderStrategy#environmentGuide()` 按当前引擎（Docker vs AgentRun）动态拼装极简纯事实环境卡片（离线定制镜像配方位于 `deploy/agentrun/Dockerfile`，不纳入 CNB CI）；通过框架原生 `ToolsConfig` 精准禁用内置 `write_file`，保留原生 `read_file` / `edit_file` / `list_files` / `grep_files` / `glob_files` / `execute`；5 个自定义无状态 `@Component AgentTool`（`BatchWriteFilesTool` / `InitWebAppTool` / `StageWebPreviewTool` / `PublishWorkspaceFilesTool` / `WebFetchAgentTool`）显式装配、直接消费框架原生 `RuntimeContext.get(AbstractFilesystem.class)`（零自定义标记接口与手工文件系统注入）；`TaskCircuitBreakerMiddleware` 同步覆盖 `execute` 文本级非 0 退出码、网关 502 与超时异常的连续同类错误熔断。
 - **安全二进制预览与多端交付（v0.8.8 画布焕新 + 纯前端 Office 三件套预览）**：鉴权路由 `GET /api/artifacts/{id}/raw`（仅安全光栅图与 PDF 允许 `inline`，HTML/SVG 及其他强制 `attachment` + `Content-Security-Policy: default-src 'none'; sandbox` + `X-Content-Type-Options: nosniff`）；前端右侧 `ArtifactCanvas` 升级为浮岛圆角画布壳 + 可拖拽分屏手柄（持久化宽度）+ 一键全屏模式 + 单行极简顶栏（CSS 容器查询自适应）、零 `v-html` 语法高亮（`highlight.js` 按需语言包）、可折叠多文件目录抽屉，以及按需懒加载拆包的纯前端 **Word（`docx-preview`）/ Excel（`xlsx` 多 Sheet 检索预览）/ PPTX（`pptx-preview` 连续与分页放映）** 在线预览；IM 无状态 HMAC 下载 `GET /api/artifacts/{id}/public-download/{filename}` 放行 `PPT_FILE + WORKSPACE_FILE`；`ConversationDetailVO.workspaceFiles` 与 `ChannelTaskInspectTool`（IM 主干 L2 深查）均返回完整文件产物清单，保障多端刷新与追问零丢失。
 
 ### 5.4 PPT 生成流水线（`processor/ppt/*` + `strategy/ppt/*`）

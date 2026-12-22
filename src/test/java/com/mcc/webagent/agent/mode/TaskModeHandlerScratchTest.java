@@ -110,6 +110,14 @@ class TaskModeHandlerScratchTest {
         HarnessRunSpec dmSpec = handler.buildRunSpec(false, "hello");
         HarnessRunSpec groupSpec = handler.buildRunSpec(true, "hello");
 
+        assertThat(dmSpec.systemPrompt())
+                .contains("load_skill_through_path")
+                .contains("write_files")
+                .contains("scratch/")
+                .contains("output/")
+                .contains("<sandbox_environment>")
+                .doesNotContain("load_skill ");
+
         try (HarnessAgent dmAgent = executor.buildAgent(dmSpec);
              HarnessAgent groupAgent = executor.buildAgent(groupSpec)) {
             assertThat(dmAgent.getWorkspaceManager().getFilesystem()).isInstanceOf(AbstractSandboxFilesystem.class);
