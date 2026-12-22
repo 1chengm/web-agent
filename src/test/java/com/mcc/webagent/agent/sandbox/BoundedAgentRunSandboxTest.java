@@ -314,6 +314,18 @@ class BoundedAgentRunSandboxTest {
     }
 
     @Test
+    void shouldConfigureHighConcurrencyHttpClientAndFilterJsonContentType() {
+        okhttp3.OkHttpClient client = BoundedAgentRunSandboxClient.createSharedHttpClient(30, 120);
+        assertEquals(BoundedAgentRunSandboxClient.MAX_REQUESTS, client.dispatcher().getMaxRequests());
+        assertEquals(BoundedAgentRunSandboxClient.MAX_REQUESTS_PER_HOST, client.dispatcher().getMaxRequestsPerHost());
+
+        assertTrue(BoundedAgentRunSandboxClient.isJsonContentType(okhttp3.MediaType.get("application/json; charset=utf-8")));
+        assertTrue(BoundedAgentRunSandboxClient.isJsonContentType(okhttp3.MediaType.get("application/problem+json")));
+        assertTrue(!BoundedAgentRunSandboxClient.isJsonContentType(okhttp3.MediaType.get("application/octet-stream")));
+        assertTrue(!BoundedAgentRunSandboxClient.isJsonContentType(okhttp3.MediaType.get("text/plain")));
+    }
+
+    @Test
     void shouldInterceptSlowProjectionInStartAndApplyFastGzipProjection() throws Exception {
         java.nio.file.Path tempDir = java.nio.file.Files.createTempDirectory("wa-proj-test-");
         java.nio.file.Path skillDir = tempDir.resolve("skills");

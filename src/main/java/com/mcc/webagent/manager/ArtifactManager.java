@@ -24,6 +24,7 @@ import org.springframework.util.StringUtils;
 
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -144,7 +145,7 @@ public class ArtifactManager {
         if (StringUtils.hasText(existingBucket)) {
             return existingBucket;
         }
-        return properties.getMinio().getBucket();
+        return storageManager.defaultBucket();
     }
 
     public void putObjectBytes(String bucket, String objectKey, byte[] content, String contentType) {
@@ -159,11 +160,17 @@ public class ArtifactManager {
         if (artifact == null || !StringUtils.hasText(artifact.getObjectKey()) || !storageManager.isAvailable()) {
             return null;
         }
-        try (InputStream in = openObjectStream(artifact)) {
+        return readObjectBytes(resolveBucket(artifact.getBucket()), artifact.getObjectKey());
+    }
+
+    public byte[] readObjectBytes(String bucket, String objectKey) {
+        if (!StringUtils.hasText(objectKey) || !storageManager.isAvailable()) {
+            return null;
+        }
+        try (InputStream in = storageManager.getObject(resolveBucket(bucket), objectKey)) {
             return in.readAllBytes();
         } catch (Exception e) {
-            log.warn("读取产物对象字节失败：artifactId={}, objectKey={}, error={}",
-                    artifact.getId(), artifact.getObjectKey(), e.getMessage());
+            log.warn("读取产物对象字节失败：bucket={}, objectKey={}, error={}", bucket, objectKey, e.getMessage());
             return null;
         }
     }
@@ -229,18 +236,58 @@ public class ArtifactManager {
      * 仅列出会话附件在容器中的目标路径（不读取对象字节），供用户提示词告知模型输入文件位置。
      */
     public List<String> listUploadTargetPaths(Long userId, Long conversationId, List<Long> turnAttachmentIds) {
+        return listStagedUploadRefs(userId, conversationId, turnAttachmentIds).stream()
+                .map(StagedUploadRef::containerPath)
+                .toList();
+    }
+
+    /**
+     * 组装待同步至容器 {@code uploads/} 的轻量附件引用（零字节读入 JVM；若对象存储支持预签名，则直接附带短期只读 HTTPS URL）。
+     */
+    public List<StagedUploadRef> listStagedUploadRefs(
+            Long userId, Long conversationId, List<Long> turnAttachmentIds) {
         List<ArtifactPO> uploads = listUploadArtifacts(userId, conversationId, turnAttachmentIds);
         if (uploads.isEmpty()) {
             return Collections.emptyList();
         }
-        List<String> paths = new ArrayList<>(uploads.size());
+        long maxFileBytes = resolveMaxWorkspaceFileBytes();
+        List<StagedUploadRef> refs = new ArrayList<>(uploads.size());
         Set<String> usedNames = new LinkedHashSet<>();
         for (ArtifactPO art : uploads) {
+            if (art.getSizeBytes() != null && art.getSizeBytes() > maxFileBytes) {
+                log.warn("跳过超大上传附件灌入沙箱：artifactId={}, sizeBytes={}", art.getId(), art.getSizeBytes());
+                continue;
+            }
             String safeName = ArtifactFileUtils.deduplicateFilename(
                     ArtifactFileUtils.sanitizeFilename(art.getFilename(), art.getId()), usedNames);
-            paths.add("uploads/" + safeName);
+            String bucket = resolveBucket(art.getBucket());
+            String objectKey = art.getObjectKey();
+            String presignedUrl = null;
+            if (storageManager.isAvailable() && StringUtils.hasText(objectKey)) {
+                try {
+                    presignedUrl = storageManager.presignGetUrl(bucket, objectKey, Duration.ofMinutes(5))
+                            .orElse(null);
+                } catch (Exception e) {
+                    log.warn("签发附件预签名 URL 失败，将自动降级为内存传输：artifactId={}, err={}",
+                            art.getId(), e.getMessage());
+                }
+            }
+            refs.add(new StagedUploadRef(
+                    art.getId(), safeName, "uploads/" + safeName, bucket, objectKey, presignedUrl));
         }
-        return paths;
+        return refs;
+    }
+
+    /**
+     * 沙箱附件轻量同步引用（优先走对象存储预签名 URL 直拉，未配置预签名时按需降级读取字节）。
+     */
+    public record StagedUploadRef(
+            Long artifactId,
+            String safeFilename,
+            String containerPath,
+            String bucket,
+            String objectKey,
+            String presignedUrl) {
     }
 
     /**

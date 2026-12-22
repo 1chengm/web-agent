@@ -3,7 +3,6 @@ package com.mcc.webagent.service.impl;
 import com.mcc.webagent.common.constant.SiteConstant;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.common.util.ArchiveExtractorUtils;
-import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.manager.ObjectStorageManager;
 import com.mcc.webagent.model.dto.SourceZipDTO;
 import com.mcc.webagent.model.param.SiteFileQueryParam;
@@ -53,7 +52,6 @@ public class SiteCodeServiceImpl implements SiteCodeService {
     private final SiteService siteService;
     private final PublishService publishService;
     private final ObjectStorageManager storageManager;
-    private final WebAgentProperties properties;
 
     @Override
     public List<FileTreeNodeVO> listFiles(SiteVersionParam param) {
@@ -236,15 +234,14 @@ public class SiteCodeServiceImpl implements SiteCodeService {
     }
 
     private Optional<byte[]> tryReadCachedZip(String objectKey) {
-        String bucket = resolveBucket();
-        if (!storageManager.isAvailable() || bucket == null) {
+        if (!storageManager.isAvailable()) {
             return Optional.empty();
         }
         try {
-            if (!storageManager.exists(bucket, objectKey)) {
+            if (!storageManager.exists(objectKey)) {
                 return Optional.empty();
             }
-            try (InputStream in = storageManager.getObject(bucket, objectKey)) {
+            try (InputStream in = storageManager.getObject(objectKey)) {
                 return Optional.of(in.readAllBytes());
             }
         } catch (BusinessException | IOException e) {
@@ -255,27 +252,16 @@ public class SiteCodeServiceImpl implements SiteCodeService {
     }
 
     private void tryUploadZipCache(String objectKey, byte[] zipBytes) {
-        String bucket = resolveBucket();
-        if (!storageManager.isAvailable() || bucket == null) {
+        if (!storageManager.isAvailable()) {
             return;
         }
         try {
-            storageManager.ensureBucket(bucket);
-            storageManager.putBytes(bucket, objectKey, zipBytes, SiteConstant.ZIP_CONTENT_TYPE);
-            log.info("已上传 Vue 源码 ZIP 到对象存储，bucket={}, objectKey={}, sizeBytes={}",
-                    bucket, objectKey, zipBytes.length);
+            storageManager.putBytes(objectKey, zipBytes, SiteConstant.ZIP_CONTENT_TYPE);
+            log.info("已上传 Vue 源码 ZIP 到对象存储，objectKey={}, sizeBytes={}", objectKey, zipBytes.length);
         } catch (BusinessException e) {
             log.warn("上传源码 ZIP 到对象存储失败（仍返回本次压缩包），objectKey={}, err={}",
                     objectKey, e.getMessage());
         }
-    }
-
-    private String resolveBucket() {
-        if (properties == null || properties.getMinio() == null) {
-            return null;
-        }
-        String bucket = properties.getMinio().getBucket();
-        return (bucket != null && !bucket.isBlank()) ? bucket : null;
     }
 
     private static String buildZipObjectKey(Long userId, Long siteId, int version) {

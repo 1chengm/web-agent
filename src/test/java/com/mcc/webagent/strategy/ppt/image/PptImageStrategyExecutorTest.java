@@ -13,13 +13,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class PptImageStrategyExecutorTest {
 
     @Test
-    void routesByConfiguredProviderAndFallsBackToPlaceholderWhenDisabled() {
+    void routesByConfiguredProviderAndReturnsEmptyWhenDisabledOrPlaceholder() {
         PptImageStrategy.ImageAsset fakeAsset =
                 new PptImageStrategy.ImageAsset(new byte[]{1, 2, 3}, "image/png", "demo");
 
@@ -27,23 +28,29 @@ class PptImageStrategyExecutorTest {
         when(qwenMock.getCode()).thenReturn(QwenImageStrategy.CODE);
         when(qwenMock.generate(any(), any(), anyDouble(), anyDouble())).thenReturn(Optional.of(fakeAsset));
 
-        PlaceholderImageStrategy placeholder = new PlaceholderImageStrategy();
-
         WebAgentProperties props = new WebAgentProperties();
         props.getPpt().getImage().setEnabled(true);
         props.getPpt().getImage().setProvider("qwen");
 
-        PptImageStrategyExecutor executor = new PptImageStrategyExecutor(List.of(qwenMock, placeholder), props);
+        PptImageStrategyExecutor executor = new PptImageStrategyExecutor(List.of(qwenMock), props);
         PptImageStrategy.ImagePromptContext ctx =
                 new PptImageStrategy.ImagePromptContext("标题", "页标题", List.of(), "图注", "画面");
         PptThemeDTO theme = new PptThemeDTO();
 
         assertThat(executor.resolve(ctx, theme, 420, 260)).contains(fakeAsset);
-        verify(qwenMock).generate(ctx, theme, 420, 260);
+        verify(qwenMock, times(1)).generate(ctx, theme, 420, 260);
 
-        // 关闭开关时走 placeholder，不再调 qwen
+        // 配置为 placeholder 时直接返回空（原生矢量占位），不调 qwen
+        props.getPpt().getImage().setProvider(PptImageStrategyExecutor.PLACEHOLDER_PROVIDER_CODE);
+        assertThat(executor.resolve(ctx, theme, 420, 260)).isEmpty();
+        assertThat(executor.execute(PptImageStrategyExecutor.PLACEHOLDER_PROVIDER_CODE, ctx, theme, 420, 260))
+                .isEmpty();
+
+        // 关闭开关时同样直接返回空，不调 qwen
+        props.getPpt().getImage().setProvider("qwen");
         props.getPpt().getImage().setEnabled(false);
         assertThat(executor.resolve(ctx, theme, 420, 260)).isEmpty();
+        verify(qwenMock, times(1)).generate(ctx, theme, 420, 260);
 
         // 显式按未知编码调用抛出 IllegalArgumentException
         assertThatThrownBy(() -> executor.execute("unknown", ctx, theme, 420, 260))

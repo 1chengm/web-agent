@@ -4,7 +4,6 @@ import com.mcc.webagent.channel.util.ImPlainTextFormatter;
 import com.mcc.webagent.common.enums.ChannelTypeEnum;
 import com.mcc.webagent.model.dto.ChannelInboundMessageDTO;
 import com.mcc.webagent.model.dto.ChannelOutboundReplyDTO;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
@@ -14,20 +13,29 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * IM 多渠道策略执行器：按 {@link ChannelTypeEnum} O(1) 路由具体渠道策略，并统一承接文本回复发送，
- * 避免业务层与管理器层层透传 {@link ChannelAdapterStrategy}。
+ * IM 多渠道策略执行器：构造期将全部 {@link ChannelAdapterStrategy} 编译为不可变 {@link Map}，
+ * 按 {@link ChannelTypeEnum} O(1) 路由并统一承接文本回复发送。
  *
  * @author web-agent
  * @since 2026-12-05
  */
 @Slf4j
 @Component
-@RequiredArgsConstructor
 public class ChannelAdapterExecutor {
 
-    private final List<ChannelAdapterStrategy> strategyList;
+    private final Map<ChannelTypeEnum, ChannelAdapterStrategy> strategies;
 
-    private volatile Map<ChannelTypeEnum, ChannelAdapterStrategy> strategyIndex;
+    public ChannelAdapterExecutor(List<ChannelAdapterStrategy> strategyList) {
+        Map<ChannelTypeEnum, ChannelAdapterStrategy> map = new EnumMap<>(ChannelTypeEnum.class);
+        if (strategyList != null) {
+            for (ChannelAdapterStrategy strategy : strategyList) {
+                if (strategy != null && strategy.channelType() != null) {
+                    map.put(strategy.channelType(), strategy);
+                }
+            }
+        }
+        this.strategies = Map.copyOf(map);
+    }
 
     /**
      * 按渠道类型查找已注册的策略实现。
@@ -36,7 +44,7 @@ public class ChannelAdapterExecutor {
         if (channelType == null) {
             return Optional.empty();
         }
-        return Optional.ofNullable(getStrategyIndex().get(channelType));
+        return Optional.ofNullable(strategies.get(channelType));
     }
 
     /**
@@ -47,7 +55,7 @@ public class ChannelAdapterExecutor {
         if (inbound == null || inbound.getChannelType() == null) {
             return;
         }
-        ChannelAdapterStrategy strategy = getStrategyIndex().get(inbound.getChannelType());
+        ChannelAdapterStrategy strategy = strategies.get(inbound.getChannelType());
         if (strategy == null) {
             return;
         }
@@ -61,23 +69,5 @@ public class ChannelAdapterExecutor {
                     inbound.getMessageId(),
                     e.getMessage());
         }
-    }
-
-    private Map<ChannelTypeEnum, ChannelAdapterStrategy> getStrategyIndex() {
-        Map<ChannelTypeEnum, ChannelAdapterStrategy> current = this.strategyIndex;
-        if (current != null) {
-            return current;
-        }
-        Map<ChannelTypeEnum, ChannelAdapterStrategy> map = new EnumMap<>(ChannelTypeEnum.class);
-        if (strategyList != null) {
-            for (ChannelAdapterStrategy strategy : strategyList) {
-                if (strategy != null && strategy.channelType() != null) {
-                    map.put(strategy.channelType(), strategy);
-                }
-            }
-        }
-        Map<ChannelTypeEnum, ChannelAdapterStrategy> immutable = Map.copyOf(map);
-        this.strategyIndex = immutable;
-        return immutable;
     }
 }

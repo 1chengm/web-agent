@@ -42,7 +42,7 @@ import static org.mockito.Mockito.when;
  */
 class SiteCodeServiceImplTest {
 
-    private final SiteCodeServiceImpl codeService = new SiteCodeServiceImpl(null, null, null, null);
+    private final SiteCodeServiceImpl codeService = new SiteCodeServiceImpl(null, null, null);
 
     @Test
     void buildsCleanTreeExcludingNodeModulesDistGitAndDotEnv(@TempDir Path srcRoot) throws Exception {
@@ -113,9 +113,9 @@ class SiteCodeServiceImplTest {
 
         when(siteService.getSite(2L, 8L)).thenReturn(site);
         when(publishService.ensureLocalVersionDir(any(VersionDirParam.class))).thenReturn(srcRoot);
-        when(storageManager.exists("im-upload", "site-zips/2/8/v1-src.zip")).thenReturn(false);
+        when(storageManager.exists("site-zips/2/8/v1-src.zip")).thenReturn(false);
 
-        SiteCodeServiceImpl svc = new SiteCodeServiceImpl(siteService, publishService, storageManager, props);
+        SiteCodeServiceImpl svc = new SiteCodeServiceImpl(siteService, publishService, storageManager);
         SourceZipDTO archive = svc.downloadSourceZip(new SiteVersionParam(2L, 8L, 1));
 
         assertThat(archive.getFilename()).endsWith("-v1.zip");
@@ -132,9 +132,7 @@ class SiteCodeServiceImplTest {
                 "site-8-v1/package.json",
                 "site-8-v1/src/views/HomeView.vue");
 
-        verify(storageManager).ensureBucket("im-upload");
         verify(storageManager).putBytes(
-                eq("im-upload"),
                 eq("site-zips/2/8/v1-src.zip"),
                 any(byte[].class),
                 eq(SiteConstant.ZIP_CONTENT_TYPE));
@@ -156,11 +154,11 @@ class SiteCodeServiceImplTest {
         byte[] cachedBytes = new byte[]{0x50, 0x4B, 0x05, 0x06};
 
         when(siteService.getSite(2L, 8L)).thenReturn(site);
-        when(storageManager.exists("im-upload", "site-zips/2/8/v1-src.zip")).thenReturn(true);
-        when(storageManager.getObject("im-upload", "site-zips/2/8/v1-src.zip"))
+        when(storageManager.exists("site-zips/2/8/v1-src.zip")).thenReturn(true);
+        when(storageManager.getObject("site-zips/2/8/v1-src.zip"))
                 .thenReturn(new ByteArrayInputStream(cachedBytes));
 
-        SiteCodeServiceImpl svc = new SiteCodeServiceImpl(siteService, publishService, storageManager, props);
+        SiteCodeServiceImpl svc = new SiteCodeServiceImpl(siteService, publishService, storageManager);
         SourceZipDTO archive = svc.downloadSourceZip(new SiteVersionParam(2L, 8L, 1));
 
         assertThat(archive.getFilename()).isEqualTo("拾光手冲-v1.zip");

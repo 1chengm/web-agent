@@ -1,8 +1,6 @@
-package com.mcc.webagent.strategy.ppt.export;
+package com.mcc.webagent.processor.ppt;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.common.enums.PptSlideStatusEnum;
-import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.common.util.PptThemeCatalog;
 import com.mcc.webagent.model.dto.PptBlockDTO;
 import com.mcc.webagent.model.dto.PptFlexNodeDTO;
@@ -40,7 +38,7 @@ import java.util.zip.ZipInputStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-class PoiPptxExportStrategyTest {
+class PoiPptxRendererTest {
 
     @Test
     void rendersNativeTableFourChartTypesTimelineCalloutKpiAndEmbeddedPngWithoutCorruptNotes() throws Exception {
@@ -55,7 +53,7 @@ class PoiPptxExportStrategyTest {
                 new TableBlockRenderStrategy(),
                 new ChartBlockRenderStrategy(),
                 new ImageBlockRenderStrategy()));
-        PptxExportStrategy renderer = new PoiPptxExportStrategy(blockRenderExecutor);
+        PoiPptxRenderer renderer = new PoiPptxRenderer(blockRenderExecutor);
 
         byte[] samplePng = createSamplePng(160, 90);
         Map<String, PptImageStrategy.ImageAsset> preResolved = Map.of(
@@ -67,7 +65,7 @@ class PoiPptxExportStrategyTest {
         PptSlideDTO slide4 = buildChartOnlySlide(4, "line");
         PptSlideDTO slide5 = buildChartOnlySlide(5, "pie");
 
-        PptxExportStrategy.RenderResult result = renderer.renderAndVerify(
+        PoiPptxRenderer.RenderResult result = renderer.renderAndVerify(
                 "年度架构汇报", List.of(slide1, slide2, slide3, slide4, slide5), theme, preResolved);
 
         assertThat(result.pptxBytes()).isNotEmpty();

@@ -29,9 +29,14 @@ public class WebAgentProperties {
     private Models models = new Models();
 
     /**
-     * MinIO 对象存储配置。
+     * MinIO 对象存储配置（兼容本地开发与历史配置）。
      */
     private Minio minio = new Minio();
+
+    /**
+     * 对象存储统一路由与阿里云 OSS 配置（{@code provider = minio | oss}）。
+     */
+    private Storage storage = new Storage();
 
     /**
      * JWT 令牌与认证 Cookie 配置。
@@ -126,6 +131,32 @@ public class WebAgentProperties {
          * 配置后上传返回 {@code {publicBaseUrl}/api/files/view/{objectKey}}，无需直接暴露 MinIO。
          */
         private String serveBaseUrl = "";
+    }
+
+    /**
+     * 统一对象存储路由与阿里云 OSS 配置（前缀 {@code webagent.storage}）。
+     */
+    @Data
+    public static class Storage {
+        /**
+         * 对象存储提供方：{@code minio}（默认，兼容本地开发）或 {@code oss}（阿里云 OSS）。
+         */
+        private String provider = "minio";
+        private Oss oss = new Oss();
+
+        /**
+         * 阿里云 OSS 连接与快照归档配置（前缀 {@code webagent.storage.oss}）。
+         */
+        @Data
+        public static class Oss {
+            private String endpoint = "";
+            private String accessKeyId = "";
+            private String accessKeySecret = "";
+            private String bucket = "";
+            private String snapshotPrefix = "sandbox-snapshots/";
+            private String publicBaseUrl = "";
+            private String serveBaseUrl = "";
+        }
     }
 
     /**

@@ -46,6 +46,7 @@ class FileStorageServiceTest {
     void setUp() {
         storageManager = mock(ObjectStorageManager.class);
         when(storageManager.isAvailable()).thenReturn(true);
+        when(storageManager.defaultBucket()).thenReturn("im-upload");
 
         WebAgentProperties properties = new WebAgentProperties();
         properties.getMinio().setBucket("im-upload");
@@ -67,8 +68,7 @@ class FileStorageServiceTest {
         assertThat(vo.getContentType()).isEqualTo("image/png");
         assertThat(vo.getSize()).isEqualTo(file.getSize());
         assertThat(vo.getOriginalFilename()).isEqualTo("avatar.png");
-        verify(storageManager).ensureBucket("im-upload");
-        verify(storageManager).putObject(eq("im-upload"), eq(vo.getObjectKey()),
+        verify(storageManager).putObject(eq(vo.getObjectKey()),
                 any(InputStream.class), anyLong(), eq("image/png"));
     }
 
@@ -130,8 +130,8 @@ class FileStorageServiceTest {
         assertThat(mdVo.getContentType()).isEqualTo("text/markdown");
         assertThat(mdVo.getOriginalFilename()).isEqualTo("readme.md");
 
-        when(storageManager.exists("im-upload", pdfVo.getObjectKey())).thenReturn(true);
-        when(storageManager.getObject("im-upload", pdfVo.getObjectKey()))
+        when(storageManager.exists(pdfVo.getObjectKey())).thenReturn(true);
+        when(storageManager.getObject(pdfVo.getObjectKey()))
                 .thenReturn(new ByteArrayInputStream("%PDF-1.7".getBytes(StandardCharsets.UTF_8)));
 
         FileStorageService.StoredFile storedPdf = service.load(pdfVo.getObjectKey());
@@ -153,8 +153,8 @@ class FileStorageServiceTest {
     @Test
     void streamingLoadAllowsInlinePreviewForSafeImagesAndRejectsMissingOrUnsafeKeys() throws Exception {
         String key = "avatars/20261127/sample.png";
-        when(storageManager.exists("im-upload", key)).thenReturn(true);
-        when(storageManager.getObject("im-upload", key))
+        when(storageManager.exists(key)).thenReturn(true);
+        when(storageManager.getObject(key))
                 .thenReturn(new ByteArrayInputStream("png-bytes".getBytes(StandardCharsets.UTF_8)));
 
         FileStorageService.StoredFile stored = service.load(key);
@@ -170,7 +170,7 @@ class FileStorageServiceTest {
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCodeEnum.FILE_NOT_FOUND);
 
-        when(storageManager.exists("im-upload", "avatars/missing.png")).thenReturn(false);
+        when(storageManager.exists("avatars/missing.png")).thenReturn(false);
         assertThatThrownBy(() -> service.load("avatars/missing.png"))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
@@ -187,8 +187,7 @@ class FileStorageServiceTest {
         assertThat(results).hasSize(2);
         assertThat(results.get(0).getOriginalFilename()).isEqualTo("a.png");
         assertThat(results.get(1).getOriginalFilename()).isEqualTo("b.md");
-        verify(storageManager, times(1)).ensureBucket("im-upload");
-        verify(storageManager, times(2)).putObject(eq("im-upload"), anyString(),
+        verify(storageManager, times(2)).putObject(anyString(),
                 any(InputStream.class), anyLong(), anyString());
 
         List<MultipartFile> tooMany = new ArrayList<>();
@@ -234,7 +233,7 @@ class FileStorageServiceTest {
     @Test
     void deleteByUrlRemovesMatchingObjectOnly() {
         service.deleteByUrl("http://8.156.40.181/avatars/20261125/abc.png");
-        verify(storageManager).deleteObject(eq("im-upload"), eq("avatars/20261125/abc.png"));
+        verify(storageManager).deleteObject(eq("avatars/20261125/abc.png"));
 
         ObjectStorageManager spare = mock(ObjectStorageManager.class);
         when(spare.isAvailable()).thenReturn(true);
@@ -243,7 +242,7 @@ class FileStorageServiceTest {
         properties.getMinio().setPublicBaseUrl("http://8.156.40.181");
         new MinioFileStorageServiceImpl(spare, properties)
                 .deleteByUrl("https://other-host.com/x.png");
-        verify(spare, never()).deleteObject(anyString(), anyString());
+        verify(spare, never()).deleteObject(anyString());
     }
 
     @Test

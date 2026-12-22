@@ -1,6 +1,7 @@
 package com.mcc.webagent.agent.tool;
 
 import io.agentscope.core.message.ToolResultBlock;
+import io.agentscope.core.tool.AgentTool;
 import io.agentscope.core.tool.ToolCallParam;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
@@ -33,7 +34,7 @@ import java.util.regex.Pattern;
  * @since 2026-11-28
  */
 @Component
-public class WebFetchAgentTool implements TaskAgentTool {
+public class WebFetchAgentTool implements AgentTool {
 
     public static final String TOOL_NAME = "web_fetch";
 

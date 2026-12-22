@@ -176,7 +176,7 @@ public class PptDeckManager {
 
             String bucket = (artifact.getBucket() != null && !artifact.getBucket().isBlank())
                     ? artifact.getBucket()
-                    : properties.getMinio().getBucket();
+                    : storageManager.defaultBucket();
             byte[] bytes = readArtifactBytes(storageManager, bucket, artifact.getObjectKey());
             String filename = artifact.getFilename() != null ? artifact.getFilename() : "document.txt";
             List<PptSourceSectionDTO> parsed = DocumentTextExtractor.extractSections(

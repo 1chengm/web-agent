@@ -1,12 +1,16 @@
 package com.mcc.autoconfigure;
 
+import com.aliyun.oss.OSS;
 import com.mcc.webagent.agent.memory.SharedUserMemoryStore;
 import com.mcc.webagent.agent.skill.EnabledSkillRepositoryDecorator;
 import com.mcc.webagent.agent.skill.LazyPostgresSkillRepository;
 import com.mcc.webagent.config.WebAgentProperties;
 import io.agentscope.core.skill.repository.AgentSkillRepository;
 import io.agentscope.extensions.jdbc.JdbcDistributedStore;
+import io.agentscope.extensions.oss.OssSnapshotSpec;
 import io.agentscope.harness.agent.DistributedStore;
+import io.agentscope.harness.agent.sandbox.snapshot.SandboxSnapshotSpec;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
@@ -15,18 +19,38 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
+import org.springframework.util.StringUtils;
 
 import javax.sql.DataSource;
 
 @AutoConfiguration(after = DataSourceAutoConfiguration.class)
 @EnableConfigurationProperties(WebAgentProperties.class)
+@Slf4j
 public class AgentScopeAutoConfiguration {
 
     @Bean
     @ConditionalOnBean(DataSource.class)
     @ConditionalOnMissingBean
-    public DistributedStore distributedStore(DataSource dataSource) {
-        return JdbcDistributedStore.create(dataSource);
+    public DistributedStore distributedStore(
+            DataSource dataSource,
+            ObjectProvider<OSS> ossClientProvider,
+            WebAgentProperties properties) {
+        JdbcDistributedStore jdbcStore = JdbcDistributedStore.create(dataSource);
+        OSS ossClient = ossClientProvider.getIfAvailable();
+        WebAgentProperties.Storage.Oss ossCfg = properties.getStorage() != null ? properties.getStorage().getOss() : null;
+        if (ossClient != null && ossCfg != null && StringUtils.hasText(ossCfg.getBucket())) {
+            String bucket = ossCfg.getBucket().trim();
+            String prefix = resolveSnapshotPrefix(properties);
+            SandboxSnapshotSpec ossSnapshotSpec = new OssSnapshotSpec(ossClient, bucket, prefix);
+            log.info("AgentScope 沙箱快照存储已切换至阿里云 OSS：bucket={}, prefix={}", bucket, prefix);
+            return DistributedStore.builder()
+                    .agentStateStore(jdbcStore.agentStateStore())
+                    .baseStore(jdbcStore.baseStore())
+                    .sandboxExecutionGuard(jdbcStore.sandboxExecutionGuard())
+                    .sandboxSnapshotSpec(ossSnapshotSpec)
+                    .build();
+        }
+        return jdbcStore;
     }
 
     @Bean
@@ -59,5 +83,13 @@ public class AgentScopeAutoConfiguration {
     @ConditionalOnMissingBean(EnabledSkillRepositoryDecorator.class)
     public AgentSkillRepository skillRepository(LazyPostgresSkillRepository postgresSkillRepository) {
         return new EnabledSkillRepositoryDecorator(postgresSkillRepository);
+    }
+
+    private static String resolveSnapshotPrefix(WebAgentProperties properties) {
+        WebAgentProperties.Storage.Oss oss = properties.getStorage() != null ? properties.getStorage().getOss() : null;
+        if (oss != null && StringUtils.hasText(oss.getSnapshotPrefix())) {
+            return oss.getSnapshotPrefix().trim();
+        }
+        return "sandbox-snapshots/";
     }
 }

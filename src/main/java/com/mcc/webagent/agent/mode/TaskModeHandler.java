@@ -2,9 +2,14 @@ package com.mcc.webagent.agent.mode;
 
 import com.mcc.webagent.agent.context.TurnExecutionContext;
 import com.mcc.webagent.agent.context.TurnExecutionHandle;
+import com.mcc.webagent.agent.middleware.SandboxUploadStagingMiddleware;
 import com.mcc.webagent.agent.middleware.TaskCircuitBreakerMiddleware;
 import com.mcc.webagent.agent.sandbox.SandboxSlotQuota;
-import com.mcc.webagent.agent.tool.TaskAgentTool;
+import com.mcc.webagent.agent.tool.BatchWriteFilesTool;
+import com.mcc.webagent.agent.tool.InitWebAppTool;
+import com.mcc.webagent.agent.tool.PublishWorkspaceFilesTool;
+import com.mcc.webagent.agent.tool.StageWebPreviewTool;
+import com.mcc.webagent.agent.tool.WebFetchAgentTool;
 import com.mcc.webagent.common.constant.AgentPromptConstant;
 import com.mcc.webagent.common.enums.AgentModeEnum;
 import com.mcc.webagent.common.enums.ChannelTypeEnum;
@@ -14,33 +19,21 @@ import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.manager.ArtifactManager;
 import com.mcc.webagent.service.VisualSelectionService;
 import com.mcc.webagent.strategy.sandbox.SandboxProviderExecutor;
-import io.agentscope.core.agent.Agent;
-import io.agentscope.core.agent.RuntimeContext;
-import io.agentscope.core.event.AgentEvent;
-import io.agentscope.core.middleware.AgentInput;
-import io.agentscope.core.middleware.MiddlewareBase;
 import io.agentscope.core.skill.repository.AgentSkillRepository;
 import io.agentscope.core.tool.Toolkit;
 import io.agentscope.harness.agent.HarnessAgent;
-import io.agentscope.harness.agent.filesystem.sandbox.AbstractSandboxFilesystem;
 import io.agentscope.harness.agent.memory.compaction.ToolResultEvictionConfig;
+import io.agentscope.harness.agent.tools.ToolsConfig;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
-import reactor.core.publisher.Flux;
 
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
-import java.util.function.Function;
 
 /**
- * 通用 Task 工作模式（{@code task}）沙箱编排处理器：
- * <ul>
- *   <li>沙箱生命周期、工作区快照恢复、Skill 静态投影与基础文件工具全部交由 AgentScope 原生托管；</li>
- *   <li>通过 {@link SandboxProviderExecutor} 按配置无缝切换本地 Docker 与阿里云 AgentRun 等引擎；</li>
- *   <li>所有 {@link TaskAgentTool} 作为无状态 Spring Bean 自动收集注册；用户上传附件在沙箱就绪后内存直传至 {@code /workspace/uploads/}。</li>
- * </ul>
+ * 通用 Task 工作模式（{@code task}）策略处理器（对齐 {@link ChatModeHandler} / {@link PptModeHandler}）：
+ * 仅负责当轮输入上下文拼装、沙箱并发配额抢占与 {@link HarnessRunSpec} 声明，
+ * 实例缓存、沙箱文件系统注入与流式执行全部委托给 {@link HarnessAgentExecutor} 与框架原生生命周期。
  *
  * @author web-agent
  * @since 2026-12-19
@@ -48,6 +41,10 @@ import java.util.function.Function;
 @Component
 @RequiredArgsConstructor
 public class TaskModeHandler implements AgentModeHandler {
+
+    static final String PROFILE_DM = "dm";
+    static final String PROFILE_GROUP = "group";
+    static final String DENIED_NATIVE_TOOL = "write_file";
 
     private static final int EVICTION_MAX_RESULT_CHARS = 12_000;
     private static final int EVICTION_PREVIEW_CHARS = 4_000;
@@ -57,9 +54,15 @@ public class TaskModeHandler implements AgentModeHandler {
     private final AgentSkillRepository skillRepository;
     private final SandboxProviderExecutor sandboxProviderExecutor;
     private final SandboxSlotQuota sandboxSlotQuota;
-    private final List<TaskAgentTool> taskTools;
+    private final SandboxUploadStagingMiddleware uploadStagingMiddleware;
     private final VisualSelectionService visualSelectionService;
     private final ArtifactManager artifactManager;
+
+    private final BatchWriteFilesTool batchWriteFilesTool;
+    private final InitWebAppTool initWebAppTool;
+    private final StageWebPreviewTool stageWebPreviewTool;
+    private final PublishWorkspaceFilesTool publishWorkspaceFilesTool;
+    private final WebFetchAgentTool webFetchAgentTool;
 
     @Override
     public AgentModeEnum mode() {
@@ -108,62 +111,63 @@ public class TaskModeHandler implements AgentModeHandler {
                 ctx.userId(), ctx.conversationId(), ctx.attachmentIds());
         String effectiveInput = buildEffectiveUserPrompt(ctx, selectedElementsContext, uploadTargetPaths);
 
+        HarnessRunSpec runSpec = buildRunSpec(ctx.disableLongTermMemory(), effectiveInput);
         String activeProvider = sandboxProviderExecutor.resolveStrategy().provider();
         try (SandboxSlotQuota.SlotHandle ignored = sandboxSlotQuota.acquire(
                 activeProvider, sandboxProviderExecutor.resolveMaxConcurrent())) {
-            List<ArtifactManager.StagedUploadFile> uploads = artifactManager.listStagedUploadFiles(
-                    ctx.userId(), ctx.conversationId(), ctx.attachmentIds());
-            AtomicReference<AbstractSandboxFilesystem> sandboxFsRef = new AtomicReference<>();
-            HarnessRunSpec runSpec = HarnessRunSpec.builder()
-                    .mode(mode())
-                    .primaryModelSlot(primaryModelSlot())
-                    .systemPrompt(AgentPromptConstant.TASK_SYSTEM_PROMPT)
-                    .maxIters(properties.getSandbox().getMaxIters())
-                    .effectiveUserInput(effectiveInput)
-                    .contextCustomizer(rc -> rc.put(AbstractSandboxFilesystem.class, sandboxFsRef.get()))
-                    .build();
-
-            Toolkit toolkit = new Toolkit();
-            if (taskTools != null) {
-                taskTools.forEach(toolkit::registerAgentTool);
-            }
-
-            HarnessAgent.Builder builder = harnessAgentExecutor
-                    .createBaseBuilder(runSpec, harnessAgentExecutor.resolveWorkspaceDir(agentId()))
-                    .filesystem(sandboxProviderExecutor.resolveSpec())
-                    .skillRepository(skillRepository)
-                    .toolkit(toolkit)
-                    .toolResultEviction(ToolResultEvictionConfig.builder()
-                            .maxResultChars(EVICTION_MAX_RESULT_CHARS)
-                            .previewChars(EVICTION_PREVIEW_CHARS)
-                            .build())
-                    .middleware(new TaskCircuitBreakerMiddleware(EventSourceEnum.MAIN));
-            if (!uploads.isEmpty()) {
-                builder.middleware(createUploadStagingMiddleware(uploads));
-            }
-            harnessAgentExecutor.applyMemoryRoutes(builder, agentId());
-
-            try (HarnessAgent agent = builder.build()) {
-                sandboxFsRef.set((AbstractSandboxFilesystem) agent.getWorkspaceManager().getFilesystem());
-                harnessAgentExecutor.executeWithAgent(agent, ctx, runSpec, onHandleReady);
-            }
+            harnessAgentExecutor.execute(ctx, runSpec, onHandleReady);
         }
     }
 
-    private static MiddlewareBase createUploadStagingMiddleware(List<ArtifactManager.StagedUploadFile> uploads) {
-        List<Map.Entry<String, byte[]>> entries = uploads.stream()
-                .map(u -> Map.entry("uploads/" + u.safeFilename(), u.bytes()))
-                .toList();
-        return new MiddlewareBase() {
-            @Override
-            public Flux<AgentEvent> onAgent(
-                    Agent agent, RuntimeContext rc, AgentInput input, Function<AgentInput, Flux<AgentEvent>> next) {
-                AbstractSandboxFilesystem fs = rc != null ? rc.get(AbstractSandboxFilesystem.class) : null;
-                if (fs != null) {
-                    fs.uploadFiles(rc, entries);
-                }
-                return next.apply(input);
-            }
-        };
+    HarnessRunSpec buildRunSpec(boolean disableLongTermMemory, String effectiveInput) {
+        return HarnessRunSpec.builder()
+                .mode(mode())
+                .profileKey(disableLongTermMemory ? PROFILE_GROUP : PROFILE_DM)
+                .primaryModelSlot(primaryModelSlot())
+                .systemPrompt(AgentPromptConstant.TASK_SYSTEM_PROMPT)
+                .maxIters(properties.getSandbox().getMaxIters())
+                .disableLongTermMemory(disableLongTermMemory)
+                .toolkitSupplier(this::createToolkit)
+                .builderCustomizer(builder -> configureTaskAgentBuilder(builder, !disableLongTermMemory))
+                .effectiveUserInput(effectiveInput)
+                .build();
+    }
+
+    private void configureTaskAgentBuilder(HarnessAgent.Builder builder, boolean enableLongTermMemory) {
+        ToolsConfig toolsConfig = new ToolsConfig();
+        toolsConfig.setDeny(List.of(DENIED_NATIVE_TOOL));
+
+        builder.filesystem(sandboxProviderExecutor.resolveSpec())
+                .skillRepository(skillRepository)
+                .toolsConfig(toolsConfig)
+                .toolResultEviction(ToolResultEvictionConfig.builder()
+                        .maxResultChars(EVICTION_MAX_RESULT_CHARS)
+                        .previewChars(EVICTION_PREVIEW_CHARS)
+                        .build())
+                .middleware(new TaskCircuitBreakerMiddleware(EventSourceEnum.MAIN))
+                .middleware(uploadStagingMiddleware);
+        if (enableLongTermMemory) {
+            harnessAgentExecutor.applyMemoryRoutes(builder, agentId());
+        }
+    }
+
+    private Toolkit createToolkit() {
+        Toolkit toolkit = new Toolkit();
+        if (batchWriteFilesTool != null) {
+            toolkit.registerAgentTool(batchWriteFilesTool);
+        }
+        if (initWebAppTool != null) {
+            toolkit.registerAgentTool(initWebAppTool);
+        }
+        if (stageWebPreviewTool != null) {
+            toolkit.registerAgentTool(stageWebPreviewTool);
+        }
+        if (publishWorkspaceFilesTool != null) {
+            toolkit.registerAgentTool(publishWorkspaceFilesTool);
+        }
+        if (webFetchAgentTool != null) {
+            toolkit.registerAgentTool(webFetchAgentTool);
+        }
+        return toolkit;
     }
 }

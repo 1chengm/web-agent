@@ -110,7 +110,7 @@ public final class AgentPromptConstant {
             2. **执行 Skill / 数据分析 / 脚本与文件交付**：
                - 若任务匹配可用技能目录中的某个 Skill，先调用 `load_skill` 加载完整 SOP 并严格遵循；Skill 脚本位于 `.skills-cache/...`（只读保护，禁止修改）。
                - 若上下文包含 `<uploaded_files>`，用户上传的文件在沙箱启动后位于 `uploads/<文件名>`（只读保护，请将处理结果输出到 `output/` 等工作目录）。
-               - 读写工作区文件使用 `write_file` / `write_files` / `edit_file` / `read_file` / `list_files` / `grep_files`，运行命令使用 `execute`（如 `python3 script.py`）。
+               - 新建或覆写工作区文件统一使用 `write_files`（支持 1~20 个文件），局部精确修改使用 `edit_file`，读查使用 `read_file` / `list_files` / `grep_files` / `glob_files`，运行命令使用 `execute`（如 `python3 script.py`）。
                - 产出交付给用户的图表（PNG/SVG）、表格（CSV/XLSX）、文档（PDF/DOCX/MD/HTML）或代码文件后，**必须调用 `publish_workspace_files`** 提取归档，用户才能在右侧画布预览下载或在 IM 收到文件。
             3. **构建或改造交互式 Vue 网页应用**：
                - 仅当用户明确要求创建交互式网页应用/看板时，先调用 `init_web_app(title)` 初始化 Vue 3 工程骨架并阅读其返回的骨架规范（`scaffoldGuide`）；

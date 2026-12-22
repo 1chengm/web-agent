@@ -49,6 +49,7 @@ class ArtifactManagerTest {
         artifactMapper = mock(ArtifactMapper.class);
         storageManager = mock(ObjectStorageManager.class);
         when(storageManager.isAvailable()).thenReturn(true);
+        when(storageManager.defaultBucket()).thenReturn("web-agent");
         artifactManager = new ArtifactManager(artifactMapper, storageManager, new WebAgentProperties());
     }
 

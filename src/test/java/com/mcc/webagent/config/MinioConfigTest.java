@@ -1,5 +1,7 @@
 package com.mcc.webagent.config;
 
+import com.aliyun.oss.OSS;
+import com.mcc.webagent.manager.AliyunOssObjectStorageManager;
 import com.mcc.webagent.manager.MinioObjectStorageManager;
 import com.mcc.webagent.manager.ObjectStorageManager;
 import com.mcc.webagent.manager.UnavailableObjectStorageManager;
@@ -23,6 +25,7 @@ class MinioConfigTest {
     void registersUnavailableFallbackWhenCredentialsMissingOrPartial() {
         contextRunner.run(ctx -> {
             assertThat(ctx).doesNotHaveBean(MinioClient.class);
+            assertThat(ctx).doesNotHaveBean(OSS.class);
             assertThat(ctx).hasSingleBean(ObjectStorageManager.class);
             assertThat(ctx.getBean(ObjectStorageManager.class))
                     .isInstanceOf(UnavailableObjectStorageManager.class)
@@ -48,10 +51,43 @@ class MinioConfigTest {
                         "webagent.minio.secret-key=sec'ret")
                 .run(ctx -> {
                     assertThat(ctx).hasSingleBean(MinioClient.class);
+                    assertThat(ctx).doesNotHaveBean(OSS.class);
                     assertThat(ctx).hasSingleBean(ObjectStorageManager.class);
                     assertThat(ctx.getBean(ObjectStorageManager.class))
                             .isInstanceOf(MinioObjectStorageManager.class)
                             .satisfies(m -> assertThat(m.isAvailable()).isTrue());
+                });
+    }
+
+    @Test
+    void registersAliyunOssClientWhenProviderIsOss() {
+        contextRunner
+                .withPropertyValues(
+                        "webagent.storage.provider=oss",
+                        "webagent.storage.oss.endpoint=oss-cn-hangzhou.aliyuncs.com",
+                        "webagent.storage.oss.access-key-id=ak-test",
+                        "webagent.storage.oss.access-key-secret=sk-test",
+                        "webagent.storage.oss.bucket=epsilon-prod")
+                .run(ctx -> {
+                    assertThat(ctx).hasSingleBean(OSS.class);
+                    assertThat(ctx).doesNotHaveBean(MinioClient.class);
+                    assertThat(ctx).hasSingleBean(ObjectStorageManager.class);
+                    assertThat(ctx.getBean(ObjectStorageManager.class))
+                            .isInstanceOf(AliyunOssObjectStorageManager.class)
+                            .satisfies(m -> assertThat(m.isAvailable()).isTrue());
+                });
+
+        contextRunner
+                .withPropertyValues(
+                        "webagent.storage.provider=oss",
+                        "webagent.storage.oss.endpoint=oss-cn-hangzhou.aliyuncs.com",
+                        "webagent.minio.access-key=admin",
+                        "webagent.minio.secret-key=secret")
+                .run(ctx -> {
+                    assertThat(ctx).doesNotHaveBean(OSS.class);
+                    assertThat(ctx).doesNotHaveBean(MinioClient.class);
+                    assertThat(ctx.getBean(ObjectStorageManager.class))
+                            .isInstanceOf(UnavailableObjectStorageManager.class);
                 });
     }
 }

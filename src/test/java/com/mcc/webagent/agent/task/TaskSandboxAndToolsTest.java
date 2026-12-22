@@ -17,6 +17,7 @@ import com.mcc.webagent.model.vo.WorkspaceFileArtifactVO;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.message.ToolResultBlock;
 import io.agentscope.core.tool.ToolCallParam;
+import io.agentscope.harness.agent.filesystem.AbstractFilesystem;
 import io.agentscope.harness.agent.filesystem.model.ExecuteResponse;
 import io.agentscope.harness.agent.filesystem.model.FileDownloadResponse;
 import io.agentscope.harness.agent.filesystem.model.FileUploadResponse;
@@ -83,7 +84,7 @@ class TaskSandboxAndToolsTest {
         when(fs.uploadFiles(any(), any())).thenReturn(List.of(
                 FileUploadResponse.success("a.py"), FileUploadResponse.success("b.py")));
         RuntimeContext rc = RuntimeContext.builder().userId("10").sessionId("task-20").build();
-        rc.put(AbstractSandboxFilesystem.class, fs);
+        rc.put(AbstractFilesystem.class, fs);
 
         BatchWriteFilesTool tool = new BatchWriteFilesTool();
         ToolCallParam param = ToolCallParam.builder()
@@ -110,7 +111,7 @@ class TaskSandboxAndToolsTest {
 
         RuntimeContext rc = RuntimeContext.builder().userId("10").sessionId("task-20").build();
         rc.put(TurnExecutionContext.class, ctx);
-        rc.put(AbstractSandboxFilesystem.class, fs);
+        rc.put(AbstractFilesystem.class, fs);
 
         byte[] pngBytes = new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A};
         when(fs.execute(eq(rc), contains("os.path.realpath"), anyInt()))
@@ -202,7 +203,8 @@ class TaskSandboxAndToolsTest {
     @Test
     void taskModeHandlerBuildEffectiveUserPromptShouldInjectVueRulesOnlyWhenSiteOrSelectionPresent() {
         TaskModeHandler handler = new TaskModeHandler(
-                new WebAgentProperties(), null, null, null, null, null, null, null);
+                new WebAgentProperties(), null, null, null, null, null, null, null,
+                null, null, null, null, null);
 
         TurnExecutionContext scriptCtx = TurnExecutionContext.builder()
                 .userId(10L).conversationId(20L).turnId(30L).sessionId("task-20")

@@ -2,7 +2,9 @@ package com.mcc.webagent.agent.tool;
 
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.message.ToolResultBlock;
+import io.agentscope.core.tool.AgentTool;
 import io.agentscope.core.tool.ToolCallParam;
+import io.agentscope.harness.agent.filesystem.AbstractFilesystem;
 import io.agentscope.harness.agent.filesystem.model.FileUploadResponse;
 import io.agentscope.harness.agent.filesystem.sandbox.AbstractSandboxFilesystem;
 import org.springframework.stereotype.Component;
@@ -27,7 +29,7 @@ import java.util.Set;
  * @since 2026-12-22
  */
 @Component
-public class BatchWriteFilesTool implements TaskAgentTool {
+public class BatchWriteFilesTool implements AgentTool {
 
     public static final String TOOL_NAME = "write_files";
 
@@ -93,8 +95,8 @@ public class BatchWriteFilesTool implements TaskAgentTool {
             }
 
             RuntimeContext rc = param != null ? param.getRuntimeContext() : null;
-            AbstractSandboxFilesystem fs = rc != null ? rc.get(AbstractSandboxFilesystem.class) : null;
-            if (fs == null) {
+            AbstractFilesystem rawFs = rc != null ? rc.get(AbstractFilesystem.class) : null;
+            if (!(rawFs instanceof AbstractSandboxFilesystem fs)) {
                 return ToolResultBlock.error("沙箱文件系统未就绪");
             }
 

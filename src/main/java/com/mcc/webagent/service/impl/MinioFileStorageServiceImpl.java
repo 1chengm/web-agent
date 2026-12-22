@@ -60,10 +60,7 @@ public class MinioFileStorageServiceImpl implements FileStorageService {
     public FileUploadVO upload(String dirOrScene, MultipartFile file) {
         UploadTarget target = resolveUploadTarget(dirOrScene);
         ValidatedFile validated = validateSingleFile(target.scene(), file);
-
-        String bucket = properties.getMinio().getBucket();
-        storageManager.ensureBucket(bucket);
-        return persistValidatedFile(storageManager, bucket, target.dir(), validated);
+        return persistValidatedFile(storageManager, target.dir(), validated);
     }
 
     @Override
@@ -84,12 +81,9 @@ public class MinioFileStorageServiceImpl implements FileStorageService {
             validatedFiles.add(validateSingleFile(target.scene(), file));
         }
 
-        String bucket = properties.getMinio().getBucket();
-        storageManager.ensureBucket(bucket);
-
         List<FileUploadVO> results = new ArrayList<>(validatedFiles.size());
         for (ValidatedFile validated : validatedFiles) {
-            results.add(persistValidatedFile(storageManager, bucket, target.dir(), validated));
+            results.add(persistValidatedFile(storageManager, target.dir(), validated));
         }
         return results;
     }
@@ -113,13 +107,10 @@ public class MinioFileStorageServiceImpl implements FileStorageService {
         String resolvedContentType = target.scene().getAllowedMimeMap().get(resolvedExt);
         String safeFilename = sanitizeOriginalFilename(param.getOriginalFilename(), resolvedExt);
 
-        String bucket = properties.getMinio().getBucket();
-        storageManager.ensureBucket(bucket);
-
         String objectKey = target.dir() + "/" + LocalDate.now().format(FileConstant.DATE_DIR_FORMATTER)
                 + "/" + UUID.randomUUID().toString().replace("-", "") + "." + resolvedExt;
         try (InputStream in = new ByteArrayInputStream(data)) {
-            storageManager.putObject(bucket, objectKey, in, data.length, resolvedContentType);
+            storageManager.putObject(objectKey, in, data.length, resolvedContentType);
         } catch (BusinessException e) {
             log.error("上传字节文件到对象存储失败，objectKey={}", objectKey, e);
             throw e;
@@ -150,7 +141,7 @@ public class MinioFileStorageServiceImpl implements FileStorageService {
             return;
         }
         try {
-            storageManager.deleteObject(properties.getMinio().getBucket(), objectKey);
+            storageManager.deleteObject(objectKey);
         } catch (BusinessException e) {
             log.warn("删除对象存储文件失败，objectKey={}, error={}", objectKey, e.getMessage());
         }
@@ -169,12 +160,11 @@ public class MinioFileStorageServiceImpl implements FileStorageService {
                 || objectKey.indexOf('\0') >= 0) {
             throw BusinessException.of(ErrorCodeEnum.FILE_NOT_FOUND);
         }
-        String bucket = properties.getMinio().getBucket();
-        if (!storageManager.exists(bucket, objectKey)) {
+        if (!storageManager.exists(objectKey)) {
             throw BusinessException.of(ErrorCodeEnum.FILE_NOT_FOUND);
         }
 
-        InputStream stream = storageManager.getObject(bucket, objectKey);
+        InputStream stream = storageManager.getObject(objectKey);
         String filename = extractFilenameFromKey(objectKey);
         String ext = extractExtension(filename);
         String contentType = FileSceneEnum.resolveContentTypeByExtension(ext);
@@ -184,14 +174,13 @@ public class MinioFileStorageServiceImpl implements FileStorageService {
 
     private FileUploadVO persistValidatedFile(
             ObjectStorageManager storageManager,
-            String bucket,
             String dir,
             ValidatedFile validated) {
 
         String objectKey = dir + "/" + LocalDate.now().format(FileConstant.DATE_DIR_FORMATTER)
                 + "/" + UUID.randomUUID().toString().replace("-", "") + "." + validated.extension();
         try (InputStream in = validated.file().getInputStream()) {
-            storageManager.putObject(bucket, objectKey, in, validated.file().getSize(), validated.contentType());
+            storageManager.putObject(objectKey, in, validated.file().getSize(), validated.contentType());
         } catch (BusinessException e) {
             log.error("上传文件到对象存储失败，objectKey={}", objectKey, e);
             throw e;
@@ -343,37 +332,55 @@ public class MinioFileStorageServiceImpl implements FileStorageService {
     }
 
     private String buildPublicUrl(String objectKey) {
-        WebAgentProperties.Minio minio = properties.getMinio();
-        String serveBase = minio.getServeBaseUrl();
+        String serveBase = resolveServeBaseUrl();
         if (serveBase != null && !serveBase.isBlank()) {
             return stripTrailingSlash(serveBase) + FileConstant.VIEW_PATH_PREFIX + objectKey;
         }
-        String base = minio.getPublicBaseUrl();
-        if (base == null || base.isBlank()) {
-            base = stripTrailingSlash(minio.getEndpoint()) + "/" + minio.getBucket();
-        }
+        String base = resolvePublicBaseUrl();
         return stripTrailingSlash(base) + "/" + objectKey;
     }
 
     private String resolveObjectKey(String url) {
-        WebAgentProperties.Minio minio = properties.getMinio();
-        String serveBase = minio.getServeBaseUrl();
+        String serveBase = resolveServeBaseUrl();
         if (serveBase != null && !serveBase.isBlank()) {
             String servePrefix = stripTrailingSlash(serveBase) + FileConstant.VIEW_PATH_PREFIX;
             if (url.startsWith(servePrefix)) {
                 return url.substring(servePrefix.length());
             }
         }
-        String base = minio.getPublicBaseUrl();
-        if (base == null || base.isBlank()) {
-            base = stripTrailingSlash(minio.getEndpoint()) + "/" + minio.getBucket();
-        }
-        String normalizedBase = stripTrailingSlash(base) + "/";
+        String normalizedBase = stripTrailingSlash(resolvePublicBaseUrl()) + "/";
         if (!url.startsWith(normalizedBase)) {
             return null;
         }
         String key = url.substring(normalizedBase.length());
         return key.isBlank() ? null : key;
+    }
+
+    private String resolveServeBaseUrl() {
+        WebAgentProperties.Storage.Oss oss = properties.getStorage() != null ? properties.getStorage().getOss() : null;
+        if (oss != null && oss.getServeBaseUrl() != null && !oss.getServeBaseUrl().isBlank()) {
+            return oss.getServeBaseUrl().trim();
+        }
+        return properties.getMinio() != null ? properties.getMinio().getServeBaseUrl() : "";
+    }
+
+    private String resolvePublicBaseUrl() {
+        WebAgentProperties.Storage.Oss oss = properties.getStorage() != null ? properties.getStorage().getOss() : null;
+        if (oss != null && oss.getPublicBaseUrl() != null && !oss.getPublicBaseUrl().isBlank()) {
+            return oss.getPublicBaseUrl().trim();
+        }
+        WebAgentProperties.Minio minio = properties.getMinio();
+        if (minio != null && minio.getPublicBaseUrl() != null && !minio.getPublicBaseUrl().isBlank()) {
+            return minio.getPublicBaseUrl().trim();
+        }
+        String endpoint = (oss != null && oss.getEndpoint() != null && !oss.getEndpoint().isBlank())
+                ? oss.getEndpoint().trim()
+                : (minio != null ? minio.getEndpoint() : "");
+        String bucket = storageManager.defaultBucket();
+        if ((bucket == null || bucket.isBlank()) && minio != null) {
+            bucket = minio.getBucket();
+        }
+        return stripTrailingSlash(endpoint) + "/" + (bucket != null ? bucket : "");
     }
 
     private static String stripTrailingSlash(String value) {

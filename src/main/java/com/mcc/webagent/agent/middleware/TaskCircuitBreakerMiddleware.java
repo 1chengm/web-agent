@@ -20,8 +20,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 /**
- * Task 沙箱死循环硬熔断中间件：
- * 当连续 {@value #MAX_CONSECUTIVE_IDENTICAL_ERRORS} 次出现同一工具且错误指纹完全相同的失败结果时，
+ * Task 沙箱死循环硬熔断中间件（无状态，单轮状态隔离在 {@link RuntimeContext} 中，支持长驻 {@code HarnessAgent} 高并发复用）：
+ * 当同一轮次内连续 {@value #MAX_CONSECUTIVE_IDENTICAL_ERRORS} 次出现同一工具且错误指纹完全相同的失败结果时，
  * 立即中断执行流，避免 Token 与沙箱时长失控。
  *
  * @author mcc
@@ -34,9 +34,6 @@ public class TaskCircuitBreakerMiddleware implements MiddlewareBase {
     private static final int FINGERPRINT_MAX_LEN = 160;
 
     private final EventSourceEnum source;
-    private final AtomicReference<String> lastErrorFingerprint = new AtomicReference<>("");
-    private final AtomicInteger consecutiveErrorCount = new AtomicInteger(0);
-    private final Map<String, StringBuilder> errorBuffers = new ConcurrentHashMap<>(8);
 
     @Override
     public Flux<AgentEvent> onActing(
@@ -46,30 +43,44 @@ public class TaskCircuitBreakerMiddleware implements MiddlewareBase {
             Function<ActingInput, Flux<AgentEvent>> next) {
 
         AgentEventMapper mapper = ctx != null ? ctx.get(AgentEventMapper.class) : null;
-        return next.apply(input).doOnNext(event -> checkErrorCircuitBreaker(event, mapper));
+        CircuitState state = resolveState(ctx);
+        return next.apply(input).doOnNext(event -> checkErrorCircuitBreaker(event, state, mapper));
     }
 
-    private void checkErrorCircuitBreaker(AgentEvent event, AgentEventMapper mapper) {
+    private static CircuitState resolveState(RuntimeContext ctx) {
+        if (ctx == null) {
+            return new CircuitState();
+        }
+        CircuitState existing = ctx.get(CircuitState.class);
+        if (existing != null) {
+            return existing;
+        }
+        CircuitState created = new CircuitState();
+        ctx.put(CircuitState.class, created);
+        return created;
+    }
+
+    private void checkErrorCircuitBreaker(AgentEvent event, CircuitState state, AgentEventMapper mapper) {
         if (event instanceof ToolResultTextDeltaEvent trd && trd.getToolCallId() != null) {
-            errorBuffers.computeIfAbsent(trd.getToolCallId(), k -> new StringBuilder())
+            state.errorBuffers.computeIfAbsent(trd.getToolCallId(), k -> new StringBuilder())
                     .append(trd.getDelta() != null ? trd.getDelta() : "");
             return;
         }
         if (!(event instanceof ToolResultEndEvent tre) || tre.getToolCallId() == null) {
             return;
         }
-        StringBuilder buf = errorBuffers.remove(tre.getToolCallId());
+        StringBuilder buf = state.errorBuffers.remove(tre.getToolCallId());
         if (tre.getState() == ToolResultState.SUCCESS) {
-            consecutiveErrorCount.set(0);
-            lastErrorFingerprint.set("");
+            state.consecutiveErrorCount.set(0);
+            state.lastErrorFingerprint.set("");
             return;
         }
         if (tre.getState() == ToolResultState.ERROR) {
             String fingerprint = normalizeFingerprint(tre.getToolCallName(), buf != null ? buf.toString() : "");
-            String prev = lastErrorFingerprint.getAndSet(fingerprint);
+            String prev = state.lastErrorFingerprint.getAndSet(fingerprint);
             int count = fingerprint.equals(prev)
-                    ? consecutiveErrorCount.incrementAndGet()
-                    : consecutiveErrorCount.updateAndGet(c -> 1);
+                    ? state.consecutiveErrorCount.incrementAndGet()
+                    : state.consecutiveErrorCount.updateAndGet(c -> 1);
             if (count >= MAX_CONSECUTIVE_IDENTICAL_ERRORS) {
                 if (mapper != null) {
                     mapper.emitStatus(source, "检测到同类工具错误连续失败，已熔断当前任务循环");
@@ -85,5 +96,11 @@ public class TaskCircuitBreakerMiddleware implements MiddlewareBase {
             trimmed = trimmed.substring(0, FINGERPRINT_MAX_LEN);
         }
         return (toolName != null ? toolName : "tool") + ":" + trimmed;
+    }
+
+    private static final class CircuitState {
+        private final AtomicReference<String> lastErrorFingerprint = new AtomicReference<>("");
+        private final AtomicInteger consecutiveErrorCount = new AtomicInteger(0);
+        private final Map<String, StringBuilder> errorBuffers = new ConcurrentHashMap<>(8);
     }
 }

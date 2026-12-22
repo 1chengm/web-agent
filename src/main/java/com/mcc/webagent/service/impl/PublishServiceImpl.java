@@ -206,12 +206,12 @@ public class PublishServiceImpl implements PublishService {
 
         String distSha = sha256Hex(distTarGz);
         String srcSha = hasBytes(srcTarGz) ? sha256Hex(srcTarGz) : "";
-        String bucket = properties.getMinio().getBucket();
+        String bucket = storageManager.defaultBucket();
         String distKey = buildArchiveKey(userId, siteId, nextVersion, "dist", distSha);
         String srcKey = buildArchiveKey(userId, siteId, nextVersion, "src", srcSha);
 
-        boolean uploadedDist = uploadIfConfigured(bucket, distKey, distTarGz);
-        boolean uploadedSrc = hasBytes(srcTarGz) && uploadIfConfigured(bucket, srcKey, srcTarGz);
+        boolean uploadedDist = uploadIfConfigured(distKey, distTarGz);
+        boolean uploadedSrc = hasBytes(srcTarGz) && uploadIfConfigured(srcKey, srcTarGz);
 
         unpackVersionDirectories(userId, siteId, nextVersion, distTarGz, srcTarGz);
 
@@ -358,13 +358,12 @@ public class PublishServiceImpl implements PublishService {
                 SitePathUtils.publishUrl(properties.getSite(), sitePO.getUserId(), sitePO.getId()));
     }
 
-    private boolean uploadIfConfigured(String bucket, String objectKey, byte[] data) {
+    private boolean uploadIfConfigured(String objectKey, byte[] data) {
         if (!storageManager.isAvailable()) {
-            log.warn("未配置 ObjectStorageManager，跳过 MinIO 归档上传：{}", objectKey);
+            log.warn("未配置 ObjectStorageManager，跳过对象存储归档上传：{}", objectKey);
             return false;
         }
-        storageManager.ensureBucket(bucket);
-        storageManager.putBytes(bucket, objectKey, data, SiteConstant.GZIP_CONTENT_TYPE);
+        storageManager.putBytes(objectKey, data, SiteConstant.GZIP_CONTENT_TYPE);
         return true;
     }
 

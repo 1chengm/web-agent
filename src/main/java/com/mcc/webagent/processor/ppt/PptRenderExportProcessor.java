@@ -1,16 +1,12 @@
 package com.mcc.webagent.processor.ppt;
 
 import com.mcc.webagent.agent.event.PptEventEmitter;
-import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.enums.PptDeckStatusEnum;
 import com.mcc.webagent.common.enums.PptStageEnum;
-import com.mcc.webagent.common.exception.BusinessException;
-import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.manager.ObjectStorageManager;
 import com.mcc.webagent.manager.PptDeckManager;
 import com.mcc.webagent.model.dto.PptSlideDTO;
 import com.mcc.webagent.model.po.PptDeckPO;
-import com.mcc.webagent.strategy.ppt.export.PptxExportStrategy;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -29,9 +25,8 @@ import java.util.List;
 public class PptRenderExportProcessor implements PptPipelineProcessor {
 
     private final PptDeckManager pptDeckManager;
-    private final PptxExportStrategy pptxExportStrategy;
+    private final PoiPptxRenderer poiPptxRenderer;
     private final ObjectStorageManager storageManager;
-    private final WebAgentProperties properties;
 
     @Override
     public String[] type() {
@@ -65,7 +60,7 @@ public class PptRenderExportProcessor implements PptPipelineProcessor {
             pptDeckManager.updateStageCheckpoint(deck, PptStageEnum.RENDER);
         }
 
-        PptxExportStrategy.RenderResult renderResult = pptxExportStrategy.renderAndVerify(
+        PoiPptxRenderer.RenderResult renderResult = poiPptxRenderer.renderAndVerify(
                 deck.getTitle(), slides, context.getTheme(), context.getResolvedImages());
         if (!renderResult.report().isPassed()) {
             throw new IllegalStateException(
@@ -73,15 +68,13 @@ public class PptRenderExportProcessor implements PptPipelineProcessor {
         }
 
         int nextRev = PptDeckManager.nextRevision(deck);
-        String bucket = properties.getMinio().getBucket();
         String objectKey = "ppt/" + deck.getUserId() + "/" + deck.getId() + "/v" + nextRev + ".pptx";
         byte[] bytes = renderResult.pptxBytes();
-        storageManager.ensureBucket(bucket);
-        storageManager.putBytes(bucket, objectKey, bytes, PptDeckManager.PPTX_CONTENT_TYPE);
+        storageManager.putBytes(objectKey, bytes, PptDeckManager.PPTX_CONTENT_TYPE);
 
         String effectiveThemeId = context.getTheme() != null ? context.getTheme().getId() : deck.getThemeId();
         pptDeckManager.commitRenderedArtifactAndDeck(
-                deck, slides, effectiveThemeId, bucket, objectKey, bytes, nextRev);
+                deck, slides, effectiveThemeId, storageManager.defaultBucket(), objectKey, bytes, nextRev);
 
         PptEventEmitter.emitReadyFrame(context.getEventMapper(), deck, slides.size());
         return PptStageOutcome.continued();

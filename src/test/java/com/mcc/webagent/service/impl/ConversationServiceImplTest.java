@@ -97,6 +97,7 @@ class ConversationServiceImplTest {
         artifactMapper = Mockito.mock(ArtifactMapper.class);
         pptDeckMapper = Mockito.mock(PptDeckMapper.class);
         storageManager = Mockito.mock(ObjectStorageManager.class);
+        when(storageManager.defaultBucket()).thenReturn("web-agent");
         siteService = Mockito.mock(SiteService.class);
         agentStateManager = Mockito.mock(AgentStateManager.class);
         WebAgentProperties props = new WebAgentProperties();

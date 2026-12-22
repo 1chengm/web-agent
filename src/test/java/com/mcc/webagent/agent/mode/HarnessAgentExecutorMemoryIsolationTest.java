@@ -4,16 +4,13 @@ import com.mcc.webagent.agent.context.TurnExecutionContext;
 import com.mcc.webagent.agent.memory.SharedUserMemoryStore;
 import com.mcc.webagent.agent.model.ModelFactory;
 import com.mcc.webagent.agent.tool.ChannelTaskInspectTool;
+import com.mcc.webagent.agent.tool.WebFetchAgentTool;
 import com.mcc.webagent.common.constant.AgentPromptConstant;
 import com.mcc.webagent.common.enums.AgentModeEnum;
 import com.mcc.webagent.common.enums.ChannelChatScopeEnum;
 import com.mcc.webagent.common.enums.ChannelTypeEnum;
 import com.mcc.webagent.common.enums.ModelSlotEnum;
 import com.mcc.webagent.config.WebAgentProperties;
-import com.mcc.webagent.strategy.chat.ChatSceneExecutor;
-import com.mcc.webagent.strategy.chat.ImDmChatSceneStrategy;
-import com.mcc.webagent.strategy.chat.ImGroupChatSceneStrategy;
-import com.mcc.webagent.strategy.chat.WebChatSceneStrategy;
 import io.agentscope.core.model.Model;
 import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.harness.agent.DistributedStore;
@@ -22,8 +19,6 @@ import io.agentscope.harness.agent.filesystem.remote.store.BaseStore;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
-
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -104,7 +99,7 @@ class HarnessAgentExecutorMemoryIsolationTest {
         when(distributedStore.baseStore()).thenReturn(baseStore);
 
         HarnessAgentExecutor executor = new HarnessAgentExecutor(
-                props, modelFactory, distributedStore, new SharedUserMemoryStore(baseStore), null);
+                props, modelFactory, distributedStore, new SharedUserMemoryStore(baseStore), null, new WebFetchAgentTool());
 
         HarnessRunSpec chatSpec = HarnessRunSpec.simple(
                 AgentModeEnum.CHAT,
@@ -122,11 +117,7 @@ class HarnessAgentExecutorMemoryIsolationTest {
     void shouldSwitchToGroupSystemPromptWithoutMemoryToolsInChatModeHandler() {
         HarnessAgentExecutor executor = Mockito.mock(HarnessAgentExecutor.class);
         ChannelTaskInspectTool inspectTool = Mockito.mock(ChannelTaskInspectTool.class);
-        ChatSceneExecutor sceneExecutor = new ChatSceneExecutor(List.of(
-                new ImGroupChatSceneStrategy(inspectTool),
-                new ImDmChatSceneStrategy(inspectTool),
-                new WebChatSceneStrategy()));
-        ChatModeHandler handler = new ChatModeHandler(executor, sceneExecutor);
+        ChatModeHandler handler = new ChatModeHandler(executor, inspectTool);
 
         TurnExecutionContext groupCtx = TurnExecutionContext.builder()
                 .userId(900L)
@@ -148,6 +139,8 @@ class HarnessAgentExecutorMemoryIsolationTest {
         ArgumentCaptor<HarnessRunSpec> specCaptor = ArgumentCaptor.forClass(HarnessRunSpec.class);
         verify(executor).execute(eq(groupCtx), specCaptor.capture(), any());
         assertEquals(AgentPromptConstant.CHAT_GROUP_SYSTEM_PROMPT, specCaptor.getValue().systemPrompt());
+        assertEquals(ChatModeHandler.PROFILE_IM_GROUP, specCaptor.getValue().profileKey());
+        assertTrue(specCaptor.getValue().disableLongTermMemory());
         assertFalse(specCaptor.getValue().systemPrompt().contains("memory_save"));
         assertFalse(specCaptor.getValue().systemPrompt().contains("memory_search"));
         assertEquals("[发言人: 张三] 帮我总结一下", specCaptor.getValue().effectiveUserInput());

@@ -50,6 +50,7 @@ class ArtifactServiceImplTest {
         fileStorageService = Mockito.mock(FileStorageService.class);
         pptService = Mockito.mock(PptService.class);
         storageManager = Mockito.mock(ObjectStorageManager.class);
+        when(storageManager.defaultBucket()).thenReturn("web-agent");
         ArtifactManager artifactManager = new ArtifactManager(artifactMapper, storageManager, new WebAgentProperties());
         service = new ArtifactServiceImpl(
                 artifactManager, conversationMapper, fileStorageService, pptService);

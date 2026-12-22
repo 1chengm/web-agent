@@ -106,7 +106,6 @@ public class PptImageResolveProcessor implements PptPipelineProcessor {
 
         Map<String, PptImageStrategy.ImageAsset> resolved = new ConcurrentHashMap<>();
         List<ImageTask> tasks = new ArrayList<>();
-        String bucket = properties.getMinio().getBucket();
 
         for (PptSlideDTO slide : slides) {
             if (slide == null || slide.getBlocks() == null) {
@@ -121,7 +120,7 @@ public class PptImageResolveProcessor implements PptPipelineProcessor {
                 String cacheKey = slide.getPageIndex() + ":" + block.getId();
                 if (block.getImageUrl() != null && !block.getImageUrl().isBlank()) {
                     Optional<PptImageStrategy.ImageAsset> cached =
-                            loadCachedMinioImage(storageManager, bucket, block.getImageUrl(), block.getImageCaption());
+                            loadCachedMinioImage(storageManager, block.getImageUrl(), block.getImageCaption());
                     if (cached.isPresent()) {
                         resolved.put(cacheKey, cached.get());
                         continue;
@@ -183,7 +182,7 @@ public class PptImageResolveProcessor implements PptPipelineProcessor {
                                 return;
                             }
                             boolean ok = resolveAndStoreSingleImage(
-                                    context, deck, slides, theme, storageManager, bucket,
+                                    context, deck, slides, theme, storageManager,
                                     resolved, anyImagePersisted, slideCheckpointLock, checkpointIntermediate,
                                     totalPages, task);
                             if (!ok && !context.isStopRequested()) {
@@ -254,7 +253,7 @@ public class PptImageResolveProcessor implements PptPipelineProcessor {
                         continue;
                     }
                     boolean recovered = resolveAndStoreSingleImage(
-                            context, deck, slides, theme, storageManager, bucket,
+                            context, deck, slides, theme, storageManager,
                             resolved, anyImagePersisted, slideCheckpointLock, checkpointIntermediate,
                             totalPages, retryTask);
                     if (!recovered) {
@@ -315,7 +314,6 @@ public class PptImageResolveProcessor implements PptPipelineProcessor {
             List<PptSlideDTO> slides,
             PptThemeDTO theme,
             ObjectStorageManager storageManager,
-            String bucket,
             Map<String, PptImageStrategy.ImageAsset> resolved,
             AtomicBoolean anyImagePersisted,
             ReentrantLock slideCheckpointLock,
@@ -338,8 +336,7 @@ public class PptImageResolveProcessor implements PptPipelineProcessor {
                     + "/images/p" + task.slide().getPageIndex() + "-" + safeBlockId
                     + "-" + System.currentTimeMillis() + "." + ext;
             try {
-                storageManager.ensureBucket(bucket);
-                storageManager.putBytes(bucket, objKey, asset.bytes(),
+                storageManager.putBytes(objKey, asset.bytes(),
                         asset.contentType() != null ? asset.contentType() : "image/png");
                 slideCheckpointLock.lock();
                 try {
@@ -386,7 +383,7 @@ public class PptImageResolveProcessor implements PptPipelineProcessor {
     }
 
     private Optional<PptImageStrategy.ImageAsset> loadCachedMinioImage(
-            ObjectStorageManager storageManager, String bucket, String imageUrl, String caption) {
+            ObjectStorageManager storageManager, String imageUrl, String caption) {
         if (!storageManager.isAvailable() || imageUrl == null || !imageUrl.startsWith("/api/files/view/")) {
             return Optional.empty();
         }
@@ -398,7 +395,7 @@ public class PptImageResolveProcessor implements PptPipelineProcessor {
         if (objectKey.isBlank() || objectKey.contains("..")) {
             return Optional.empty();
         }
-        try (InputStream in = storageManager.getObject(bucket, objectKey)) {
+        try (InputStream in = storageManager.getObject(objectKey)) {
             if (in == null) {
                 return Optional.empty();
             }

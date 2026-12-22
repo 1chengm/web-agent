@@ -43,7 +43,6 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -53,8 +52,8 @@ import java.util.function.Consumer;
 
 /**
  * 基于组合模式的 AgentScope {@link HarnessAgent} 统一运行执行器：
- * 集中托管各模式缓存实例、公共 {@link HarnessAgent.Builder} 基座、
- * 跨模式共享用户长期记忆（{@link SharedUserMemoryStore}）、轮次中间件、流式执行、协作式中断以及容器停机销毁。
+ * 集中托管全部模式（{@code chat} / {@code ppt} / {@code task}）的实例缓存、公共 {@link HarnessAgent.Builder} 基座、
+ * 跨模式共享用户长期记忆（{@link SharedUserMemoryStore}）、流式执行、协作式中断以及停机销毁。
  *
  * @author mcc
  * @since 2026-11-29
@@ -72,6 +71,7 @@ public class HarnessAgentExecutor {
     private final DistributedStore distributedStore;
     private final SharedUserMemoryStore sharedUserMemoryStore;
     private final ArtifactManager artifactManager;
+    private final WebFetchAgentTool webFetchAgentTool;
 
     private final Map<AgentCacheKey, HarnessAgent> cachedAgents = new ConcurrentHashMap<>(8);
 
@@ -86,20 +86,18 @@ public class HarnessAgentExecutor {
     }
 
     /**
-     * 使用缓存的 {@link HarnessAgent} 实例执行单轮流式推理。
+     * 统一执行入口：按 {@code (mode, profileKey)} 复用缓存的 {@link HarnessAgent} 实例执行单轮流式推理。
      */
     public void execute(
             TurnExecutionContext ctx,
             HarnessRunSpec spec,
             Consumer<TurnExecutionHandle> onHandleReady) {
-        AgentCacheKey cacheKey = AgentCacheKey.from(spec);
-        HarnessAgent agent = cachedAgents.computeIfAbsent(cacheKey, key -> buildAgent(spec));
+        HarnessAgent agent = cachedAgents.computeIfAbsent(AgentCacheKey.from(spec), key -> buildAgent(spec));
         executeWithAgent(agent, ctx, spec, onHandleReady);
     }
 
     /**
-     * 对任意 {@link HarnessAgent}（缓存实例或单轮短生命周期实例）执行统一流式推理、上下文注入与协作中断，
-     * 直接复用 {@link HarnessRunSpec}，零重复 Param 包装类。
+     * 对指定 {@link HarnessAgent} 执行统一流式推理、上下文注入与协作中断。
      */
     public void executeWithAgent(
             HarnessAgent agent,
@@ -182,40 +180,7 @@ public class HarnessAgentExecutor {
     }
 
     /**
-     * 构造统一配置的 {@link HarnessAgent.Builder} 基座（默认开启长期记忆、Flush 与上下文压缩）。
-     */
-    public HarnessAgent.Builder createBaseBuilder(HarnessRunSpec spec, Path workspaceDir) {
-        String agentId = spec.agentId();
-        return HarnessAgent.builder()
-                .agentId(agentId)
-                .name(agentId)
-                .workspace(workspaceDir)
-                .model(modelFactory.resolve(spec.primaryModelSlot()).getModel())
-                .sysPrompt(spec.systemPrompt())
-                .distributedStore(distributedStore)
-                .maxIters(spec.maxIters())
-                .checkRunning(false)
-                .disableWebTools()
-                .disableSubagents()
-                .disableDynamicSubagents()
-                .disableDefaultWorkspaceSkills()
-                .permissionContext(PermissionContextState.builder()
-                        .mode(PermissionMode.BYPASS)
-                        .build())
-                .toolExecutionConfig(ExecutionConfig.builder()
-                        .timeout(Duration.ofSeconds(properties.getSandbox().getToolTimeoutSeconds()))
-                        .build())
-                .memory(MemoryConfig.builder()
-                        .model(modelFactory.resolve(ModelSlotEnum.MEMORY).getModel())
-                        .flushTrigger(MemoryConfig.FlushTrigger.always())
-                        .build())
-                .middleware(new TurnOptionsMiddleware())
-                .middleware(new ToolArgsCaptureMiddleware(EventSourceEnum.MAIN));
-    }
-
-
-    /**
-     * 按隔离键 {@code agentUserKey} 同时驱逐指定模式各记忆策略缓存位中的状态缓存。
+     * 按隔离键 {@code agentUserKey} 同时驱逐指定模式各缓存位中的状态缓存。
      */
     public void evictStateCache(AgentModeEnum mode, String agentUserKey, String sessionId) {
         if (mode == null
@@ -245,15 +210,74 @@ public class HarnessAgentExecutor {
                 rc -> List.of("agents", agentId, "users", resolveUserSegment(rc), "memory")));
     }
 
-    private static String resolveUserSegment(RuntimeContext rc) {
-        String uid = rc != null ? rc.getUserId() : null;
-        return (uid != null && !uid.isBlank()) ? uid.trim() : "anonymous";
+    HarnessAgent buildAgent(HarnessRunSpec spec) {
+        Path workspaceDir = resolveWorkspaceDir(spec.agentId());
+        HarnessAgent.Builder builder = createBaseBuilder(spec, workspaceDir, !spec.disableLongTermMemory());
+
+        if (spec.builderCustomizer() != null) {
+            spec.builderCustomizer().accept(builder);
+            Toolkit customToolkit = spec.toolkitSupplier() != null ? spec.toolkitSupplier().get() : null;
+            if (customToolkit != null) {
+                builder.toolkit(customToolkit);
+            }
+            return builder.build();
+        }
+
+        builder.disableFilesystemTools()
+                .disableShellTool()
+                .disableDynamicSkills()
+                .filesystem(new RemoteFilesystemSpec(sharedUserMemoryStore).isolationScope(IsolationScope.USER));
+
+        Toolkit toolkit = spec.toolkitSupplier() != null ? spec.toolkitSupplier().get() : null;
+        if (toolkit == null) {
+            toolkit = new Toolkit();
+        }
+        if (webFetchAgentTool != null) {
+            toolkit.registerAgentTool(webFetchAgentTool);
+        }
+        builder.toolkit(toolkit);
+        return builder.build();
     }
 
-    /**
-     * 解析并确保指定模式的固定工作目录存在（供框架原生 Skill 缓存投影与工作区上下文共享复用，免每轮建删临时目录）。
-     */
-    public Path resolveWorkspaceDir(String agentId) {
+    private HarnessAgent.Builder createBaseBuilder(
+            HarnessRunSpec spec, Path workspaceDir, boolean enableLongTermMemory) {
+        String agentId = spec.agentId();
+        HarnessAgent.Builder builder = HarnessAgent.builder()
+                .agentId(agentId)
+                .name(agentId)
+                .workspace(workspaceDir)
+                .model(modelFactory.resolve(spec.primaryModelSlot()).getModel())
+                .sysPrompt(spec.systemPrompt())
+                .distributedStore(distributedStore)
+                .maxIters(spec.maxIters())
+                .checkRunning(false)
+                .disableWebTools()
+                .disableSubagents()
+                .disableDynamicSubagents()
+                .disableDefaultWorkspaceSkills()
+                .permissionContext(PermissionContextState.builder()
+                        .mode(PermissionMode.BYPASS)
+                        .build())
+                .toolExecutionConfig(ExecutionConfig.builder()
+                        .timeout(Duration.ofSeconds(properties.getSandbox().getToolTimeoutSeconds()))
+                        .build())
+                .middleware(new TurnOptionsMiddleware())
+                .middleware(new ToolArgsCaptureMiddleware(EventSourceEnum.MAIN));
+        if (enableLongTermMemory) {
+            builder.memory(MemoryConfig.builder()
+                    .model(modelFactory.resolve(ModelSlotEnum.MEMORY).getModel())
+                    .flushTrigger(MemoryConfig.FlushTrigger.always())
+                    .build());
+        } else {
+            builder.disableMemoryHooks()
+                    .disableMemoryTools()
+                    .disableWorkspaceContext()
+                    .disableTranscript();
+        }
+        return builder;
+    }
+
+    private static Path resolveWorkspaceDir(String agentId) {
         Path workspaceDir = Path.of(System.getProperty("java.io.tmpdir"), WORKSPACE_ROOT_DIR, agentId);
         try {
             Files.createDirectories(workspaceDir);
@@ -263,22 +287,9 @@ public class HarnessAgentExecutor {
         }
     }
 
-    HarnessAgent buildAgent(HarnessRunSpec spec) {
-        Path workspaceDir = resolveWorkspaceDir(spec.agentId());
-
-        HarnessAgent.Builder builder = createBaseBuilder(spec, workspaceDir)
-                .disableFilesystemTools()
-                .disableShellTool()
-                .disableDynamicSkills()
-                .filesystem(new RemoteFilesystemSpec(sharedUserMemoryStore).isolationScope(IsolationScope.USER));
-
-        Toolkit toolkit = spec.toolkitSupplier() != null ? spec.toolkitSupplier().get() : null;
-        if (toolkit == null) {
-            toolkit = new Toolkit();
-        }
-        toolkit.registerAgentTool(new WebFetchAgentTool());
-        builder.toolkit(toolkit);
-        return builder.build();
+    private static String resolveUserSegment(RuntimeContext rc) {
+        String uid = rc != null ? rc.getUserId() : null;
+        return (uid != null && !uid.isBlank()) ? uid.trim() : "anonymous";
     }
 
     /**

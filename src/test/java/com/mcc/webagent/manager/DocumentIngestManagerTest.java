@@ -35,6 +35,7 @@ class DocumentIngestManagerTest {
     void setUp() {
         artifactMapper = Mockito.mock(ArtifactMapper.class);
         storageManager = Mockito.mock(ObjectStorageManager.class);
+        when(storageManager.defaultBucket()).thenReturn("web-agent");
         WebAgentProperties props = new WebAgentProperties();
         ArtifactManager artifactManager = new ArtifactManager(artifactMapper, storageManager, props);
         pptDeckManager = new PptDeckManager(

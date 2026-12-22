@@ -532,7 +532,7 @@ public class ConversationServiceImpl implements ConversationService {
         if (hasReadyBinary) {
             String bucket = (srcArtifact.getBucket() != null && !srcArtifact.getBucket().isBlank())
                     ? srcArtifact.getBucket()
-                    : (properties != null ? properties.getMinio().getBucket() : "web-agent");
+                    : storageManager.defaultBucket();
             String dstKey = "ppt/" + userId + "/" + copiedDeck.getId() + "/v1.pptx";
             long sizeBytes = srcArtifact.getSizeBytes() != null ? srcArtifact.getSizeBytes() : -1L;
             String contentType = srcArtifact.getContentType() != null

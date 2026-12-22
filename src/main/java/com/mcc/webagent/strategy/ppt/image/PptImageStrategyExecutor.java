@@ -12,10 +12,10 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * PPT 配图策略分发器（三要素之 Executor）：
+ * PPT 配图策略分发器：
  * 启动期将全部 {@link PptImageStrategy} 按 {@code code} 编译为不可变 {@link Map}（重复/空 {@code code} 立即 Fail-Fast），
- * 运行期按配置（{@code webagent.ppt.image.enabled} / {@code provider}）或显式 {@code code} 执行 O(1) 路由，
- * 不耦合任何具体策略实现类。
+ * 运行期按配置（{@code webagent.ppt.image.enabled} / {@code provider}）或显式 {@code code} 执行 O(1) 路由；
+ * 关闭开关或指定 {@code placeholder} 时直接返回 {@link Optional#empty()} 由渲染层绘制原生矢量占位卡片。
  *
  * @author web-agent
  * @since 2026-12-02
@@ -23,8 +23,9 @@ import java.util.Optional;
 @Component
 public class PptImageStrategyExecutor {
 
+    public static final String PLACEHOLDER_PROVIDER_CODE = "placeholder";
+
     private static final String DEFAULT_PROVIDER_CODE = "qwen";
-    private static final String PLACEHOLDER_PROVIDER_CODE = "placeholder";
 
     private final Map<String, PptImageStrategy> strategyMap;
     private final WebAgentProperties properties;
@@ -55,7 +56,7 @@ public class PptImageStrategyExecutor {
     }
 
     /**
-     * 按配置路由配图策略：当 {@code enabled = false} 时自动走 {@code placeholder}（或返回空），
+     * 按配置路由配图策略：当 {@code enabled = false} 或 {@code provider = placeholder} 时直接返回空（矢量占位），
      * 否则按 {@code webagent.ppt.image.provider}（默认 {@code qwen}）执行 O(1) 分发。
      */
     public Optional<PptImageStrategy.ImageAsset> resolve(
@@ -65,10 +66,7 @@ public class PptImageStrategyExecutor {
             double heightPt) {
         WebAgentProperties.Ppt.Image cfg = properties != null ? properties.getPpt().getImage() : null;
         if (cfg == null || !cfg.isEnabled()) {
-            PptImageStrategy placeholder = strategyMap.get(PLACEHOLDER_PROVIDER_CODE);
-            return placeholder != null
-                    ? placeholder.generate(ctx, theme, widthPt, heightPt)
-                    : Optional.empty();
+            return Optional.empty();
         }
         String configuredCode = normalizeCode(cfg.getProvider());
         String effectiveCode = configuredCode.isEmpty() ? DEFAULT_PROVIDER_CODE : configuredCode;
@@ -76,7 +74,7 @@ public class PptImageStrategyExecutor {
     }
 
     /**
-     * 按显式策略编码 O(1) 分发执行；编码不存在时抛出 {@link IllegalArgumentException}。
+     * 按显式策略编码 O(1) 分发执行；{@code placeholder} 直接返回空，未知编码抛出 {@link IllegalArgumentException}。
      */
     public Optional<PptImageStrategy.ImageAsset> execute(
             String code,
@@ -85,6 +83,9 @@ public class PptImageStrategyExecutor {
             double widthPt,
             double heightPt) {
         String normalized = normalizeCode(code);
+        if (PLACEHOLDER_PROVIDER_CODE.equals(normalized)) {
+            return Optional.empty();
+        }
         PptImageStrategy strategy = strategyMap.get(normalized);
         if (strategy == null) {
             throw new IllegalArgumentException("未知 PPT 配图策略: " + code);

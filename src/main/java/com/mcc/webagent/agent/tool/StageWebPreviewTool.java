@@ -15,7 +15,9 @@ import com.mcc.webagent.service.PublishService;
 import com.mcc.webagent.service.SiteService;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.message.ToolResultBlock;
+import io.agentscope.core.tool.AgentTool;
 import io.agentscope.core.tool.ToolCallParam;
+import io.agentscope.harness.agent.filesystem.AbstractFilesystem;
 import io.agentscope.harness.agent.filesystem.model.ExecuteResponse;
 import io.agentscope.harness.agent.filesystem.model.FileDownloadResponse;
 import io.agentscope.harness.agent.filesystem.sandbox.AbstractSandboxFilesystem;
@@ -38,7 +40,7 @@ import java.util.Map;
  */
 @Component
 @RequiredArgsConstructor
-public class StageWebPreviewTool implements TaskAgentTool {
+public class StageWebPreviewTool implements AgentTool {
 
     public static final String TOOL_NAME = "stage_web_preview";
     private static final int PACK_TIMEOUT_SECONDS = 60;
@@ -78,8 +80,8 @@ public class StageWebPreviewTool implements TaskAgentTool {
 
             RuntimeContext rc = param != null ? param.getRuntimeContext() : null;
             TurnExecutionContext turnCtx = rc != null ? rc.get(TurnExecutionContext.class) : null;
-            AbstractSandboxFilesystem fs = rc != null ? rc.get(AbstractSandboxFilesystem.class) : null;
-            if (turnCtx == null || fs == null) {
+            AbstractFilesystem rawFs = rc != null ? rc.get(AbstractFilesystem.class) : null;
+            if (turnCtx == null || !(rawFs instanceof AbstractSandboxFilesystem fs)) {
                 return ToolResultBlock.error("沙箱执行上下文未就绪");
             }
 
@@ -109,6 +111,11 @@ public class StageWebPreviewTool implements TaskAgentTool {
             }
 
             List<FileDownloadResponse> downloads = fs.downloadFiles(rc, List.of("/tmp/dist.tar.gz", "/tmp/src.tar.gz"));
+            try {
+                fs.execute(rc, "rm -f /tmp/dist.tar.gz /tmp/src.tar.gz", 15);
+            } catch (Exception ignored) {
+                // 临时归档清理失败不影响主流程
+            }
             if (downloads == null || downloads.size() < 2
                     || !downloads.get(0).isSuccess() || downloads.get(0).content() == null) {
                 return ToolResultBlock.error("从沙箱下载 dist.tar.gz 失败");

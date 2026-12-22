@@ -73,6 +73,16 @@ webagent:
     bucket: ${MINIO_BUCKET:web-agent}
     public-base-url: ${MINIO_PUBLIC_BASE_URL:}
     serve-base-url: ${MINIO_SERVE_BASE_URL:}
+  storage:
+    provider: ${WEBAGENT_STORAGE_PROVIDER:minio}    # minio / oss
+    oss:
+      endpoint: ${WEBAGENT_OSS_ENDPOINT:}
+      access-key-id: ${WEBAGENT_OSS_ACCESS_KEY_ID:}
+      access-key-secret: ${WEBAGENT_OSS_ACCESS_KEY_SECRET:}
+      bucket: ${WEBAGENT_OSS_BUCKET:}
+      snapshot-prefix: ${WEBAGENT_OSS_SNAPSHOT_PREFIX:sandbox-snapshots/}
+      public-base-url: ${WEBAGENT_OSS_PUBLIC_BASE_URL:}
+      serve-base-url: ${WEBAGENT_OSS_SERVE_BASE_URL:}
   jwt:
     secret: ${JWT_SECRET:}
     ttl-seconds: ${JWT_TTL_SECONDS:604800}

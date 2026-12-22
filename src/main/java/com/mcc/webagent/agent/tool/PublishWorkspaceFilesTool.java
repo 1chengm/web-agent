@@ -12,7 +12,9 @@ import com.mcc.webagent.model.param.SaveWorkspaceFileParam;
 import com.mcc.webagent.model.vo.WorkspaceFileArtifactVO;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.message.ToolResultBlock;
+import io.agentscope.core.tool.AgentTool;
 import io.agentscope.core.tool.ToolCallParam;
+import io.agentscope.harness.agent.filesystem.AbstractFilesystem;
 import io.agentscope.harness.agent.filesystem.model.ExecuteResponse;
 import io.agentscope.harness.agent.filesystem.model.FileDownloadResponse;
 import io.agentscope.harness.agent.filesystem.sandbox.AbstractSandboxFilesystem;
@@ -39,7 +41,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 @Component
 @RequiredArgsConstructor
-public class PublishWorkspaceFilesTool implements TaskAgentTool {
+public class PublishWorkspaceFilesTool implements AgentTool {
 
     public static final String TOOL_NAME = "publish_workspace_files";
 
@@ -88,8 +90,8 @@ public class PublishWorkspaceFilesTool implements TaskAgentTool {
         return Mono.fromCallable(() -> {
             RuntimeContext rc = param != null ? param.getRuntimeContext() : null;
             TurnExecutionContext turnCtx = rc != null ? rc.get(TurnExecutionContext.class) : null;
-            AbstractSandboxFilesystem fs = rc != null ? rc.get(AbstractSandboxFilesystem.class) : null;
-            if (turnCtx == null || fs == null) {
+            AbstractFilesystem rawFs = rc != null ? rc.get(AbstractFilesystem.class) : null;
+            if (turnCtx == null || !(rawFs instanceof AbstractSandboxFilesystem fs)) {
                 return ToolResultBlock.error("沙箱执行上下文未就绪");
             }
 

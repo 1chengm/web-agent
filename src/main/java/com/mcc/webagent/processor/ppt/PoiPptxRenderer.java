@@ -1,4 +1,4 @@
-package com.mcc.webagent.strategy.ppt.export;
+package com.mcc.webagent.processor.ppt;
 
 import com.mcc.webagent.common.util.PptLayoutUtils;
 import com.mcc.webagent.model.dto.PptBlockDTO;
@@ -39,7 +39,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * 纯 Java Apache POI 5.4.1 原生 PPTX 渲染导出骨架（零网络依赖）：
+ * 纯 Java Apache POI 5.4.1 原生 PPTX 渲染器（零网络依赖）：
  * 负责整页底色、顶部色带、页眉标题/页码、布局求解与回读质检；
  * 所有具体内容块渲染统一委托 {@link PptBlockRenderExecutor} 按块类型 O(1) 分发。
  *
@@ -48,14 +48,28 @@ import java.util.Map;
  */
 @Component
 @RequiredArgsConstructor
-public class PoiPptxExportStrategy implements PptxExportStrategy {
+public class PoiPptxRenderer {
+
+    /**
+     * 渲染与回读结果包装。
+     */
+    public record RenderResult(byte[] pptxBytes, PptExportReportDTO report) {
+    }
 
     private static final int PAGE_WIDTH_PT = (int) PptLayoutUtils.SLIDE_WIDTH_PT;
     private static final int PAGE_HEIGHT_PT = (int) PptLayoutUtils.SLIDE_HEIGHT_PT;
 
     private final PptBlockRenderExecutor blockRenderExecutor;
 
-    @Override
+    /**
+     * 将结构化幻灯片列表渲染为原生 {@code .pptx} 字节流并执行回读校验。
+     *
+     * @param deckTitle         演示文稿标题
+     * @param slides            幻灯片结构列表
+     * @param theme             主题配色配置
+     * @param preResolvedImages 预先并发生成并缓存的配图资产表（key 为 {@code pageIndex:blockId}）
+     * @return 渲染结果（含字节流与导出质检报告）
+     */
     public RenderResult renderAndVerify(
             String deckTitle,
             List<PptSlideDTO> slides,

@@ -9,7 +9,9 @@ import com.mcc.webagent.model.dto.SiteDTO;
 import com.mcc.webagent.service.SiteService;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.message.ToolResultBlock;
+import io.agentscope.core.tool.AgentTool;
 import io.agentscope.core.tool.ToolCallParam;
+import io.agentscope.harness.agent.filesystem.AbstractFilesystem;
 import io.agentscope.harness.agent.filesystem.sandbox.AbstractSandboxFilesystem;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -28,7 +30,7 @@ import java.util.Map;
  */
 @Component
 @RequiredArgsConstructor
-public class InitWebAppTool implements TaskAgentTool {
+public class InitWebAppTool implements AgentTool {
 
     public static final String TOOL_NAME = "init_web_app";
 
@@ -65,8 +67,8 @@ public class InitWebAppTool implements TaskAgentTool {
 
             RuntimeContext rc = param != null ? param.getRuntimeContext() : null;
             TurnExecutionContext turnCtx = rc != null ? rc.get(TurnExecutionContext.class) : null;
-            AbstractSandboxFilesystem fs = rc != null ? rc.get(AbstractSandboxFilesystem.class) : null;
-            if (turnCtx == null || fs == null) {
+            AbstractFilesystem rawFs = rc != null ? rc.get(AbstractFilesystem.class) : null;
+            if (turnCtx == null || !(rawFs instanceof AbstractSandboxFilesystem fs)) {
                 return ToolResultBlock.error("沙箱执行上下文未就绪");
             }
             turnCtx.eventMapper().emitStatus(EventSourceEnum.MAIN, "正在初始化 Vue 3 网页应用工程与离线依赖…");

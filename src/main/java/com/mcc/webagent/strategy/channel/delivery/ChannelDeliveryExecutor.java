@@ -7,7 +7,6 @@ import com.mcc.webagent.common.enums.TurnStatusEnum;
 import com.mcc.webagent.manager.ChannelTaskManager;
 import com.mcc.webagent.model.param.ChannelTaskUpdateParam;
 import com.mcc.webagent.strategy.channel.ChannelAdapterExecutor;
-import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.util.EnumMap;
@@ -15,21 +14,35 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * IM 轮次终态交付策略执行器：统一兜底处理 {@code ERROR} / {@code STOPPED} 异常终态，
- * 正常完成时按 {@link AgentModeEnum} 路由至对应的 {@link ChannelDeliveryStrategy}。
+ * IM 轮次终态交付策略执行器：构造期编译不可变策略索引，统一兜底处理 {@code ERROR} / {@code STOPPED} 异常终态，
+ * 正常完成时按 {@link AgentModeEnum} O(1) 路由至对应的 {@link ChannelDeliveryStrategy}。
  *
  * @author web-agent
  * @since 2026-12-06
  */
 @Component
-@RequiredArgsConstructor
 public class ChannelDeliveryExecutor {
 
-    private final List<ChannelDeliveryStrategy> strategyList;
+    private final Map<AgentModeEnum, ChannelDeliveryStrategy> strategies;
     private final ChannelTaskManager channelTaskManager;
     private final ChannelAdapterExecutor adapterExecutor;
 
-    private volatile Map<AgentModeEnum, ChannelDeliveryStrategy> strategyIndex;
+    public ChannelDeliveryExecutor(
+            List<ChannelDeliveryStrategy> strategyList,
+            ChannelTaskManager channelTaskManager,
+            ChannelAdapterExecutor adapterExecutor) {
+        Map<AgentModeEnum, ChannelDeliveryStrategy> map = new EnumMap<>(AgentModeEnum.class);
+        if (strategyList != null) {
+            for (ChannelDeliveryStrategy strategy : strategyList) {
+                if (strategy != null && strategy.mode() != null) {
+                    map.put(strategy.mode(), strategy);
+                }
+            }
+        }
+        this.strategies = Map.copyOf(map);
+        this.channelTaskManager = channelTaskManager;
+        this.adapterExecutor = adapterExecutor;
+    }
 
     public void deliver(ChannelDeliveryContext ctx) {
         if (ctx == null || ctx.getResult() == null) {
@@ -57,28 +70,9 @@ public class ChannelDeliveryExecutor {
         }
 
         AgentModeEnum mode = ctx.getResult().mode() != null ? ctx.getResult().mode() : AgentModeEnum.CHAT;
-        Map<AgentModeEnum, ChannelDeliveryStrategy> index = getStrategyIndex();
-        ChannelDeliveryStrategy strategy = index.getOrDefault(mode, index.get(AgentModeEnum.CHAT));
+        ChannelDeliveryStrategy strategy = strategies.getOrDefault(mode, strategies.get(AgentModeEnum.CHAT));
         if (strategy != null) {
             strategy.deliver(ctx);
         }
-    }
-
-    private Map<AgentModeEnum, ChannelDeliveryStrategy> getStrategyIndex() {
-        Map<AgentModeEnum, ChannelDeliveryStrategy> current = this.strategyIndex;
-        if (current != null) {
-            return current;
-        }
-        Map<AgentModeEnum, ChannelDeliveryStrategy> map = new EnumMap<>(AgentModeEnum.class);
-        if (strategyList != null) {
-            for (ChannelDeliveryStrategy strategy : strategyList) {
-                if (strategy != null && strategy.mode() != null) {
-                    map.put(strategy.mode(), strategy);
-                }
-            }
-        }
-        Map<AgentModeEnum, ChannelDeliveryStrategy> immutable = Map.copyOf(map);
-        this.strategyIndex = immutable;
-        return immutable;
     }
 }
