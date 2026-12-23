@@ -6,6 +6,7 @@ import type {
   CreateConversationRequest,
   ForkConversationRequest,
   PagedResult,
+  PromoteConversationRequest,
   WorkspaceFileArtifact,
 } from '@/types/conversation';
 import type { ChatMessage } from '@/types/message';
@@ -238,6 +239,17 @@ export async function forkConversation(
   const raw = await apiRequest<unknown>(`/api/chat/conversations/${id}/fork`, {
     method: 'POST',
     body: options ?? {},
+  });
+  return normalizeConversation(raw);
+}
+
+export async function promoteConversation(
+  id: number,
+  options: PromoteConversationRequest,
+): Promise<Conversation> {
+  const raw = await apiRequest<unknown>(`/api/chat/conversations/${id}/promote`, {
+    method: 'POST',
+    body: options,
   });
   return normalizeConversation(raw);
 }

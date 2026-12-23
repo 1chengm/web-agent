@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   AlertCircle,
   ArrowUp,
@@ -57,6 +57,7 @@ const skillsTriggerRef = ref<HTMLButtonElement | null>(null);
 const skillsPopoverRef = ref<HTMLElement | null>(null);
 const skillsPopoverOpen = ref(false);
 const skillsFallbackStyle = ref<Record<string, string>>({});
+let skillsHoverCloseTimer: ReturnType<typeof setTimeout> | null = null;
 
 const supportsNativePopover =
   typeof HTMLElement !== 'undefined' &&
@@ -74,7 +75,7 @@ function computeSkillsFallbackCoords(): Record<string, string> {
   const trigger = skillsTriggerRef.value;
   if (!trigger || typeof window === 'undefined') return {};
   const rect = trigger.getBoundingClientRect();
-  const widthPx = 288;
+  const widthPx = 320;
   const margin = 12;
   const left = Math.min(
     Math.max(margin, rect.left),
@@ -84,19 +85,17 @@ function computeSkillsFallbackCoords(): Record<string, string> {
   return { left: `${Math.round(left)}px`, bottom: `${Math.round(bottom)}px` };
 }
 
-function toggleSkillsPopover(): void {
-  const el = skillsPopoverRef.value;
-  if (skillsPopoverOpen.value) {
-    if (supportsNativePopover && el && typeof el.hidePopover === 'function') {
-      try {
-        if (el.matches(':popover-open')) el.hidePopover();
-      } catch {
-        // ignore
-      }
-    }
-    skillsPopoverOpen.value = false;
-    return;
+function cancelSkillsHoverClose(): void {
+  if (skillsHoverCloseTimer !== null) {
+    clearTimeout(skillsHoverCloseTimer);
+    skillsHoverCloseTimer = null;
   }
+}
+
+function openSkillsPopover(): void {
+  cancelSkillsHoverClose();
+  if (skillsPopoverOpen.value) return;
+  const el = skillsPopoverRef.value;
   skillsFallbackStyle.value = supportsAnchorPositioning() ? {} : computeSkillsFallbackCoords();
   if (supportsNativePopover && el && typeof el.showPopover === 'function') {
     try {
@@ -110,13 +109,41 @@ function toggleSkillsPopover(): void {
   skillsPopoverOpen.value = true;
 }
 
+function closeSkillsPopover(): void {
+  cancelSkillsHoverClose();
+  const el = skillsPopoverRef.value;
+  if (supportsNativePopover && el && typeof el.hidePopover === 'function') {
+    try {
+      if (el.matches(':popover-open')) el.hidePopover();
+    } catch {
+      // ignore
+    }
+  }
+  skillsPopoverOpen.value = false;
+}
+
+function scheduleSkillsHoverClose(): void {
+  cancelSkillsHoverClose();
+  skillsHoverCloseTimer = setTimeout(() => {
+    closeSkillsPopover();
+  }, 150);
+}
+
+function toggleSkillsPopover(): void {
+  if (skillsPopoverOpen.value) {
+    closeSkillsPopover();
+  } else {
+    openSkillsPopover();
+  }
+}
+
 function handleSkillsPopoverToggle(event: Event): void {
   const evt = event as ToggleEvent;
   skillsPopoverOpen.value = evt.newState === 'open';
 }
 
 function handleOpenSkillsSettings(): void {
-  if (skillsPopoverOpen.value) toggleSkillsPopover();
+  if (skillsPopoverOpen.value) closeSkillsPopover();
   emit('open-settings', 'skills');
 }
 
@@ -136,15 +163,21 @@ onMounted(() => {
   if (typeof document !== 'undefined') {
     document.addEventListener('click', handleDocClickSkills);
   }
+  void ensureSkillsLoaded();
 });
 
 onBeforeUnmount(() => {
+  cancelSkillsHoverClose();
   if (typeof document !== 'undefined') {
     document.removeEventListener('click', handleDocClickSkills);
   }
 });
 
+const textareaRef = ref<HTMLTextAreaElement | null>(null);
 const inputText = ref('');
+const caretPos = ref(0);
+const slashDismissedStart = ref<number | null>(null);
+const slashActiveIndex = ref(0);
 const isComposing = ref(false);
 const lastCompositionEndAt = ref<number | null>(null);
 const isSubmitting = ref(false);
@@ -155,29 +188,133 @@ const uploadingFiles = ref(false);
 const uploadError = ref<string | null>(null);
 const availableSkills = ref<SkillSummary[]>([]);
 const skillsLoaded = ref(false);
+let skillsLoadingPromise: Promise<void> | null = null;
+
+async function ensureSkillsLoaded(): Promise<void> {
+  if (skillsLoaded.value) return;
+  if (skillsLoadingPromise) return skillsLoadingPromise;
+  skillsLoadingPromise = (async () => {
+    try {
+      const list = await listAvailableSkills();
+      availableSkills.value = Array.isArray(list) ? list : [];
+      skillsLoaded.value = true;
+    } catch {
+      // 静默忽略，不影响输入体验
+    } finally {
+      skillsLoadingPromise = null;
+    }
+  })();
+  return skillsLoadingPromise;
+}
 
 watch(
   () => conversationStore.activeConversationId,
   () => {
     uploadedAttachments.value = [];
     uploadError.value = null;
+    slashDismissedStart.value = null;
   },
 );
 
 watch(
   () => conversationStore.currentMode,
-  async (mode) => {
-    if (mode === 'task' && !skillsLoaded.value) {
-      skillsLoaded.value = true;
-      try {
-        availableSkills.value = await listAvailableSkills();
-      } catch {
-        // 静默忽略，不影响输入体验
-      }
+  (mode) => {
+    if (mode === 'task') {
+      void ensureSkillsLoaded();
     }
   },
   { immediate: true },
 );
+
+const slashMatch = computed(() => {
+  const pos = Math.min(Math.max(0, caretPos.value), inputText.value.length);
+  const before = inputText.value.slice(0, pos);
+  const match = /(?:^|\s)(\/([^\s/]*))$/.exec(before);
+  if (!match) return null;
+  const token = match[1];
+  const query = (match[2] ?? '').toLowerCase();
+  const start = pos - token.length;
+  if (slashDismissedStart.value === start) return null;
+  return { start, end: pos, query };
+});
+
+const filteredSlashSkills = computed(() => {
+  if (!slashMatch.value) return [];
+  const q = slashMatch.value.query;
+  if (!q) return availableSkills.value;
+  return availableSkills.value.filter(
+    (s) =>
+      s.name.toLowerCase().includes(q) ||
+      (s.description ?? '').toLowerCase().includes(q),
+  );
+});
+
+const slashMenuOpen = computed(
+  () =>
+    slashMatch.value !== null &&
+    filteredSlashSkills.value.length > 0 &&
+    !turnStore.isRunning,
+);
+
+watch(
+  () => [slashMatch.value?.start, slashMatch.value?.query, filteredSlashSkills.value.length],
+  () => {
+    slashActiveIndex.value = 0;
+  },
+);
+
+watch(inputText, (val) => {
+  if (caretPos.value > val.length) {
+    caretPos.value = val.length;
+  }
+  if (slashDismissedStart.value !== null && val.length <= slashDismissedStart.value) {
+    slashDismissedStart.value = null;
+  }
+  if (val.includes('/')) {
+    void ensureSkillsLoaded();
+  }
+});
+
+function syncTextareaCaret(event?: Event): void {
+  const el = (event?.target as HTMLTextAreaElement | null) ?? textareaRef.value;
+  if (el && typeof el.selectionStart === 'number') {
+    caretPos.value =
+      event?.type === 'input' && el.selectionStart === 0 && inputText.value.length > 0
+        ? inputText.value.length
+        : el.selectionStart;
+    return;
+  }
+  caretPos.value = inputText.value.length;
+}
+
+function selectSlashSkill(skill: SkillSummary): void {
+  const match = slashMatch.value;
+  if (!match) return;
+  const inserted = `/${skill.name} `;
+  const before = inputText.value.slice(0, match.start);
+  const after = inputText.value.slice(match.end);
+  inputText.value = `${before}${inserted}${after}`;
+  const nextCaret = match.start + inserted.length;
+  caretPos.value = nextCaret;
+  slashDismissedStart.value = null;
+
+  // 新建草稿中通过 `/` 选用技能时自动切入 Task 工作模式以确保技能挂载
+  if (!conversationStore.activeConversation && conversationStore.selectedDraftMode !== 'task') {
+    conversationStore.selectedDraftMode = 'task';
+  }
+
+  void nextTick(() => {
+    const el = textareaRef.value;
+    if (el) {
+      el.focus();
+      try {
+        el.setSelectionRange(nextCaret, nextCaret);
+      } catch {
+        // ignore
+      }
+    }
+  });
+}
 
 const canSend = computed(
   () =>
@@ -413,7 +550,47 @@ function handleEnter(event: KeyboardEvent): void {
     return;
   }
 
+  if (slashMenuOpen.value) {
+    const selected = filteredSlashSkills.value[slashActiveIndex.value] ?? filteredSlashSkills.value[0];
+    if (selected) {
+      selectSlashSkill(selected);
+    }
+    return;
+  }
+
   void handleSubmit();
+}
+
+function handleTextareaKeydown(event: KeyboardEvent): void {
+  if (slashMenuOpen.value) {
+    const count = filteredSlashSkills.value.length;
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      slashActiveIndex.value = (slashActiveIndex.value + 1) % count;
+      return;
+    }
+    if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      slashActiveIndex.value = (slashActiveIndex.value - 1 + count) % count;
+      return;
+    }
+    if (event.key === 'Tab') {
+      event.preventDefault();
+      const selected = filteredSlashSkills.value[slashActiveIndex.value] ?? filteredSlashSkills.value[0];
+      if (selected) selectSlashSkill(selected);
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (slashMatch.value) {
+        slashDismissedStart.value = slashMatch.value.start;
+      }
+      return;
+    }
+  }
+  if (event.key === 'Enter') {
+    handleEnter(event);
+  }
 }
 </script>
 
@@ -508,11 +685,55 @@ function handleEnter(event: KeyboardEvent): void {
         </button>
       </div>
 
-      <!-- Floating Rounded-3xl Composer Card -->
-      <form
-        class="wa-composer-card min-w-0 max-w-full rounded-3xl border px-3 pt-2.5 pb-2 sm:px-4 sm:pt-3 sm:pb-2.5 transition"
-        @submit.prevent="handleSubmit"
-      >
+      <!-- Floating Rounded-3xl Composer Card + Slash Skill Autocomplete Menu -->
+      <div class="relative min-w-0 max-w-full">
+        <div
+          v-if="slashMenuOpen"
+          data-testid="slash-skill-menu"
+          role="listbox"
+          aria-label="选择技能指令"
+          class="absolute right-0 bottom-full left-0 z-40 mb-2 overflow-hidden rounded-2xl border shadow-xl wa-elevated"
+          style="border-color: var(--wa-border)"
+        >
+          <div class="max-h-64 overflow-y-auto py-1">
+            <button
+              v-for="(skill, idx) in filteredSlashSkills"
+              :key="skill.name"
+              type="button"
+              role="option"
+              :aria-selected="idx === slashActiveIndex"
+              :data-testid="`slash-skill-option-${skill.name}`"
+              class="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs transition"
+              :class="
+                idx === slashActiveIndex
+                  ? 'bg-black/[0.06] dark:bg-white/[0.08]'
+                  : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
+              "
+              @mouseenter="slashActiveIndex = idx"
+              @mousedown.prevent="selectSlashSkill(skill)"
+            >
+              <Sparkles class="h-3.5 w-3.5 shrink-0 text-emerald-500" aria-hidden="true" />
+              <span
+                class="shrink-0 font-semibold"
+                style="color: var(--wa-text-primary)"
+              >
+                {{ skill.name }}
+              </span>
+              <span
+                v-if="skill.description"
+                class="min-w-0 flex-1 truncate"
+                style="color: var(--wa-text-muted)"
+              >
+                {{ skill.description }}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <form
+          class="wa-composer-card min-w-0 max-w-full rounded-3xl border px-3 pt-2.5 pb-2 sm:px-4 sm:pt-3 sm:pb-2.5 transition"
+          @submit.prevent="handleSubmit"
+        >
         <!-- Visual Selection Context Chips (WebApp elements / PPT blocks) -->
         <div
           v-if="selectionStore.hasTargets"
@@ -622,15 +843,19 @@ function handleEnter(event: KeyboardEvent): void {
         <label for="composer-textarea" class="visually-hidden">消息输入</label>
         <textarea
           id="composer-textarea"
+          ref="textareaRef"
           v-model="inputText"
           data-testid="composer-input"
           rows="2"
           :placeholder="composerPlaceholder"
           class="wa-autogrow-textarea bg-transparent px-0.5 py-0.5 text-[14.5px] leading-relaxed outline-none"
           style="color: var(--wa-text-primary)"
+          @input="syncTextareaCaret($event)"
+          @click="syncTextareaCaret($event)"
+          @keyup="syncTextareaCaret($event)"
           @compositionstart="isComposing = true"
           @compositionend="handleCompositionEnd"
-          @keydown.enter="handleEnter"
+          @keydown="handleTextareaKeydown"
         />
 
         <!-- Hidden File Picker for Task / PPT Input Files -->
@@ -734,18 +959,21 @@ function handleEnter(event: KeyboardEvent): void {
 
             <div
               v-if="conversationStore.currentMode === 'task' && availableSkills.length > 0"
-              class="relative hidden sm:inline-flex"
+              class="relative inline-flex"
+              @mouseenter="openSkillsPopover"
+              @mouseleave="scheduleSkillsHoverClose"
             >
               <button
                 ref="skillsTriggerRef"
                 type="button"
                 data-testid="available-skills-pill"
                 :aria-expanded="skillsPopoverOpen"
-                class="wa-skills-anchor inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] transition hover:opacity-85 wa-surface"
-                style="border-color: var(--wa-border); color: var(--wa-text-muted)"
+                class="wa-skills-anchor inline-flex min-h-7.5 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition hover:opacity-85 wa-surface"
+                style="border-color: var(--wa-border); color: var(--wa-text-secondary)"
+                @mouseenter="openSkillsPopover"
                 @click="toggleSkillsPopover"
               >
-                <Sparkles class="h-3 w-3 text-emerald-500" aria-hidden="true" />
+                <Sparkles class="h-3.5 w-3.5 text-emerald-500" aria-hidden="true" />
                 <span>已挂载 {{ availableSkills.length }} 项技能</span>
               </button>
 
@@ -753,31 +981,33 @@ function handleEnter(event: KeyboardEvent): void {
                 ref="skillsPopoverRef"
                 popover="auto"
                 data-testid="available-skills-popover"
-                class="wa-skills-popover w-72 rounded-2xl border p-2.5 shadow-xl wa-elevated"
+                class="wa-skills-popover w-80 rounded-2xl border p-2.5 shadow-xl wa-elevated"
                 :class="!supportsNativePopover && !skillsPopoverOpen ? 'hidden' : ''"
                 :style="skillsFallbackStyle"
+                @mouseenter="cancelSkillsHoverClose"
+                @mouseleave="scheduleSkillsHoverClose"
                 @toggle="handleSkillsPopoverToggle"
               >
                 <div class="mb-1.5 flex items-center justify-between px-1">
-                  <span class="text-[11px] font-semibold" style="color: var(--wa-text-primary)">
+                  <span class="text-xs font-semibold" style="color: var(--wa-text-primary)">
                     已挂载技能（{{ availableSkills.length }}）
                   </span>
                 </div>
-                <ul class="max-h-60 space-y-1 overflow-y-auto pr-0.5">
+                <ul class="max-h-64 space-y-1.5 overflow-y-auto pr-0.5">
                   <li
                     v-for="skill in availableSkills"
                     :key="skill.name"
-                    class="rounded-xl px-2 py-1.5 transition hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+                    class="rounded-xl px-2.5 py-1.5 transition hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
                   >
                     <div class="flex items-center gap-1.5">
-                      <Sparkles class="h-3 w-3 shrink-0 text-emerald-500" aria-hidden="true" />
-                      <span class="truncate text-xs font-medium" style="color: var(--wa-text-primary)">
+                      <Sparkles class="h-3.5 w-3.5 shrink-0 text-emerald-500" aria-hidden="true" />
+                      <span class="truncate text-xs font-semibold" style="color: var(--wa-text-primary)">
                         {{ skill.name }}
                       </span>
                     </div>
                     <p
                       v-if="skill.description"
-                      class="mt-0.5 truncate pl-4.5 text-[11px]"
+                      class="mt-0.5 line-clamp-3 pl-5 text-[11px] leading-relaxed"
                       style="color: var(--wa-text-muted)"
                     >
                       {{ skill.description }}
@@ -849,7 +1079,8 @@ function handleEnter(event: KeyboardEvent): void {
             </button>
           </div>
         </div>
-      </form>
+        </form>
+      </div>
 
       <SessionStatsDock />
     </div>

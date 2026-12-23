@@ -4,6 +4,7 @@ import * as conversationApi from '@/api/conversation';
 import type {
   Conversation,
   ForkConversationRequest,
+  PromoteConversationRequest,
   SessionTelemetry,
 } from '@/types/conversation';
 import type { ChatMessage } from '@/types/message';
@@ -274,6 +275,27 @@ export const useConversationStore = defineStore('conversation', () => {
     }
   }
 
+  async function promoteConversationById(
+    id: number,
+    options: PromoteConversationRequest,
+  ): Promise<Conversation | null> {
+    if (forking.value) return null;
+
+    forking.value = true;
+    error.value = null;
+    try {
+      const promoted = await conversationApi.promoteConversation(id, options);
+      upsertConversation(promoted);
+      await selectConversation(promoted.id);
+      return promoted;
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : '跨模式分叉会话失败';
+      return null;
+    } finally {
+      forking.value = false;
+    }
+  }
+
   function truncateMessagesFrom(messageId: number): void {
     const idx = messages.value.findIndex((m) => m.id === messageId);
     if (idx < 0) return;
@@ -374,6 +396,7 @@ export const useConversationStore = defineStore('conversation', () => {
     loadOlderMessages,
     ensureConversationForSubmit,
     forkConversationById,
+    promoteConversationById,
     truncateMessagesFrom,
     deleteConversation,
     appendMessage,

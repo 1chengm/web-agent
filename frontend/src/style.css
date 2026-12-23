@@ -329,6 +329,7 @@ button:not(:disabled):active {
   padding: 0;
   border-radius: 0.75rem;
   min-inline-size: 9.5rem;
+  overflow: visible;
 }
 
 @supports (position-area: block-end) {

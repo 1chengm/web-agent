@@ -356,7 +356,6 @@ function handleUsePrompt(prompt: string): void {
       @new-draft="handleNewDraft"
       @select-conversation="handleSelectConversation"
       @deleted-conversation="handleDeletedConversation"
-      @logout="handleLogout"
       @collapse="sidebarOpen = false"
       @open-profile="openSettings('profile', null)"
     />

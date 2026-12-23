@@ -32,11 +32,10 @@ describe('Sidebar, Composer & WorkspaceView Layout (Features #27–#28)', () => 
     vi.restoreAllMocks();
   });
 
-  it('Sidebar renders clean single new-chat pill, overflow action menu with fork/delete, and triggers logout', async () => {
+  it('Sidebar renders clean single new-chat pill, overflow action menu with cross-mode fork submenu, and removes footer logout button', async () => {
     const authStore = useAuthStore();
     authStore.user = makeTestUser({ id: 7, nickname: 'alice' });
     authStore.hydrated = true;
-    const logoutSpy = vi.spyOn(authStore, 'logout').mockResolvedValue();
 
     const convStore = useConversationStore();
     convStore.conversations = [
@@ -72,37 +71,60 @@ describe('Sidebar, Composer & WorkspaceView Layout (Features #27–#28)', () => 
       lastMessageAt: '2026-01-02T00:00:00Z',
       messageCount: 2,
     });
+    const promoteSpy = vi.spyOn(convStore, 'promoteConversationById').mockImplementation(async (_id, opts) => ({
+      id: opts.targetMode === 'task' ? 100 : 101,
+      mode: opts.targetMode,
+      parentConversationId: 1,
+      forkFromMessageId: 12,
+      title: `普通问答（${opts.targetMode}）`,
+      sessionId: `chat-${opts.targetMode}`,
+      lastMessageAt: '2026-01-02T00:00:00Z',
+      messageCount: 2,
+    }));
 
     const wrapper = mount(Sidebar);
     expect(wrapper.text()).toContain('Epsilon');
     expect(wrapper.text()).not.toContain('Web-Agent');
     expect(wrapper.find('[data-testid="conv-item-1"]').text()).toContain('普通问答');
     expect(wrapper.find('[data-testid="conv-item-2"]').text()).toContain('咖啡馆官网');
-    // Sidebar no longer exposes separate '应用', M4 placeholders, or bare delete button
+    // Sidebar no longer exposes separate '应用', M4 placeholders, bare delete button, or footer logout button
     expect(wrapper.find('[data-testid="new-webapp-btn"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="future-mode-ppt"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="future-mode-research"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="delete-conv-btn-1"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="logout-btn"]').exists()).toBe(false);
 
-    // Open overflow action menu on conv 1 and fork
+    // Open overflow action menu on conv 1 (chat) -> expand fork submenu -> fork to chat
     const moreBtn = wrapper.find('[data-testid="conv-more-btn-1"]');
     expect(moreBtn.exists()).toBe(true);
     await moreBtn.trigger('click');
     const menu = wrapper.find('[data-testid="conv-action-menu"]');
     expect(menu.exists()).toBe(true);
     await wrapper.find('[data-testid="menu-fork-conv-btn"]').trigger('click');
+    expect(wrapper.find('[data-testid="menu-fork-submenu"]').exists()).toBe(true);
+    await wrapper.find('[data-testid="menu-fork-chat-btn"]').trigger('click');
     expect(forkSpy).toHaveBeenCalledWith(1);
     expect(wrapper.emitted('select-conversation')?.[0]).toEqual([99]);
+
+    // Fork chat -> Task (Work) mode
+    await moreBtn.trigger('click');
+    await wrapper.find('[data-testid="menu-fork-conv-btn"]').trigger('click');
+    await wrapper.find('[data-testid="menu-fork-task-btn"]').trigger('click');
+    expect(promoteSpy).toHaveBeenCalledWith(1, { targetMode: 'task' });
+    expect(wrapper.emitted('select-conversation')?.[1]).toEqual([100]);
+
+    // Fork chat -> PPT mode
+    await moreBtn.trigger('click');
+    await wrapper.find('[data-testid="menu-fork-conv-btn"]').trigger('click');
+    await wrapper.find('[data-testid="menu-fork-ppt-btn"]').trigger('click');
+    expect(promoteSpy).toHaveBeenCalledWith(1, { targetMode: 'ppt' });
+    expect(wrapper.emitted('select-conversation')?.[2]).toEqual([101]);
 
     // Open overflow menu on conv 2 (task mode) -> Fork is hidden, delete dialog opens cleanly
     await wrapper.find('[data-testid="conv-more-btn-2"]').trigger('click');
     expect(wrapper.find('[data-testid="menu-fork-conv-btn"]').exists()).toBe(false);
     await wrapper.find('[data-testid="menu-delete-conv-btn"]').trigger('click');
     expect(wrapper.find('[data-testid="delete-conv-dialog"]').text()).toContain('咖啡馆官网');
-
-    await wrapper.find('[data-testid="logout-btn"]').trigger('click');
-    expect(wrapper.emitted('logout')).toBeTruthy();
-    expect(logoutSpy).not.toHaveBeenCalled(); // Sidebar emits logout to WorkspaceView
   });
 
   it('WorkspaceView uses centered full-width layout in chat mode and split layout when WebAppCanvas is open', async () => {

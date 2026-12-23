@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import {
+  ChevronRight,
   Compass,
   GitFork,
   Layers,
   Loader2,
-  LogOut,
   MessageSquare,
   MessageSquarePlus,
   MoreHorizontal,
@@ -26,7 +26,6 @@ const emit = defineEmits<{
   (e: 'new-draft', mode: DraftMode): void;
   (e: 'select-conversation', id: number): void;
   (e: 'deleted-conversation', payload: { id: number; wasActive: boolean }): void;
-  (e: 'logout'): void;
   (e: 'collapse'): void;
   (e: 'open-profile'): void;
 }>();
@@ -41,6 +40,7 @@ const searchInputRef = ref<HTMLInputElement | null>(null);
 const actionMenuRef = ref<HTMLElement | null>(null);
 const actionMenuListRef = ref<HTMLElement | null>(null);
 const menuOpen = ref(false);
+const forkSubmenuOpen = ref(false);
 const menuTargetConv = ref<Conversation | null>(null);
 const fallbackMenuStyle = ref<Record<string, string>>({});
 let lastMenuTriggerEl: HTMLButtonElement | null = null;
@@ -140,6 +140,7 @@ function closeActionMenu(restoreFocus = false): void {
   }
 
   menuOpen.value = false;
+  forkSubmenuOpen.value = false;
   menuTargetConv.value = null;
   pendingKeyboardEnter = false;
   clearExplicitAnchor();
@@ -162,6 +163,7 @@ async function openActionMenu(
 
   clearExplicitAnchor();
   menuTargetConv.value = conv;
+  forkSubmenuOpen.value = false;
   lastMenuTriggerEl = trigger;
   pendingKeyboardEnter = fromKeyboard;
   suppressRestoreFocus = false;
@@ -244,6 +246,7 @@ function handleActionMenuToggle(event: Event): void {
     const shouldRestore = !suppressRestoreFocus;
     suppressRestoreFocus = false;
     menuOpen.value = false;
+    forkSubmenuOpen.value = false;
     menuTargetConv.value = null;
     pendingKeyboardEnter = false;
     clearExplicitAnchor();
@@ -323,6 +326,19 @@ async function handleForkFromMenu(): Promise<void> {
   const forked = await conversationStore.forkConversationById(target.id);
   if (forked) {
     emit('select-conversation', forked.id);
+  }
+}
+
+async function handleForkToMode(targetMode: 'chat' | 'task' | 'ppt'): Promise<void> {
+  const target = menuTargetConv.value;
+  if (!target || conversationStore.forking) return;
+  closeActionMenu(false);
+  const created =
+    targetMode === 'chat'
+      ? await conversationStore.forkConversationById(target.id)
+      : await conversationStore.promoteConversationById(target.id, { targetMode });
+  if (created) {
+    emit('select-conversation', created.id);
   }
 }
 
@@ -727,7 +743,100 @@ function channelBadgeMeta(conv: Conversation): { label: string; className: strin
         class="flex flex-col gap-0.5 p-1.5"
         @keydown="handleMenuKeydown"
       >
-        <template v-if="menuTargetConv?.mode !== 'task'">
+        <template v-if="menuTargetConv?.mode === 'chat'">
+          <div
+            class="relative"
+            @mouseenter="forkSubmenuOpen = true"
+            @mouseleave="forkSubmenuOpen = false"
+          >
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="menu-fork-conv-btn"
+              aria-haspopup="menu"
+              :aria-expanded="forkSubmenuOpen"
+              :disabled="conversationStore.forking"
+              class="flex min-h-8 w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition hover:bg-black/[0.05] focus-visible:bg-black/[0.05] disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/[0.06] dark:focus-visible:bg-white/[0.06]"
+              style="color: var(--wa-text-primary)"
+              @click="forkSubmenuOpen = !forkSubmenuOpen"
+              @keydown.arrow-right.prevent="forkSubmenuOpen = true"
+              @keydown.arrow-left.prevent="forkSubmenuOpen = false"
+            >
+              <span class="inline-flex items-center gap-2">
+                <span
+                  class="inline-flex h-4 w-4 shrink-0 items-center justify-center"
+                  style="color: var(--wa-text-secondary)"
+                  aria-hidden="true"
+                >
+                  <Loader2 v-if="conversationStore.forking" class="h-3.5 w-3.5 animate-spin" />
+                  <GitFork v-else class="h-3.5 w-3.5" />
+                </span>
+                <span>分叉会话</span>
+              </span>
+              <ChevronRight
+                class="h-3.5 w-3.5 shrink-0 opacity-60 transition-transform"
+                :class="forkSubmenuOpen ? 'rotate-90 sm:rotate-0' : ''"
+                aria-hidden="true"
+              />
+            </button>
+
+            <div
+              v-if="forkSubmenuOpen"
+              data-testid="menu-fork-submenu"
+              role="menu"
+              aria-label="选择分叉目标模式"
+              class="mt-0.5 pl-2 sm:absolute sm:top-0 sm:left-full sm:z-10 sm:mt-0 sm:pl-1.5"
+            >
+              <div
+                class="flex min-w-38 flex-col gap-0.5 rounded-xl border p-1.5 shadow-lg wa-elevated"
+                style="border-color: var(--wa-border)"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="menu-fork-chat-btn"
+                  :disabled="conversationStore.forking"
+                  class="flex min-h-8 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition hover:bg-black/[0.05] focus-visible:bg-black/[0.05] disabled:opacity-50 dark:hover:bg-white/[0.06]"
+                  style="color: var(--wa-text-primary)"
+                  @click="handleForkToMode('chat')"
+                >
+                  <MessageSquare class="h-3.5 w-3.5 shrink-0 opacity-70" aria-hidden="true" />
+                  <span>继续对话</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="menu-fork-task-btn"
+                  :disabled="conversationStore.forking"
+                  class="flex min-h-8 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition hover:bg-black/[0.05] focus-visible:bg-black/[0.05] disabled:opacity-50 dark:hover:bg-white/[0.06]"
+                  style="color: var(--wa-text-primary)"
+                  @click="handleForkToMode('task')"
+                >
+                  <Layers class="h-3.5 w-3.5 shrink-0 text-emerald-500" aria-hidden="true" />
+                  <span>工作模式（Task）</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="menu-fork-ppt-btn"
+                  :disabled="conversationStore.forking"
+                  class="flex min-h-8 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition hover:bg-black/[0.05] focus-visible:bg-black/[0.05] disabled:opacity-50 dark:hover:bg-white/[0.06]"
+                  style="color: var(--wa-text-primary)"
+                  @click="handleForkToMode('ppt')"
+                >
+                  <Presentation class="h-3.5 w-3.5 shrink-0 text-amber-500" aria-hidden="true" />
+                  <span>PPT 生成</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <hr class="my-0.5 border-0 border-t" style="border-color: var(--wa-border)" />
+        </template>
+
+        <template v-else-if="menuTargetConv?.mode !== 'task'">
           <button
             type="button"
             role="menuitem"
@@ -806,18 +915,6 @@ function channelBadgeMeta(conv: Conversation): { label: string; className: strin
               {{ authStore.user.email }}
             </p>
           </div>
-        </button>
-
-        <button
-          type="button"
-          data-testid="logout-btn"
-          aria-label="退出登录"
-          title="退出登录"
-          class="inline-flex min-h-8 min-w-8 items-center justify-center rounded-lg px-2 py-1 text-xs font-medium transition hover:bg-red-500/10 hover:text-red-500"
-          style="color: var(--wa-text-muted)"
-          @click="emit('logout')"
-        >
-          <LogOut class="h-3.5 w-3.5" aria-hidden="true" />
         </button>
       </div>
     </div>

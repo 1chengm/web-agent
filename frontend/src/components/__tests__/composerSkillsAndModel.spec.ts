@@ -101,17 +101,22 @@ describe('Composer skills popover (no native title sprawl) and DSH model selecto
     const wrapper = mount(Composer);
     await flushPromises();
 
-    // Skills pill MUST NOT have giant native title attribute
+    // Skills pill MUST NOT have giant native title attribute and matches sibling button height/font
     const skillsPill = wrapper.find('[data-testid="available-skills-pill"]');
     expect(skillsPill.exists()).toBe(true);
     expect(skillsPill.attributes('title')).toBeUndefined();
+    expect(skillsPill.classes()).toContain('min-h-7.5');
+    expect(skillsPill.classes()).toContain('text-xs');
 
-    // Clicking opens compact popover listing skills
-    await skillsPill.trigger('click');
+    // Hovering opens compact popover listing skills with full descriptions
+    await skillsPill.trigger('mouseenter');
     const skillsPop = wrapper.find('[data-testid="available-skills-popover"]');
     expect(skillsPop.exists()).toBe(true);
+    expect(skillsPill.attributes('aria-expanded')).toBe('true');
     expect(skillsPop.text()).toContain('agent-browser');
+    expect(skillsPop.text()).toContain('Browser automation CLI for AI agents');
     expect(skillsPop.text()).toContain('pdf');
+    expect(skillsPop.text()).toContain('Read and generate PDF documents');
 
     // Model selector positioned in composer switches model and persists preference
     const modelTrigger = wrapper.find('[data-testid="model-selector-trigger"]');
@@ -133,6 +138,38 @@ describe('Composer skills popover (no native title sprawl) and DSH model selecto
 
     await wrapper.find('[data-testid="quota-exhausted-configure-btn"]').trigger('click');
     expect(wrapper.emitted('open-settings')).toEqual([['models']]);
+
+    wrapper.unmount();
+  });
+
+  it('opens Antigravity-style slash skill autocomplete on "/" and inserts skill with Task mode auto-activation', async () => {
+    const convStore = useConversationStore();
+    convStore.selectedDraftMode = 'chat';
+
+    const wrapper = mount(Composer);
+    await flushPromises();
+
+    const textarea = wrapper.find('[data-testid="composer-input"]');
+    await textarea.setValue('/');
+    await flushPromises();
+
+    const menu = wrapper.find('[data-testid="slash-skill-menu"]');
+    expect(menu.exists()).toBe(true);
+    expect(menu.text()).toContain('agent-browser');
+    expect(menu.text()).toContain('pdf');
+
+    // Typing "/pd" filters to pdf
+    await textarea.setValue('/pd');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="slash-skill-option-agent-browser"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="slash-skill-option-pdf"]').exists()).toBe(true);
+
+    // Pressing Enter inserts "/pdf " and auto-activates Task draft mode without submitting
+    await textarea.trigger('keydown', { key: 'Enter' });
+    await flushPromises();
+    expect((textarea.element as HTMLTextAreaElement).value).toBe('/pdf ');
+    expect(convStore.selectedDraftMode).toBe('task');
+    expect(wrapper.find('[data-testid="slash-skill-menu"]').exists()).toBe(false);
 
     wrapper.unmount();
   });
