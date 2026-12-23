@@ -2,6 +2,7 @@ package com.mcc.webagent.processor.ppt;
 
 import com.mcc.webagent.agent.context.PptRunContext;
 import com.mcc.webagent.agent.event.AgentEventMapper;
+import com.mcc.webagent.agent.model.ModelFactory;
 import com.mcc.webagent.model.dto.PptSlideDTO;
 import com.mcc.webagent.model.dto.PptThemeDTO;
 import com.mcc.webagent.model.param.PptOutlineGenerateParam;
@@ -186,5 +187,9 @@ public class PptPipelineContext {
 
     public boolean isStopRequested() {
         return runContext.isStopRequested();
+    }
+
+    public ModelFactory.ResolvedModel getResolvedModel() {
+        return runContext.resolvedModel();
     }
 }

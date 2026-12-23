@@ -29,8 +29,6 @@ import com.mcc.webagent.model.po.ChatTurnPO;
 import com.mcc.webagent.model.po.ToolCallLogPO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.context.event.EventListener;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Component;
@@ -70,12 +68,25 @@ public class TurnPersistenceManager {
     private final ChannelTaskManager channelTaskManager;
 
     /**
-     * 应用就绪后将进程重启前残留的 RUNNING 轮次标记为 ERROR，
-     * 并分别委托 {@link PptDeckManager} 与 {@link ChannelTaskManager} 完成各自领域的孤儿任务自愈。
+     * 将进程重启前残留的 RUNNING 轮次标记为 ERROR，并分别委托 {@link PptDeckManager} 与 {@link ChannelTaskManager}
+     * 完成各自领域的孤儿任务自愈（无返回值快捷入口，兼容既有测试）。
      */
-    @EventListener(ApplicationReadyEvent.class)
     public void reconcileOrphanTurns() {
+        reconcileOrphanTurnsReturning();
+    }
+
+    /**
+     * 将进程重启前残留的 RUNNING 轮次收敛为 ERROR，并返回本次自愈的轮次清单供上层服务幂等释放预冻结配额。
+     */
+    public List<ChatTurnPO> reconcileOrphanTurnsReturning() {
+        List<ChatTurnPO> orphanTurns = Collections.emptyList();
         try {
+            List<ChatTurnPO> found = turnMapper.selectList(Wrappers.<ChatTurnPO>lambdaQuery()
+                    .select(ChatTurnPO::getId, ChatTurnPO::getUserId)
+                    .eq(ChatTurnPO::getStatus, TurnStatusEnum.RUNNING.getCode()));
+            if (found != null && !found.isEmpty()) {
+                orphanTurns = found;
+            }
             ChatTurnPO patch = new ChatTurnPO();
             patch.setStatus(TurnStatusEnum.ERROR.getCode());
             patch.setErrorCode(RESTART_ERROR_CODE);
@@ -104,6 +115,7 @@ public class TurnPersistenceManager {
         } catch (Exception e) {
             log.warn("启动自愈清理孤儿 channel_task 失败：{}", e.getMessage());
         }
+        return orphanTurns;
     }
 
     /**

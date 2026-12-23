@@ -42,6 +42,13 @@ public class UserUpdateDTO {
      */
     private boolean clearAvatar;
 
+    private String defaultModelRef;
+
+    /**
+     * 显式将 {@code default_model_ref} 清空为 {@code null}（恢复平台默认）时置为 {@code true}。
+     */
+    private boolean clearDefaultModelRef;
+
     private Short status;
 
     private OffsetDateTime lastLoginAt;

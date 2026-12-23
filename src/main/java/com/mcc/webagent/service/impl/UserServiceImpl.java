@@ -3,31 +3,43 @@ package com.mcc.webagent.service.impl;
 import com.mcc.webagent.common.constant.ChatConstant;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.enums.MailPurposeEnum;
+import com.mcc.webagent.common.enums.QuotaResourceEnum;
+import com.mcc.webagent.common.enums.QuotaTierEnum;
+import com.mcc.webagent.common.enums.RoleCodeEnum;
 import com.mcc.webagent.common.enums.UserStatusEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.common.util.JwtUtils;
 import com.mcc.webagent.common.util.PasswordHashUtils;
 import com.mcc.webagent.common.util.UserValidationUtils;
+import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.manager.UserAccountManager;
+import com.mcc.webagent.manager.UserQuotaManager;
 import com.mcc.webagent.model.dto.UserCreateDTO;
 import com.mcc.webagent.model.dto.UserUpdateDTO;
 import com.mcc.webagent.model.param.EmailCodeSendParam;
 import com.mcc.webagent.model.param.EmailCodeVerifyParam;
 import com.mcc.webagent.model.param.SendBindEmailCodeParam;
 import com.mcc.webagent.model.po.UserPO;
+import com.mcc.webagent.model.po.UserQuotaPO;
 import com.mcc.webagent.model.request.BindEmailRequest;
 import com.mcc.webagent.model.request.EmailCodeLoginRequest;
 import com.mcc.webagent.model.request.EmailRegisterRequest;
 import com.mcc.webagent.model.request.PasswordLoginRequest;
 import com.mcc.webagent.model.request.ResetPasswordRequest;
 import com.mcc.webagent.model.request.SendEmailCodeRequest;
+import com.mcc.webagent.model.request.UpdateModelPreferenceRequest;
 import com.mcc.webagent.model.request.UpdatePasswordRequest;
 import com.mcc.webagent.model.request.UpdateUserRequest;
+import com.mcc.webagent.model.request.UpdateUserStatusRequest;
 import com.mcc.webagent.model.vo.AuthVO;
 import com.mcc.webagent.model.vo.EmailCodeSendVO;
+import com.mcc.webagent.model.vo.UserPageVO;
+import com.mcc.webagent.model.vo.UserSummaryVO;
 import com.mcc.webagent.model.vo.UserVO;
 import com.mcc.webagent.service.EmailVerificationService;
 import com.mcc.webagent.service.FileStorageService;
+import com.mcc.webagent.service.UserModelProviderService;
+import com.mcc.webagent.service.UserQuotaService;
 import com.mcc.webagent.service.UserService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -37,7 +49,10 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.OffsetDateTime;
+import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -54,9 +69,13 @@ public class UserServiceImpl implements UserService {
 
 
     private final UserAccountManager userAccountManager;
+    private final UserQuotaManager userQuotaManager;
+    private final UserQuotaService userQuotaService;
+    private final UserModelProviderService userModelProviderService;
     private final EmailVerificationService emailVerificationService;
     private final JwtUtils jwtUtils;
     private final FileStorageService fileStorageService;
+    private final WebAgentProperties properties;
 
     @Override
     public EmailCodeSendVO sendPublicEmailCode(SendEmailCodeRequest request, String clientIp) {
@@ -113,6 +132,9 @@ public class UserServiceImpl implements UserService {
             user = userAccountManager.insertUser(createDTO);
         } catch (DuplicateKeyException e) {
             throw BusinessException.of(ErrorCodeEnum.EMAIL_EXISTS);
+        }
+        if (userQuotaService != null) {
+            userQuotaService.initAccount(user.getId(), QuotaResourceEnum.LLM_TOKEN, QuotaTierEnum.STANDARD);
         }
 
         return new AuthVO(jwtUtils.generateToken(user.getId()), userAccountManager.getUserVO(user));
@@ -335,5 +357,139 @@ public class UserServiceImpl implements UserService {
         user.setEmail(email);
         user.setEmailVerified(Boolean.TRUE);
         return userAccountManager.getUserVO(user);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public UserVO updateModelPreference(Long userId, UpdateModelPreferenceRequest request) {
+        UserPO user = userAccountManager.findActiveUserById(userId);
+        String rawRef = request != null ? request.getModelRef() : null;
+        String normalizedRef = userModelProviderService.validateAndNormalizeModelRef(userId, rawRef);
+
+        UserUpdateDTO.UserUpdateDTOBuilder builder = UserUpdateDTO.builder().id(userId);
+        if (normalizedRef == null) {
+            builder.clearDefaultModelRef(true);
+        } else {
+            builder.defaultModelRef(normalizedRef);
+        }
+        userAccountManager.updateUser(builder.build());
+        user.setDefaultModelRef(normalizedRef);
+        return userAccountManager.getUserVO(user);
+    }
+
+    @Override
+    public UserPageVO listUsers(String keyword, Integer quotaTier, Short status, Integer page, Integer size) {
+        int safePage = page != null && page > 0 ? page : 1;
+        int safeSize = size != null && size > 0 ? Math.min(size, 100) : 20;
+
+        String resourceCode = QuotaResourceEnum.LLM_TOKEN.getCode();
+        List<Long> tierUserIds = null;
+        if (quotaTier != null) {
+            QuotaTierEnum.fromCode(quotaTier)
+                    .orElseThrow(() -> BusinessException.of(ErrorCodeEnum.INVALID_PARAM, "无效的配额等级筛选条件"));
+            tierUserIds = userQuotaManager.listUserIdsByTier(resourceCode, quotaTier);
+        }
+
+        long total = userAccountManager.countUsers(keyword, status, tierUserIds);
+        List<UserPO> users = total > 0L
+                ? userAccountManager.listUsersPage(keyword, status, tierUserIds, safePage, safeSize)
+                : Collections.emptyList();
+        if (users.isEmpty()) {
+            return UserPageVO.builder()
+                    .items(Collections.emptyList())
+                    .total(total)
+                    .page(safePage)
+                    .size(safeSize)
+                    .build();
+        }
+
+        List<Long> userIds = users.stream().map(UserPO::getId).toList();
+        Map<Long, List<String>> roleMap = userAccountManager.mapRoleCodesByUserIds(userIds);
+        Map<Long, UserQuotaPO> quotaMap = userQuotaManager.mapQuotasByUserIds(userIds, resourceCode);
+
+        List<UserSummaryVO> items = users.stream()
+                .map(u -> toSummaryVO(u, roleMap.getOrDefault(u.getId(), Collections.emptyList()), quotaMap.get(u.getId())))
+                .toList();
+
+        return UserPageVO.builder()
+                .items(items)
+                .total(total)
+                .page(safePage)
+                .size(safeSize)
+                .build();
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public UserSummaryVO updateUserStatus(Long operatorUserId, UpdateUserStatusRequest request) {
+        if (request == null || request.getUserId() == null || request.getStatus() == null) {
+            throw BusinessException.of(ErrorCodeEnum.MISSING_PARAM, "userId 与 status 不能为空");
+        }
+        short targetStatus = request.getStatus();
+        if (!UserStatusEnum.NORMAL.matches(targetStatus) && !UserStatusEnum.DISABLED.matches(targetStatus)) {
+            throw BusinessException.of(ErrorCodeEnum.INVALID_PARAM, "status 仅支持 1（启用）或 0（禁用）");
+        }
+        UserPO target = userAccountManager.findUserById(request.getUserId());
+        if (target == null) {
+            throw BusinessException.of(ErrorCodeEnum.USER_NOT_FOUND, "目标用户不存在");
+        }
+
+        boolean disabling = UserStatusEnum.DISABLED.matches(targetStatus);
+        if (disabling) {
+            if (Objects.equals(operatorUserId, target.getId())) {
+                throw BusinessException.of(ErrorCodeEnum.INVALID_PARAM, "禁止禁用当前正在操作的管理员账号");
+            }
+            List<String> targetRoles = userAccountManager.listRoleCodesByUserId(target.getId());
+            boolean targetIsAdmin = targetRoles.stream()
+                    .anyMatch(code -> RoleCodeEnum.ADMIN.getCode().equalsIgnoreCase(code));
+            if (targetIsAdmin
+                    && UserStatusEnum.NORMAL.matches(target.getStatus())
+                    && userAccountManager.countActiveUsersWithRole(RoleCodeEnum.ADMIN) <= 1L) {
+                throw BusinessException.of(ErrorCodeEnum.INVALID_PARAM, "系统至少须保留一名活跃管理员，禁止禁用最后一位管理员");
+            }
+        }
+
+        if (!Objects.equals(target.getStatus(), targetStatus)) {
+            userAccountManager.updateUser(UserUpdateDTO.builder()
+                    .id(target.getId())
+                    .status(targetStatus)
+                    .build());
+            target.setStatus(targetStatus);
+        }
+
+        List<String> roles = userAccountManager.listRoleCodesByUserId(target.getId());
+        UserQuotaPO quota = userQuotaManager.findQuota(target.getId(), QuotaResourceEnum.LLM_TOKEN.getCode());
+        return toSummaryVO(target, roles, quota);
+    }
+
+    private UserSummaryVO toSummaryVO(UserPO user, List<String> roles, UserQuotaPO quota) {
+        QuotaTierEnum tier = quota != null
+                ? QuotaTierEnum.fromCodeOrDefault(quota.getQuotaTier())
+                : QuotaTierEnum.STANDARD;
+        long defaultBaseline = properties != null && properties.getQuota() != null
+                ? properties.getQuota().resolveTierBaseline(tier.getCode())
+                : 5_000_000L;
+        long total = quota != null && quota.getTotalAmount() != null ? quota.getTotalAmount() : defaultBaseline;
+        long frozen = quota != null && quota.getFrozenAmount() != null ? quota.getFrozenAmount() : 0L;
+        long used = quota != null && quota.getUsedAmount() != null ? quota.getUsedAmount() : 0L;
+        long available = tier.isUnlimited() ? 0L : Math.max(0L, total - frozen - used);
+
+        return UserSummaryVO.builder()
+                .id(user.getId())
+                .email(user.getEmail())
+                .nickname(user.getNickname())
+                .avatarUrl(user.getAvatarUrl())
+                .status(user.getStatus())
+                .roles(roles)
+                .quotaTier(tier.getCode())
+                .quotaTierLabel(tier.getLabel())
+                .unlimited(tier.isUnlimited())
+                .totalAmount(total)
+                .frozenAmount(frozen)
+                .usedAmount(used)
+                .availableAmount(available)
+                .lastLoginAt(user.getLastLoginAt())
+                .createdAt(user.getCreatedAt())
+                .build();
     }
 }

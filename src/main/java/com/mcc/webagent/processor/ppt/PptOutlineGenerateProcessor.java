@@ -73,7 +73,7 @@ public class PptOutlineGenerateProcessor implements PptPipelineProcessor {
                 sections);
 
         String rawJson = pptLlmClient.invokeStructuredModel(
-                ModelSlotEnum.PPT, sysPrompt, userPrompt, context.getEventMapper());
+                ModelSlotEnum.PPT, context.getResolvedModel(), sysPrompt, userPrompt, context.getEventMapper());
         PptOutlineDTO outline = PptJsonUtils.parseAndNormalizeOutline(
                 rawJson, context.getTopic().trim(), maxSlides);
 

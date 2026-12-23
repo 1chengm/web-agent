@@ -91,6 +91,10 @@ class TurnServiceEditLastTest {
                 persistenceManager,
                 agentStateManager,
                 Mockito.mock(VisualSelectionService.class),
+                null,
+                null,
+                null,
+                null,
                 turnExecutor);
     }
 

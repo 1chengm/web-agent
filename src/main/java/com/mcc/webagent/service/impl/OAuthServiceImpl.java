@@ -8,6 +8,8 @@ import com.mcc.webagent.common.enums.FileSceneEnum;
 import com.mcc.webagent.common.enums.LuaScriptTypeEnum;
 import com.mcc.webagent.common.enums.OAuthActionEnum;
 import com.mcc.webagent.common.enums.OAuthProviderEnum;
+import com.mcc.webagent.common.enums.QuotaResourceEnum;
+import com.mcc.webagent.common.enums.QuotaTierEnum;
 import com.mcc.webagent.common.enums.UserStatusEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.common.util.BeanCopyUtils;
@@ -32,6 +34,7 @@ import com.mcc.webagent.model.vo.UserVO;
 import com.mcc.webagent.rpc.http.ExternalAvatarHttpClient;
 import com.mcc.webagent.service.FileStorageService;
 import com.mcc.webagent.service.OAuthService;
+import com.mcc.webagent.service.UserQuotaService;
 import com.mcc.webagent.strategy.oauth.OAuthProviderExecutor;
 import com.mcc.webagent.strategy.oauth.OAuthProviderStrategy;
 import lombok.RequiredArgsConstructor;
@@ -72,6 +75,7 @@ public class OAuthServiceImpl implements OAuthService {
 
     private final OAuthProviderExecutor providerExecutor;
     private final UserAccountManager userAccountManager;
+    private final UserQuotaService userQuotaService;
     private final ExternalAvatarHttpClient externalAvatarHttpClient;
     private final FileStorageService fileStorageService;
     private final JwtUtils jwtUtils;
@@ -267,6 +271,9 @@ public class OAuthServiceImpl implements OAuthService {
             user = userAccountManager.insertUser(createDTO);
         } catch (DuplicateKeyException e) {
             throw BusinessException.of(ErrorCodeEnum.OAUTH_IDENTITY_CONFLICT, "账号创建冲突，请重试");
+        }
+        if (userQuotaService != null) {
+            userQuotaService.initAccount(user.getId(), QuotaResourceEnum.LLM_TOKEN, QuotaTierEnum.STANDARD);
         }
         insertIdentity(user.getId(), profile, true);
         return user;

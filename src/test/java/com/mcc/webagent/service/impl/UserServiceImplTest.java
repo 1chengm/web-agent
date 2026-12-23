@@ -131,7 +131,14 @@ class UserServiceImplTest {
         UserAccountManager accountManager = new UserAccountManager(
                 userMapper, roleMapper, userRoleMapper, oauthIdentityMapper);
         userService = new UserServiceImpl(
-                accountManager, emailVerificationService, jwtUtils, fileStorage);
+                accountManager,
+                mock(com.mcc.webagent.manager.UserQuotaManager.class),
+                mock(com.mcc.webagent.service.UserQuotaService.class),
+                mock(com.mcc.webagent.service.UserModelProviderService.class),
+                emailVerificationService,
+                jwtUtils,
+                fileStorage,
+                props);
     }
 
     @Test

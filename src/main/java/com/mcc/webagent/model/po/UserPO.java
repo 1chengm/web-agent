@@ -59,6 +59,11 @@ public class UserPO {
     private String avatarUrl;
 
     /**
+     * 用户默认模型偏好（null 或 'platform' 表示平台默认；'provider:{id}:{modelId}' 表示自定义模型）。
+     */
+    private String defaultModelRef;
+
+    /**
      * 账号状态（1-正常，0-禁用）。
      */
     private Short status;

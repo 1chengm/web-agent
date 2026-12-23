@@ -25,11 +25,16 @@ import com.mcc.webagent.mapper.RolePermissionMapper;
 import com.mcc.webagent.mapper.SiteMapper;
 import com.mcc.webagent.mapper.ToolCallLogMapper;
 import com.mcc.webagent.mapper.UserMapper;
+import com.mcc.webagent.mapper.UserModelProviderMapper;
 import com.mcc.webagent.mapper.UserOAuthIdentityMapper;
+import com.mcc.webagent.mapper.UserQuotaLedgerMapper;
+import com.mcc.webagent.mapper.UserQuotaMapper;
 import com.mcc.webagent.mapper.UserRoleMapper;
 import com.mcc.webagent.service.ChannelBindService;
 import com.mcc.webagent.service.EmailVerificationService;
 import com.mcc.webagent.service.OAuthService;
+import com.mcc.webagent.service.UserModelProviderService;
+import com.mcc.webagent.service.UserQuotaService;
 import com.mcc.webagent.service.UserService;
 import io.agentscope.harness.agent.DistributedStore;
 import org.junit.jupiter.api.Test;
@@ -39,6 +44,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -64,6 +70,18 @@ class WebAgentApplicationTests {
 
     @MockitoBean
     private UserOAuthIdentityMapper userOAuthIdentityMapper;
+
+    @MockitoBean
+    private UserQuotaMapper userQuotaMapper;
+
+    @MockitoBean
+    private UserQuotaLedgerMapper userQuotaLedgerMapper;
+
+    @MockitoBean
+    private UserModelProviderMapper userModelProviderMapper;
+
+    @MockitoBean
+    private TransactionTemplate transactionTemplate;
 
     @MockitoBean
     private ChatConversationMapper chatConversationMapper;
@@ -126,6 +144,12 @@ class WebAgentApplicationTests {
     private UserService userService;
 
     @Autowired
+    private UserQuotaService userQuotaService;
+
+    @Autowired
+    private UserModelProviderService userModelProviderService;
+
+    @Autowired
     private OAuthService oauthService;
 
     @Autowired
@@ -163,6 +187,8 @@ class WebAgentApplicationTests {
         assertThat(jwtUtils).isNotNull();
         assertThat(authTokenInterceptor).isNotNull();
         assertThat(userService).isNotNull();
+        assertThat(userQuotaService).isNotNull();
+        assertThat(userModelProviderService).isNotNull();
         assertThat(oauthService).isNotNull();
         assertThat(emailVerificationService).isNotNull();
         assertThat(channelBindService).isNotNull();

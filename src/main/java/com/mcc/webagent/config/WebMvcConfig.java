@@ -36,7 +36,14 @@ public class WebMvcConfig implements WebMvcConfigurer {
                         "/api/artifacts/*/public-download/**");
 
         registry.addInterceptor(adminRoleInterceptor)
-                .addPathPatterns("/api/admin/**", "/api/skills/**")
+                .addPathPatterns(
+                        "/api/admin/**",
+                        "/api/skills/**",
+                        "/api/users",
+                        "/api/users/status",
+                        "/api/quotas/tier",
+                        "/api/quotas/grant",
+                        "/api/quotas/ledger")
                 .excludePathPatterns("/api/skills/available");
     }
 }

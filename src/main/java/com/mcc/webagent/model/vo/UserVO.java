@@ -34,6 +34,8 @@ public class UserVO {
 
     private String avatarUrl;
 
+    private String defaultModelRef;
+
     private Boolean hasPassword;
 
     @Builder.Default

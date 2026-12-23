@@ -4,17 +4,22 @@ import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.common.util.JwtUtils;
 import com.mcc.webagent.common.util.UserContextUtils;
+import com.mcc.webagent.manager.UserAccountManager;
+import com.mcc.webagent.model.po.UserPO;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import org.springframework.http.HttpHeaders;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.when;
 
 /**
  * {@link AuthTokenInterceptor} 拦截鉴权、上下文绑定清理及 OPTIONS/ASYNC 放行单元测试。
@@ -25,6 +30,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class AuthTokenInterceptorTest {
 
     private JwtUtils jwtUtils;
+    private UserAccountManager userAccountManager;
     private AuthTokenInterceptor interceptor;
 
     @BeforeEach
@@ -35,7 +41,14 @@ class AuthTokenInterceptorTest {
         props.getJwt().setCookieName("access_token");
         jwtUtils = new JwtUtils(props);
         jwtUtils.init();
-        interceptor = new AuthTokenInterceptor(jwtUtils);
+        userAccountManager = Mockito.mock(UserAccountManager.class);
+        when(userAccountManager.findActiveUserById(anyLong())).thenAnswer(inv -> {
+            UserPO u = new UserPO();
+            u.setId(inv.getArgument(0));
+            u.setStatus((short) 1);
+            return u;
+        });
+        interceptor = new AuthTokenInterceptor(jwtUtils, userAccountManager);
     }
 
     @AfterEach

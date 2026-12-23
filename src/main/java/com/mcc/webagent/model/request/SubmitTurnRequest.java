@@ -43,4 +43,9 @@ public class SubmitTurnRequest {
      * 是否开启模型内置联网搜索与网页抓取（默认 {@code true}）。
      */
     private Boolean enableWebSearch;
+
+    /**
+     * 可选指定本轮使用的模型引用（{@code "platform"} 或 {@code "provider:{id}:{modelId}"}；留空继承用户默认偏好）。
+     */
+    private String modelRef;
 }

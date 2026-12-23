@@ -98,6 +98,16 @@ webagent:
     secret: ${JWT_SECRET:}
     ttl-seconds: ${JWT_TTL_SECONDS:604800}
     cookie-name: ${JWT_COOKIE_NAME:access_token}
+  security:
+    crypto-secret: ${WEBAGENT_CRYPTO_SECRET:}
+  quota:
+    default-freeze-tokens: ${WEBAGENT_QUOTA_DEFAULT_FREEZE_TOKENS:50000}
+    min-required-tokens: ${WEBAGENT_QUOTA_MIN_REQUIRED_TOKENS:1000}
+    cache-read-discount: ${WEBAGENT_QUOTA_CACHE_READ_DISCOUNT:0.2}
+    step-overdraft-buffer-tokens: ${WEBAGENT_QUOTA_STEP_OVERDRAFT_BUFFER_TOKENS:50000}
+    tier-defaults:
+      "1": ${WEBAGENT_QUOTA_TIER1_TOKENS:5000000}
+      "2": ${WEBAGENT_QUOTA_TIER2_TOKENS:50000000}
   mail:
     provider: ${WEBAGENT_MAIL_PROVIDER:console}     # console / smtp / resend
     from-address: ${WEBAGENT_MAIL_FROM_ADDRESS:no-reply@epsilon.beauty}

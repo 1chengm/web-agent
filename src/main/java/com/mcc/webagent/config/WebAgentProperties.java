@@ -44,6 +44,16 @@ public class WebAgentProperties {
     private Jwt jwt = new Jwt();
 
     /**
+     * 敏感凭据加密安全配置（AES-256-GCM）。
+     */
+    private Security security = new Security();
+
+    /**
+     * 通用资源配额默认阈值与等级基线配置。
+     */
+    private Quota quota = new Quota();
+
+    /**
      * 邮件验证码发信与风控配置。
      */
     private Mail mail = new Mail();
@@ -169,6 +179,45 @@ public class WebAgentProperties {
         private String secret = "";
         private long ttlSeconds = 604800L;
         private String cookieName = "access_token";
+    }
+
+    /**
+     * 敏感凭据加密安全配置（前缀 {@code webagent.security}）。
+     */
+    @Data
+    public static class Security {
+        /** AES-256-GCM 加密主密钥（留空时从 {@code webagent.jwt.secret} 域分离派生）。 */
+        private String cryptoSecret = "";
+    }
+
+    /**
+     * 通用资源配额默认参数与各等级基线（前缀 {@code webagent.quota}）。
+     */
+    @Data
+    public static class Quota {
+        private long defaultFreezeTokens = 50_000L;
+        private long minRequiredTokens = 1_000L;
+        private double cacheReadDiscount = 0.2d;
+        private long stepOverdraftBufferTokens = 50_000L;
+        private Map<String, Long> tierDefaults = new LinkedHashMap<>(Map.of(
+                "1", 5_000_000L,
+                "2", 50_000_000L));
+
+        /**
+         * 解析指定配额等级对应的默认基线额度（0 级无限返回 0L）。
+         */
+        public long resolveTierBaseline(int tierCode) {
+            if (tierCode == 0) {
+                return 0L;
+            }
+            if (tierDefaults != null) {
+                Long configured = tierDefaults.get(String.valueOf(tierCode));
+                if (configured != null && configured >= 0L) {
+                    return configured;
+                }
+            }
+            return tierCode == 2 ? 50_000_000L : 5_000_000L;
+        }
     }
 
     /**

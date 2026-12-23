@@ -1,6 +1,7 @@
 package com.mcc.webagent.agent.context;
 
 import com.mcc.webagent.agent.event.AgentEventMapper;
+import com.mcc.webagent.agent.model.ModelFactory;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -14,9 +15,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public record PptRunContext(
         AgentEventMapper eventMapper,
-        AtomicBoolean stopRequested) {
+        AtomicBoolean stopRequested,
+        ModelFactory.ResolvedModel resolvedModel) {
 
-    private static final PptRunContext NONE = new PptRunContext(null, null);
+    private static final PptRunContext NONE = new PptRunContext(null, null, null);
+
+    public PptRunContext(AgentEventMapper eventMapper, AtomicBoolean stopRequested) {
+        this(eventMapper, stopRequested, null);
+    }
 
     /**
      * 空运行上下文（空对象模式，用于画布直改或无需事件推流与中断的场景）。
@@ -29,10 +35,17 @@ public record PptRunContext(
      * 按需构造运行态上下文，双参数均为空时复用单例 {@link #NONE}。
      */
     public static PptRunContext of(AgentEventMapper eventMapper, AtomicBoolean stopRequested) {
-        if (eventMapper == null && stopRequested == null) {
+        return of(eventMapper, stopRequested, null);
+    }
+
+    public static PptRunContext of(
+            AgentEventMapper eventMapper,
+            AtomicBoolean stopRequested,
+            ModelFactory.ResolvedModel resolvedModel) {
+        if (eventMapper == null && stopRequested == null && resolvedModel == null) {
             return NONE;
         }
-        return new PptRunContext(eventMapper, stopRequested);
+        return new PptRunContext(eventMapper, stopRequested, resolvedModel);
     }
 
     /**
@@ -42,7 +55,7 @@ public record PptRunContext(
         if (turnContext == null) {
             return NONE;
         }
-        return of(turnContext.eventMapper(), turnContext.stopRequested());
+        return of(turnContext.eventMapper(), turnContext.stopRequested(), turnContext.resolvedModel());
     }
 
     /**

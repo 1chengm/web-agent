@@ -7,10 +7,14 @@ import com.mcc.webagent.model.request.EmailRegisterRequest;
 import com.mcc.webagent.model.request.PasswordLoginRequest;
 import com.mcc.webagent.model.request.ResetPasswordRequest;
 import com.mcc.webagent.model.request.SendEmailCodeRequest;
+import com.mcc.webagent.model.request.UpdateModelPreferenceRequest;
 import com.mcc.webagent.model.request.UpdatePasswordRequest;
 import com.mcc.webagent.model.request.UpdateUserRequest;
+import com.mcc.webagent.model.request.UpdateUserStatusRequest;
 import com.mcc.webagent.model.vo.AuthVO;
 import com.mcc.webagent.model.vo.EmailCodeSendVO;
+import com.mcc.webagent.model.vo.UserPageVO;
+import com.mcc.webagent.model.vo.UserSummaryVO;
 import com.mcc.webagent.model.vo.UserVO;
 
 /**
@@ -42,4 +46,19 @@ public interface UserService {
     EmailCodeSendVO sendBindEmailCode(SendBindEmailCodeParam param);
 
     UserVO bindEmail(Long userId, BindEmailRequest request);
+
+    /**
+     * 更新当前登录用户的默认模型偏好（{@code platform} 或 {@code provider:{id}:{modelId}}）。
+     */
+    UserVO updateModelPreference(Long userId, UpdateModelPreferenceRequest request);
+
+    /**
+     * 通用用户管理分页查询（搜索关键词、配额等级与账号状态筛选，受 {@code AdminRoleInterceptor} 守卫）。
+     */
+    UserPageVO listUsers(String keyword, Integer quotaTier, Short status, Integer page, Integer size);
+
+    /**
+     * 启用或禁用目标用户账号（禁止禁用自己或最后一个活跃管理员，受 {@code AdminRoleInterceptor} 守卫）。
+     */
+    UserSummaryVO updateUserStatus(Long operatorUserId, UpdateUserStatusRequest request);
 }

@@ -57,8 +57,22 @@ public class PptLlmClient {
             String systemPrompt,
             String userPrompt,
             AgentEventMapper eventMapper) {
+        return invokeStructuredModel(preferredSlot, null, systemPrompt, userPrompt, eventMapper);
+    }
 
-        ModelFactory.ResolvedModel resolved = modelFactory.resolve(preferredSlot);
+    /**
+     * 通过 AgentScope {@link Model#stream} 流式聚合结构化 JSON 输出，支持透传当轮自定义 {@code overrideModel}。
+     */
+    public String invokeStructuredModel(
+            ModelSlotEnum preferredSlot,
+            ModelFactory.ResolvedModel overrideModel,
+            String systemPrompt,
+            String userPrompt,
+            AgentEventMapper eventMapper) {
+
+        ModelFactory.ResolvedModel resolved = (overrideModel != null && overrideModel.getModel() != null)
+                ? overrideModel
+                : modelFactory.resolve(preferredSlot);
         Model model = resolved.getModel();
 
         List<Msg> messages = List.of(
@@ -121,6 +135,17 @@ public class PptLlmClient {
             String instruction,
             AgentEventMapper eventMapper,
             AtomicBoolean stopRequested) {
+        return generateSingleSlideWithRepair(deck, item, theme, instruction, eventMapper, stopRequested, null);
+    }
+
+    public PptSlideDTO generateSingleSlideWithRepair(
+            PptDeckPO deck,
+            PptOutlineDTO.SlideOutlineItem item,
+            PptThemeDTO theme,
+            String instruction,
+            AgentEventMapper eventMapper,
+            AtomicBoolean stopRequested,
+            ModelFactory.ResolvedModel overrideModel) {
 
         int maxRepairs = Math.max(0, properties.getPpt().getMaxSlideRepairAttempts());
         String sysPrompt = PptPromptUtils.buildSlideSystemPrompt();
@@ -137,7 +162,7 @@ public class PptLlmClient {
                 String prompt = attempt == 0
                         ? userPrompt
                         : PptPromptUtils.buildSlideRepairPrompt(item, lastRaw, lastIssues);
-                lastRaw = invokeStructuredModel(ModelSlotEnum.PPT, sysPrompt, prompt, eventMapper);
+                lastRaw = invokeStructuredModel(ModelSlotEnum.PPT, overrideModel, sysPrompt, prompt, eventMapper);
                 PptSlideDTO slide = PptJsonUtils.parseAndNormalizeSlide(lastRaw, item.getPageIndex());
                 lastIssues = PptLayoutUtils.checkOverflow(slide);
                 if (lastIssues.isEmpty()) {
@@ -164,6 +189,17 @@ public class PptLlmClient {
             PptThemeDTO theme,
             String instruction,
             AgentEventMapper eventMapper) {
+        return rewriteSingleSlideWithRepair(deck, existingSlide, outlineItem, theme, instruction, eventMapper, null);
+    }
+
+    public PptSlideDTO rewriteSingleSlideWithRepair(
+            PptDeckPO deck,
+            PptSlideDTO existingSlide,
+            PptOutlineDTO.SlideOutlineItem outlineItem,
+            PptThemeDTO theme,
+            String instruction,
+            AgentEventMapper eventMapper,
+            ModelFactory.ResolvedModel overrideModel) {
 
         int maxRepairs = Math.max(0, properties.getPpt().getMaxSlideRepairAttempts());
         String sysPrompt = PptPromptUtils.buildSlideSystemPrompt();
@@ -178,7 +214,7 @@ public class PptLlmClient {
                 String prompt = attempt == 0
                         ? basePrompt
                         : PptPromptUtils.buildSlideRepairPrompt(outlineItem, lastRaw, lastIssues);
-                lastRaw = invokeStructuredModel(ModelSlotEnum.PPT, sysPrompt, prompt, eventMapper);
+                lastRaw = invokeStructuredModel(ModelSlotEnum.PPT, overrideModel, sysPrompt, prompt, eventMapper);
                 PptSlideDTO slide = PptJsonUtils.parseAndNormalizeSlide(lastRaw, existingSlide.getPageIndex());
                 lastIssues = PptLayoutUtils.checkOverflow(slide);
                 if (lastIssues.isEmpty()) {

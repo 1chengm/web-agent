@@ -120,7 +120,7 @@ class OAuthServiceImplTest {
         OAuthProviderExecutor executor = new OAuthProviderExecutor(List.of(githubStrategy));
 
         service = new OAuthServiceImpl(
-                executor, accountManager,
+                executor, accountManager, null,
                 avatarHttpClient, fileStorageService, jwtUtils, props, cacheService);
     }
 

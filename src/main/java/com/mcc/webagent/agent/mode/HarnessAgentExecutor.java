@@ -5,6 +5,7 @@ import com.mcc.webagent.agent.context.TurnExecutionHandle;
 import com.mcc.webagent.agent.context.TurnModelOptions;
 import com.mcc.webagent.agent.event.AgentEventMapper;
 import com.mcc.webagent.agent.memory.SharedUserMemoryStore;
+import com.mcc.webagent.agent.middleware.ModelRoutingMiddleware;
 import com.mcc.webagent.agent.middleware.RequestContextMiddleware;
 import com.mcc.webagent.agent.middleware.ToolArgsCaptureMiddleware;
 import com.mcc.webagent.agent.middleware.TurnOptionsMiddleware;
@@ -125,9 +126,22 @@ public class HarnessAgentExecutor {
                 .build();
         runtimeContext.put(TurnExecutionContext.class, ctx);
         runtimeContext.put(AgentEventMapper.class, ctx.eventMapper());
-        runtimeContext.put(
-                TurnModelOptions.class,
-                new TurnModelOptions(ctx.enableThinking(), ctx.enableWebSearch()));
+        ModelFactory.ResolvedModel resolved = ctx.resolvedModel();
+        if (resolved != null) {
+            runtimeContext.put(ModelFactory.ResolvedModel.class, resolved);
+            runtimeContext.put(
+                    TurnModelOptions.class,
+                    new TurnModelOptions(
+                            ctx.enableThinking(),
+                            ctx.enableWebSearch(),
+                            resolved.getProtocol(),
+                            resolved.isPlatformManaged(),
+                            resolved.isSupportsThinking()));
+        } else {
+            runtimeContext.put(
+                    TurnModelOptions.class,
+                    new TurnModelOptions(ctx.enableThinking(), ctx.enableWebSearch()));
+        }
         if (contextCustomizer != null) {
             contextCustomizer.accept(runtimeContext);
         }
@@ -268,6 +282,7 @@ public class HarnessAgentExecutor {
                 .toolExecutionConfig(ExecutionConfig.builder()
                         .timeout(Duration.ofSeconds(properties.getSandbox().getToolTimeoutSeconds()))
                         .build())
+                .middleware(new ModelRoutingMiddleware())
                 .middleware(new TurnOptionsMiddleware())
                 .middleware(new RequestContextMiddleware())
                 .middleware(new ToolArgsCaptureMiddleware(EventSourceEnum.MAIN))

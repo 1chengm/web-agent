@@ -1470,6 +1470,10 @@ class ChannelIngressServiceImplTest {
                 persistenceManager,
                 localAgentStateManager,
                 mock(com.mcc.webagent.service.VisualSelectionService.class),
+                null,
+                null,
+                null,
+                null,
                 directExecutor);
 
         AtomicBoolean callbackInvoked = new AtomicBoolean(false);
@@ -1724,7 +1728,8 @@ class ChannelIngressServiceImplTest {
         TurnServiceImpl localTurnService = new TurnServiceImpl(
                 properties, conversationService, siteService, modeRegistry,
                 mock(com.mcc.webagent.agent.mode.HarnessAgentExecutor.class), localModelFactory,
-                localTurnEventService, localPersistence, localAgentState, null, manualExecutor);
+                localTurnEventService, localPersistence, localAgentState, null,
+                null, null, null, null, manualExecutor);
 
         doAnswer(inv -> {
             java.util.function.Consumer<com.mcc.webagent.agent.context.TurnExecutionHandle> onHandle = inv.getArgument(1);

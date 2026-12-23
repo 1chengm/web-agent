@@ -115,7 +115,7 @@ public class PptSlidesGenerateProcessor implements PptPipelineProcessor {
                             }
                             PptSlideDTO generated = pptLlmClient.generateSingleSlideWithRepair(
                                     deck, item, context.getTheme(), context.getInstruction(),
-                                    context.getEventMapper(), context.getStopRequested());
+                                    context.getEventMapper(), context.getStopRequested(), context.getResolvedModel());
                             if (generated != null) {
                                 slideMap.put(item.getPageIndex(), generated);
                                 int readyNow = completedCounter.incrementAndGet();

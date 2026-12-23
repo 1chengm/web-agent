@@ -662,6 +662,13 @@ public class ChannelIngressServiceImpl implements ChannelIngressService {
                 adapterExecutor.replyText(ctx.getInbound(), busyMsg);
                 return false;
             }
+            if (be.getErrorCode() == ErrorCodeEnum.QUOTA_INSUFFICIENT) {
+                String quotaMsg = "你的平台免费 Token 配额已用尽，可前往 Epsilon 设置中心（"
+                        + properties.getChannel().resolvePublicBaseUrl()
+                        + "）配置自有模型 API Key 后继续无限使用。";
+                adapterExecutor.replyText(ctx.getInbound(), quotaMsg);
+                return false;
+            }
             log.warn("提交内部 IM 轮次失败：convId={}, code={}, msg={}",
                     targetConv.getId(), be.getErrorCode(), be.getMessage());
             adapterExecutor.replyText(ctx.getInbound(), be.getMessage() != null ? be.getMessage() : "提交任务失败，请稍后重试。");

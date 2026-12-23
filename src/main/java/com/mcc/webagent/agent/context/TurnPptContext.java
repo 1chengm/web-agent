@@ -1,6 +1,7 @@
 package com.mcc.webagent.agent.context;
 
 import com.mcc.webagent.agent.event.AgentEventMapper;
+import com.mcc.webagent.agent.model.ModelFactory;
 
 import java.util.Collections;
 import java.util.List;
@@ -24,7 +25,18 @@ public record TurnPptContext(
         Long turnId,
         List<Long> attachmentIds,
         AgentEventMapper eventMapper,
-        AtomicBoolean stopRequested) {
+        AtomicBoolean stopRequested,
+        ModelFactory.ResolvedModel resolvedModel) {
+
+    public TurnPptContext(
+            Long userId,
+            Long conversationId,
+            Long turnId,
+            List<Long> attachmentIds,
+            AgentEventMapper eventMapper,
+            AtomicBoolean stopRequested) {
+        this(userId, conversationId, turnId, attachmentIds, eventMapper, stopRequested, null);
+    }
 
     public TurnPptContext {
         attachmentIds = attachmentIds != null ? List.copyOf(attachmentIds) : Collections.emptyList();

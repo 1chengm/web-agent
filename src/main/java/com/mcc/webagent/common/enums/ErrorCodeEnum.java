@@ -169,6 +169,21 @@ public enum ErrorCodeEnum {
      */
     SITE_DIST_INVALID(30002, HttpStatus.BAD_REQUEST, "Site build artifact validation failed"),
 
+    /**
+     * 平台免费 Token 配额不足。
+     */
+    QUOTA_INSUFFICIENT(30003, HttpStatus.PAYMENT_REQUIRED, "平台免费 Token 配额已用尽，可在设置中配置自有模型 API Key 继续使用"),
+
+    /**
+     * 自定义模型供应商 URL 不合法或命中 SSRF 安全拦截。
+     */
+    PROVIDER_URL_INVALID(30004, HttpStatus.BAD_REQUEST, "模型供应商 API 地址不合法或命中内网安全拦截"),
+
+    /**
+     * 自定义模型供应商数量超过单用户上限。
+     */
+    PROVIDER_LIMIT_EXCEEDED(30005, HttpStatus.BAD_REQUEST, "自定义模型供应商数量已达上限"),
+
     // ==================== 40xxx 通用文件与存储业务错误 ====================
 
     /**
@@ -216,7 +231,12 @@ public enum ErrorCodeEnum {
     /**
      * 邮件发信服务调用失败。
      */
-    MAIL_SEND_FAILED(50004, HttpStatus.BAD_GATEWAY, "邮件发送失败，请稍后重试");
+    MAIL_SEND_FAILED(50004, HttpStatus.BAD_GATEWAY, "邮件发送失败，请稍后重试"),
+
+    /**
+     * 模型供应商连通性检测失败。
+     */
+    PROVIDER_CONNECT_FAILED(50005, HttpStatus.BAD_GATEWAY, "模型供应商连通性检测失败");
 
     private final int code;
     private final HttpStatus httpStatus;

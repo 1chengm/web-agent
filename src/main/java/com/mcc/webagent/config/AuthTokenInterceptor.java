@@ -4,6 +4,7 @@ import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.common.util.JwtUtils;
 import com.mcc.webagent.common.util.UserContextUtils;
+import com.mcc.webagent.manager.UserAccountManager;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -25,6 +26,7 @@ import org.springframework.web.servlet.HandlerInterceptor;
 public class AuthTokenInterceptor implements HandlerInterceptor {
 
     private final JwtUtils jwtUtils;
+    private final UserAccountManager userAccountManager;
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
@@ -35,6 +37,8 @@ public class AuthTokenInterceptor implements HandlerInterceptor {
         String token = jwtUtils.extractToken(request);
         Long userId = jwtUtils.parseUserId(token)
                 .orElseThrow(() -> BusinessException.of(ErrorCodeEnum.UNAUTHORIZED));
+        // 实时校验账号活跃态，确保管理员禁用账号后既有 JWT 立即失效
+        userAccountManager.findActiveUserById(userId);
         UserContextUtils.setUserId(userId);
         return true;
     }

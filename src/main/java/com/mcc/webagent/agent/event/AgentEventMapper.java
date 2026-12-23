@@ -47,6 +47,7 @@ public class AgentEventMapper {
     private final MessageBlockAccumulator blockAccumulator = new MessageBlockAccumulator();
     private final TurnTelemetryProjection telemetryProjection;
     private final Map<String, Boolean> textDeltaSeenBySource = new ConcurrentHashMap<>(4);
+    private volatile Runnable stepGuard;
 
     public AgentEventMapper(Long turnId, TurnEventPublisher publisher, ToolAuditCallback auditCallback) {
         this(turnId, publisher, auditCallback, ModelFactory.DEFAULT_CONTEXT_WINDOW, System.currentTimeMillis());
@@ -107,6 +108,13 @@ public class AgentEventMapper {
     }
 
     /**
+     * 注册步级护栏回调（如平台配额步级防穿仓止损），每次遥测状态推进后触发。
+     */
+    public void setStepGuard(Runnable stepGuard) {
+        this.stepGuard = stepGuard;
+    }
+
+    /**
      * 推送当前轮次最新实时 {@code usage} 增量帧（终态关闭后自动忽略，避免迟到回调写向已关闭流）。
      */
     public void emitUsageSnapshot() {
@@ -115,6 +123,10 @@ public class AgentEventMapper {
         }
         long elapsedMs = Math.max(0L, clock.millis() - turnStartMs);
         publisher.publish(turnId, SseEventTypeEnum.USAGE, telemetryProjection.toUsageFrameData(elapsedMs));
+        Runnable guard = this.stepGuard;
+        if (guard != null) {
+            guard.run();
+        }
     }
 
     /**

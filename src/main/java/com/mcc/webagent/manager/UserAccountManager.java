@@ -28,8 +28,11 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -53,6 +56,16 @@ public class UserAccountManager {
     private final UserRoleMapper userRoleMapper;
 
     private final UserOAuthIdentityMapper oauthIdentityMapper;
+
+    /**
+     * 按主键查询用户（包含已禁用账号，不包含已逻辑删除账号；不存在返回 {@code null}）。
+     */
+    public UserPO findUserById(Long userId) {
+        if (userId == null || userId <= 0L) {
+            return null;
+        }
+        return userMapper.selectById(userId);
+    }
 
     /**
      * 按主键查询活跃用户（不存在或已禁用时抛出业务异常）。
@@ -137,13 +150,25 @@ public class UserAccountManager {
             return;
         }
         OffsetDateTime now = OffsetDateTime.now();
-        if (dto.isClearAvatar()) {
+        if (dto.isClearAvatar() || dto.isClearDefaultModelRef()) {
             LambdaUpdateWrapper<UserPO> wrapper = new LambdaUpdateWrapper<UserPO>()
                     .eq(UserPO::getId, dto.getId())
-                    .set(UserPO::getAvatarUrl, null)
                     .set(UserPO::getUpdatedAt, now);
+            if (dto.isClearAvatar()) {
+                wrapper.set(UserPO::getAvatarUrl, null);
+            } else if (dto.getAvatarUrl() != null) {
+                wrapper.set(UserPO::getAvatarUrl, dto.getAvatarUrl());
+            }
+            if (dto.isClearDefaultModelRef()) {
+                wrapper.set(UserPO::getDefaultModelRef, null);
+            } else if (dto.getDefaultModelRef() != null) {
+                wrapper.set(UserPO::getDefaultModelRef, dto.getDefaultModelRef());
+            }
             if (dto.getNickname() != null) {
                 wrapper.set(UserPO::getNickname, dto.getNickname());
+            }
+            if (dto.getStatus() != null) {
+                wrapper.set(UserPO::getStatus, dto.getStatus());
             }
             userMapper.update(null, wrapper);
             return;
@@ -151,6 +176,158 @@ public class UserAccountManager {
         UserPO entity = BeanCopyUtils.copy(dto, UserPO::new);
         entity.setUpdatedAt(now);
         userMapper.updateById(entity);
+    }
+
+    /**
+     * 当用户当前默认模型引用命中指定前缀（如已删除的 {@code provider:{id}:}）时，将其重置为 {@code null}（平台默认）。
+     */
+    public void clearDefaultModelRefIfMatchesPrefix(Long userId, String refPrefix) {
+        if (userId == null || userId <= 0L || !StringUtils.hasText(refPrefix)) {
+            return;
+        }
+        userMapper.update(null, new LambdaUpdateWrapper<UserPO>()
+                .eq(UserPO::getId, userId)
+                .likeRight(UserPO::getDefaultModelRef, refPrefix)
+                .set(UserPO::getDefaultModelRef, null)
+                .set(UserPO::getUpdatedAt, OffsetDateTime.now()));
+    }
+
+    /**
+     * 统计满足管理筛选条件的用户总数。
+     */
+    public long countUsers(String keyword, Short status, List<Long> userIdsFilter) {
+        if (userIdsFilter != null && userIdsFilter.isEmpty()) {
+            return 0L;
+        }
+        Long count = userMapper.selectCount(buildUserSearchWrapper(keyword, status, userIdsFilter));
+        return count != null ? count : 0L;
+    }
+
+    /**
+     * 分页查询满足管理筛选条件的用户列表（按创建时间倒序）。
+     */
+    public List<UserPO> listUsersPage(
+            String keyword, Short status, List<Long> userIdsFilter, int page, int size) {
+        if (userIdsFilter != null && userIdsFilter.isEmpty()) {
+            return Collections.emptyList();
+        }
+        int safePage = Math.max(1, page);
+        int safeSize = Math.max(1, Math.min(100, size));
+        int offset = (safePage - 1) * safeSize;
+        List<UserPO> rows = userMapper.selectList(buildUserSearchWrapper(keyword, status, userIdsFilter)
+                .orderByDesc(UserPO::getCreatedAt)
+                .orderByDesc(UserPO::getId)
+                .last("LIMIT " + safeSize + " OFFSET " + offset));
+        return rows != null ? rows : Collections.emptyList();
+    }
+
+    /**
+     * 批量查询多个用户启用的角色编码映射（避免管理分页列表 N+1 查询）。
+     */
+    public Map<Long, List<String>> mapRoleCodesByUserIds(List<Long> userIds) {
+        if (userIds == null || userIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<UserRolePO> relations = userRoleMapper.selectList(new LambdaQueryWrapper<UserRolePO>()
+                .in(UserRolePO::getUserId, userIds));
+        if (relations == null || relations.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<Long> roleIds = relations.stream()
+                .map(UserRolePO::getRoleId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        if (roleIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<RolePO> roles = roleMapper.selectList(new LambdaQueryWrapper<RolePO>()
+                .in(RolePO::getId, roleIds)
+                .eq(RolePO::getStatus, UserStatusEnum.NORMAL.getCode()));
+        Map<Long, String> roleIdToCode = new LinkedHashMap<>();
+        if (roles != null) {
+            for (RolePO role : roles) {
+                if (role != null && role.getId() != null && role.getCode() != null) {
+                    roleIdToCode.put(role.getId(), role.getCode());
+                }
+            }
+        }
+        Map<Long, List<String>> result = new LinkedHashMap<>();
+        for (UserRolePO rel : relations) {
+            if (rel == null || rel.getUserId() == null || rel.getRoleId() == null) {
+                continue;
+            }
+            String code = roleIdToCode.get(rel.getRoleId());
+            if (code != null) {
+                result.computeIfAbsent(rel.getUserId(), k -> new ArrayList<>(2)).add(code);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * 统计当前活跃（{@code status == 1}）且具备目标角色的用户人数（用于防止禁用最后一个管理员）。
+     */
+    public long countActiveUsersWithRole(RoleCodeEnum targetRole) {
+        if (targetRole == null) {
+            return 0L;
+        }
+        RolePO role = roleMapper.selectOne(new LambdaQueryWrapper<RolePO>()
+                .eq(RolePO::getCode, targetRole.getCode())
+                .eq(RolePO::getStatus, UserStatusEnum.NORMAL.getCode()));
+        if (role == null || role.getId() == null) {
+            return 0L;
+        }
+        List<UserRolePO> relations = userRoleMapper.selectList(new LambdaQueryWrapper<UserRolePO>()
+                .eq(UserRolePO::getRoleId, role.getId()));
+        if (relations == null || relations.isEmpty()) {
+            return 0L;
+        }
+        List<Long> userIds = relations.stream()
+                .map(UserRolePO::getUserId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        if (userIds.isEmpty()) {
+            return 0L;
+        }
+        Long count = userMapper.selectCount(new LambdaQueryWrapper<UserPO>()
+                .in(UserPO::getId, userIds)
+                .eq(UserPO::getStatus, UserStatusEnum.NORMAL.getCode()));
+        return count != null ? count : 0L;
+    }
+
+    private LambdaQueryWrapper<UserPO> buildUserSearchWrapper(
+            String keyword, Short status, List<Long> userIdsFilter) {
+        LambdaQueryWrapper<UserPO> wrapper = new LambdaQueryWrapper<>();
+        if (status != null) {
+            wrapper.eq(UserPO::getStatus, status);
+        }
+        if (userIdsFilter != null) {
+            wrapper.in(UserPO::getId, userIdsFilter);
+        }
+        if (StringUtils.hasText(keyword)) {
+            String trimmed = keyword.trim();
+            Long parsedId = null;
+            try {
+                long idCandidate = Long.parseLong(trimmed);
+                if (idCandidate > 0L) {
+                    parsedId = idCandidate;
+                }
+            } catch (NumberFormatException ignored) {
+                // 非纯数字按昵称/邮箱模糊搜索
+            }
+            Long finalParsedId = parsedId;
+            wrapper.and(w -> {
+                w.like(UserPO::getNickname, trimmed)
+                        .or()
+                        .like(UserPO::getEmail, trimmed);
+                if (finalParsedId != null) {
+                    w.or().eq(UserPO::getId, finalParsedId);
+                }
+            });
+        }
+        return wrapper;
     }
 
     /**

@@ -1,6 +1,7 @@
 package com.mcc.webagent.agent.context;
 
 import com.mcc.webagent.agent.event.AgentEventMapper;
+import com.mcc.webagent.agent.model.ModelFactory;
 import com.mcc.webagent.common.enums.AgentModeEnum;
 import com.mcc.webagent.common.enums.ChannelChatScopeEnum;
 import com.mcc.webagent.common.enums.ChannelTypeEnum;
@@ -57,7 +58,8 @@ public record TurnExecutionContext(
         ChannelChatScopeEnum sourceScope,
         boolean disableLongTermMemory,
         String promptPrefix,
-        ChannelTaskWindowParam channelWindow) {
+        ChannelTaskWindowParam channelWindow,
+        ModelFactory.ResolvedModel resolvedModel) {
 
     public TurnExecutionContext {
         attachmentIds = attachmentIds != null ? List.copyOf(attachmentIds) : Collections.emptyList();

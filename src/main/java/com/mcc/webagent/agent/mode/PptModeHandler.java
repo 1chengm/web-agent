@@ -91,7 +91,8 @@ public class PptModeHandler implements AgentModeHandler {
                 ctx.turnId(),
                 ctx.attachmentIds(),
                 ctx.eventMapper(),
-                ctx.stopRequested());
+                ctx.stopRequested(),
+                ctx.resolvedModel());
         String effectivePrompt = buildEffectiveUserPrompt(ctx);
         HarnessRunSpec spec = HarnessRunSpec.builder()
                 .mode(mode())

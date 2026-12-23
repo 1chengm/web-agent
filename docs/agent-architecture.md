@@ -1,6 +1,6 @@
 # Epsilon（web-agent）系统架构设计文档（v5.0 · 当前代码实态版）
 
-> **对应代码版本**：`v0.8.9`（2026-12-23）  
+> **对应代码版本**：`v0.10.0`（2026-12-23）  
 > **线上地址**：`https://www.epsilon.beauty`（兜底 IP：`http://118.24.57.135`）  
 > **代码仓库**：`https://cnb.cool/1chengm/web-agent`  
 > **关联文档**：[文档总目录](README.md) · [认证、RBAC、邮件与 OAuth 专题](auth-rbac-oauth.md) · [PostgreSQL Schema](schema.sql) · [CNB CI/CD 部署指南](deploy/cicd.md)
@@ -263,7 +263,9 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
 
 | 控制器 | 路由前缀 | 核心接口 |
 | :--- | :--- | :--- |
-| `UserController` | `/api/users` | **公开**：`POST /email/code`、`POST /register`、`POST /login`、`POST /login/email-code`、`POST /password/reset`、`POST /logout`、`GET /oauth/{provider}/authorize`、`POST /oauth/{provider}/callback`<br>**需登录**：`GET /profile`、`POST /profile/update`、`POST /password/update`、`POST /email/bind-code`、`POST /email/bind`、`POST /oauth/{provider}/bind-url`、`POST /oauth/{provider}/unbind`、`GET /memory`、`POST /memory/update`、`POST /memory/daily/delete`、`GET /usage/daily`（`days=1..90`，PostgreSQL 端按日聚合） |
+| `UserController` | `/api/users` | **公开**：`POST /email/code`、`POST /register`、`POST /login`、`POST /login/email-code`、`POST /password/reset`、`POST /logout`、`GET /oauth/{provider}/authorize`、`POST /oauth/{provider}/callback`<br>**需登录**：`GET /profile`、`POST /profile/update`、`POST /password/update`、`POST /email/bind-code`、`POST /email/bind`、`POST /oauth/{provider}/bind-url`、`POST /oauth/{provider}/unbind`、`GET /memory`、`POST /memory/update`、`POST /memory/daily/delete`、`GET /usage/daily`（`days=1..90`，PostgreSQL 端按日聚合）、`POST /model-preference`（持久化默认模型偏好）<br>**角色守卫（`AdminRoleInterceptor`）**：`GET ""`（通用用户管理分页搜索与配额概览）、`POST /status`（账号启停，防自禁/防禁最后管理员，实时阻断既有 JWT） |
+| `QuotaController` | `/api/quotas` | **需登录**：`GET /me`（查询个人资源配额账户，默认 `LLM_TOKEN`）、`GET /me/ledger`（分页查询个人配额变动流水）<br>**角色守卫（`AdminRoleInterceptor`）**：`POST /tier`（调整用户配额等级 0/1/2，升级自动补齐基线、降级不倒扣）、`POST /grant`（手动赠送/扣减配额）、`GET /ledger`（查看目标用户配额流水）；全操作统一入参 `QuotaOperationDTO` |
+| `ModelProviderController` | `/api/model-providers`、`/api/models` | **需登录**：`GET /api/model-providers`、`POST /api/model-providers/save`（支持 `OPENAI_COMPAT` / `ANTHROPIC`，强制公网 HTTPS + `PublicUrlGuardUtils` SSRF 校验 + `AesGcmCryptoUtils` AES-256-GCM 加密）、`POST /api/model-providers/delete`、`POST /api/model-providers/test`（实时连通性探测）、`GET /api/models/available`（平台默认 + 已启用自定义分组） |
 | `ConversationController` | `/api/chat/conversations` | `POST ""`、`GET ""`、`GET /{id}`（含 `workspaceFiles` 与整会话聚合 `telemetry`）、`GET /{id}/messages`（含助手消息批量回填 `usage`）、`POST /{id}/fork`（`task` 模式拒分叉）、`POST /{id}/promote`、`POST /{id}/delete` |
 | `TurnController` | `/api/chat/turns` | `POST ""`、`POST /edit-last`、`GET /{id}/events`（SSE）、`POST /{id}/stop` |
 | `SiteController` | `/api/sites` | `GET ""`、`GET /{siteId}`、`GET /{siteId}/versions`、`GET /{siteId}/files`、`GET /{siteId}/file`、`GET /{siteId}/download`、`POST /{siteId}/publish`、`POST /{siteId}/rollback` |
@@ -285,7 +287,7 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
 | :--- | :--- | :--- | :--- |
 | **后端运行时** | Java / Spring Boot | `Java 21` / `Spring Boot 4.1.1` | 启用 `server.forward-headers-strategy: native` |
 | **ORM / 数据库** | MyBatis-Plus / PostgreSQL | `mybatis-plus-spring-boot4-starter 3.5.17` / PG `15+` | 含 `PgJsonbTypeHandler` 与 `AuditMetaObjectHandler` |
-| **AI Harness** | AgentScope Java | `2.0.5`（`harness` + `dashscope` + `openai` + `jdbc` + `oss` + `sandbox-agentrun` + `skill-postgresql-repository` + `skill-git-repository`） | 配置 `maven-central-direct` 直连仓库 |
+| **AI Harness** | AgentScope Java | `2.0.5`（`harness` + `dashscope` + `openai` + `anthropic` + `jdbc` + `oss` + `sandbox-agentrun` + `skill-postgresql-repository` + `skill-git-repository`） | 配置 `maven-central-direct` 直连仓库；通过 `ModelRoutingMiddleware(order=10)` 动态切模型 |
 | **缓存与发信** | Spring Data Redis / Spring Boot Mail | Boot 4.1.1 管理 | Redis Stream SSE + Lua 原子脚本 + SMTP 465 SSL |
 | **存储与文档** | Aliyun OSS / MinIO / Apache POI / PDFBox | `aliyun-sdk-oss 3.18.5` / `minio 9.0.4`（OkHttp `5.5.1`）/ `poi-ooxml 5.4.1` / `pdfbox 3.0.5` | `ObjectStorageManager` 统一隔离 `oss`/`minio` |
 | **IM 渠道 SDK** | Feishu `oapi-sdk` / OkHttp | `oapi-sdk 2.8.2` / `okhttp 5.5.1` | 飞书内置 shaded OkHttp 与主工程零冲突；QQ Gateway 复用 `externalOkHttpClient` |
@@ -337,7 +339,7 @@ web-agent/
 | 领域 | 当前现状 | 后续演进建议 |
 | :--- | :--- | :--- |
 | **同域 `<iframe>` 隔离** | 同域部署下所有 `/sites/` 与 `/sites-preview/` 均挂载严格 CSP（`connect-src 'none'; form-action 'none'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'`） | 对外全面开放前，将 `webagent.site.preview-base-url` / `publish-base-url` 切至独立预览子域 + 隔离 Cookie |
-| **RBAC 权限控制** | 已落地 `AdminRoleInterceptor` 实时查库校验 `/api/admin/**` 与 `/api/skills/**`（排除 `/api/skills/available`）的 `ADMIN` 角色，`UserVO.roles` 同步驱动前端技能管理入口显示 | 后续按需基于 `permissions` / `role_permissions` 与资源归属权开放普通用户上传私有 Skill |
+| **RBAC 权限控制** | 已落地 `AdminRoleInterceptor` 实时查库校验 `/api/admin/**`、`/api/skills/**`（排除 `/api/skills/available`）、`/api/users`、`/api/users/status` 与 `/api/quotas/{tier,grant,ledger}` 的 `ADMIN` 角色；`AuthTokenInterceptor` 同步实时校验账号活跃态，确保禁用账号后既有 JWT 立即失效 | 后续按需基于 `permissions` / `role_permissions` 与资源归属权开放普通用户上传私有 Skill |
 | **更多登录方式** | 已上线 邮箱密码 / 邮箱验证码 / GitHub / QQ 互联；手机号登录暂缓（受国内个人开发者短信签名政策限制） | 后续按需评估阿里云「号码认证服务（短信认证）」+ 人机校验，或办理个体户后一次性解锁微信扫码 + 企业短信 |
 | **云端构建沙箱** | 已落地 `strategy/sandbox/` 双引擎策略：支持本地 Docker（默认 1C/1GB）与阿里云 AgentRun（FC 3.0 MicroVM）按 `WEBAGENT_SANDBOX_PROVIDER` 一键切换；接入阿里云 OSS 统一承接业务存储、预签名 `uploads/` 直拉与官方 `OssSnapshotSpec` 快照，支持 100+ 并发连接池 | 后续按需以单类零侵入扩展 E2B / OpenSandbox 策略，并可为 AgentRun 模板配 ACR 自定义镜像预热依赖 |
 | **自动化验证** | 后端 `mvn test` 322 用例 + 前端 Vitest 134 用例及 `vite build` 全部自动化通过 | 同步更新 `e2e-tests/` Playwright 端到端用例适配 Task 模式、Office 预览与 Skill 管理流程 |

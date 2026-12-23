@@ -1,6 +1,7 @@
 package com.mcc.webagent.rpc.http;
 
 import com.mcc.webagent.common.constant.FileConstant;
+import com.mcc.webagent.common.util.PublicUrlGuardUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -11,7 +12,6 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
 import java.io.InputStream;
-import java.net.InetAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -162,46 +162,6 @@ public class ExternalAvatarHttpClient {
      * 校验 URL 仅允许公网 {@code https://} 主机，拦截本地、回环、私网、链路本地（含云元数据）及保留网段。
      */
     static URI validatePublicHttpsUri(String rawUrl) {
-        URI uri = URI.create(rawUrl.trim());
-        if (!"https".equalsIgnoreCase(uri.getScheme())) {
-            throw new IllegalArgumentException("头像拉取仅允许 https 协议");
-        }
-        String host = uri.getHost();
-        if (!StringUtils.hasText(host)) {
-            throw new IllegalArgumentException("头像 URL 缺少有效主机名");
-        }
-        String lowerHost = host.toLowerCase(Locale.ROOT);
-        if ("localhost".equals(lowerHost)
-                || lowerHost.endsWith(".localhost")
-                || lowerHost.endsWith(".local")
-                || lowerHost.endsWith(".internal")) {
-            throw new IllegalArgumentException("禁止访问本地或内网保留域名：" + host);
-        }
-        try {
-            InetAddress[] addresses = InetAddress.getAllByName(host);
-            if (addresses.length == 0) {
-                throw new IllegalArgumentException("主机 DNS 无法解析：" + host);
-            }
-            for (InetAddress addr : addresses) {
-                byte[] ip = addr.getAddress();
-                boolean cgnatOrZero = ip.length == 4
-                        && ((ip[0] & 0xFF) == 0 || ((ip[0] & 0xFF) == 100 && (ip[1] & 0xFF) >= 64 && (ip[1] & 0xFF) <= 127));
-                boolean ipv6Ula = ip.length == 16 && ((ip[0] & 0xFE) == 0xFC);
-                if (addr.isAnyLocalAddress()
-                        || addr.isLoopbackAddress()
-                        || addr.isLinkLocalAddress()
-                        || addr.isSiteLocalAddress()
-                        || addr.isMulticastAddress()
-                        || cgnatOrZero
-                        || ipv6Ula) {
-                    throw new IllegalArgumentException("禁止访问回环、私网或保留网段地址：" + host);
-                }
-            }
-        } catch (IllegalArgumentException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new IllegalArgumentException("主机 DNS 解析失败：" + host);
-        }
-        return uri;
+        return PublicUrlGuardUtils.validatePublicHttpsUri(rawUrl, "头像拉取");
     }
 }

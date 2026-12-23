@@ -50,8 +50,9 @@ create table if not exists users (
     phone_verified boolean      not null default false,      -- 手机号是否已验证
     password_hash  varchar(255),                             -- 加盐 PBKDF2 密码哈希（可空，纯 OAuth/免密用户暂未设密码）
     nickname       varchar(64)  not null,                    -- 前端展示昵称（允许重名与 Emoji）
-    avatar_url     varchar(512),                             -- 头像完整访问 URL（优先本平台 MinIO）
-    status         smallint     not null default 1,          -- 1=正常 0=禁用
+    avatar_url        varchar(512),                             -- 头像完整访问 URL（优先本平台 MinIO）
+    default_model_ref varchar(128),                             -- 用户默认模型偏好（null/'platform' 或 'provider:{id}:{modelId}'）
+    status            smallint     not null default 1,          -- 1=正常 0=禁用
     delete_flag    smallint     not null default 0,          -- 逻辑删除标记：0=未删除 1=已删除（MyBatis-Plus @TableLogic）
     last_login_at  timestamptz,
     created_at     timestamptz  not null default now(),
@@ -183,6 +184,78 @@ create index if not exists idx_oauth_family_union
 
 create index if not exists idx_oauth_user_id
     on user_oauth_identities (user_id)
+    where delete_flag = 0;
+
+-- ---------------------------------------------------------------------
+-- 0.6 user_quota & user_quota_ledger —— 通用用户资源配额与不可变流水账本
+-- ---------------------------------------------------------------------
+create table if not exists user_quota (
+    id            bigserial    primary key,
+    user_id       bigint       not null references users (id),
+    resource_code varchar(32)  not null default 'LLM_TOKEN',
+    quota_tier    smallint     not null default 1,           -- 0=无限(UNLIMITED) 1=默认(STANDARD:5M) 2=会员(PRO:50M)
+    total_amount  bigint       not null default 5000000,
+    frozen_amount bigint       not null default 0,
+    used_amount   bigint       not null default 0,
+    version       int          not null default 0,
+    created_at    timestamptz  not null default now(),
+    updated_at    timestamptz  not null default now(),
+    constraint chk_user_quota_non_negative
+        check (total_amount >= 0 and frozen_amount >= 0 and used_amount >= 0)
+);
+
+create unique index if not exists uk_user_quota_resource
+    on user_quota (user_id, resource_code);
+create index if not exists idx_user_quota_tier
+    on user_quota (resource_code, quota_tier);
+
+create table if not exists user_quota_ledger (
+    id              bigserial    primary key,
+    user_id         bigint       not null references users (id),
+    resource_code   varchar(32)  not null default 'LLM_TOKEN',
+    biz_no          varchar(96)  not null,
+    freeze_biz_no   varchar(96),
+    action_type     varchar(16)  not null,                   -- GRANT / FREEZE / SETTLE / RELEASE / ADJUST
+    amount          bigint       not null,
+    released_frozen bigint       not null default 0,
+    available_after bigint       not null,
+    remark          varchar(255),
+    created_at      timestamptz  not null default now()
+);
+
+create unique index if not exists uk_quota_ledger_biz_no
+    on user_quota_ledger (biz_no);
+create unique index if not exists uk_quota_ledger_freeze_close
+    on user_quota_ledger (freeze_biz_no)
+    where freeze_biz_no is not null;
+create index if not exists idx_quota_ledger_user_time
+    on user_quota_ledger (user_id, resource_code, created_at desc, id desc);
+
+-- ---------------------------------------------------------------------
+-- 0.7 user_model_provider —— 用户自定义模型供应商（BYOK：OPENAI_COMPAT / ANTHROPIC）
+-- ---------------------------------------------------------------------
+create table if not exists user_model_provider (
+    id                 bigserial    primary key,
+    user_id            bigint       not null references users (id),
+    provider_code      varchar(64)  not null,
+    display_name       varchar(64)  not null,
+    protocol           varchar(32)  not null,                -- OPENAI_COMPAT / ANTHROPIC
+    base_url           varchar(512) not null,
+    api_key_ciphertext text         not null,                -- AES-256-GCM 密文（Base64）
+    api_key_iv         varchar(64)  not null,                -- 12 字节随机 IV（Base64）
+    api_key_masked     varchar(32)  not null,                -- 脱敏展示，如 sk-****a1b2
+    models             jsonb        not null default '[]',   -- [{id, label, supportsThinking}]
+    enabled            boolean      not null default true,
+    delete_flag        smallint     not null default 0,
+    created_at         timestamptz  not null default now(),
+    updated_at         timestamptz  not null default now()
+);
+
+create unique index if not exists uk_user_provider_code
+    on user_model_provider (user_id, provider_code)
+    where delete_flag = 0;
+create index if not exists idx_user_provider_user
+    on user_model_provider (user_id, updated_at desc)
     where delete_flag = 0;
 
 -- 初始化基础角色（与部分唯一索引 uk_roles_code 严格匹配）
@@ -566,6 +639,7 @@ create table if not exists public.agentscope_skill_resources (
 -- =====================================================================
 -- 4. 增量迁移脚本索引（均保持幂等，上线前按顺序手工执行）
 --    · docs/2026-12-23-chat-turn-telemetry-migration.sql（chat_turn 死列清理 + 遥测重构 + 历史步数回填）
+--    · docs/2026-12-23-provider-quota-migration.sql（自定义模型供应商 BYOK + 通用资源配额与流水表 + 存量回填）
 -- =====================================================================
 --
 -- 历史 v0.7.0 迁移脚本：web_app 全链路重命名为 task（幂等，上线前人工执行）

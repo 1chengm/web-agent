@@ -1,9 +1,12 @@
 package com.mcc.webagent.agent.model;
 
+import com.mcc.webagent.common.enums.ModelProtocolEnum;
 import com.mcc.webagent.common.enums.ModelProviderEnum;
 import com.mcc.webagent.common.enums.ModelSlotEnum;
+import com.mcc.webagent.common.util.ExpiringCache;
 import com.mcc.webagent.config.WebAgentProperties;
 import io.agentscope.core.model.Model;
+import io.agentscope.extensions.model.anthropic.AnthropicChatModel;
 import io.agentscope.extensions.model.dashscope.DashScopeChatModel;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
 import lombok.AllArgsConstructor;
@@ -12,6 +15,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -30,17 +34,21 @@ import java.util.concurrent.ConcurrentHashMap;
 public class ModelFactory {
 
     public static final int DEFAULT_CONTEXT_WINDOW = 1_000_000;
+    public static final String PLATFORM_MODEL_REF = "platform";
 
     private static final String OPENAI_API_ENV_KEY = "OPENAI-API";
     private static final String OPENAI_STANDARD_ENV_KEY = "OPENAI_API_KEY";
+    private static final int CUSTOM_MODEL_CACHE_CAPACITY = 256;
+    private static final long CUSTOM_MODEL_CACHE_TTL_MS = Duration.ofMinutes(30).toMillis();
 
     private final WebAgentProperties properties;
     private final Environment environment;
     private final Map<String, Model> cache = new ConcurrentHashMap<>(8);
+    private final ExpiringCache<Model> customModelCache = new ExpiringCache<>(CUSTOM_MODEL_CACHE_CAPACITY);
 
     /**
-     * 已解析的模型装配结果：一次性封装生效槽位、动态槽位名、模型标识、流式 {@link Model} 实例与上下文窗口容量，
-     * 避免调用方多次往返拼装槽位回退、模型名与窗口获取。
+     * 已解析的模型装配结果：一次性封装生效槽位、动态槽位名、模型标识、流式 {@link Model} 实例、
+     * 上下文窗口容量与协议/归属元信息（平台模型 vs 用户自定义 BYOK）。
      */
     @Getter
     @AllArgsConstructor
@@ -51,10 +59,69 @@ public class ModelFactory {
         private final String modelName;
         private final Model model;
         private final int contextWindow;
+        private final ModelProtocolEnum protocol;
+        private final boolean platformManaged;
+        private final boolean supportsThinking;
+        private final String modelRef;
 
         public ResolvedModel(ModelSlotEnum slot, String slotName, String modelName, Model model) {
-            this(slot, slotName, modelName, model, DEFAULT_CONTEXT_WINDOW);
+            this(slot, slotName, modelName, model, DEFAULT_CONTEXT_WINDOW,
+                    ModelProtocolEnum.OPENAI_COMPAT, true, true, PLATFORM_MODEL_REF);
         }
+
+        public ResolvedModel(ModelSlotEnum slot, String slotName, String modelName, Model model, int contextWindow) {
+            this(slot, slotName, modelName, model, contextWindow,
+                    ModelProtocolEnum.OPENAI_COMPAT, true, true, PLATFORM_MODEL_REF);
+        }
+    }
+
+    /**
+     * 获取或构建用户自定义 BYOK 流式模型实例（有界 LRU TTL 缓存，窗口统一沿用默认 1M）。
+     */
+    public Model getOrCreateCustomModel(
+            Long providerId,
+            long versionEpochMs,
+            ModelProtocolEnum protocol,
+            String baseUrl,
+            String apiKey,
+            String modelId) {
+        String cacheKey = providerId + ":" + versionEpochMs + ":" + protocol.getCode() + ":" + modelId;
+        return customModelCache.computeIfAbsentOrExpired(
+                cacheKey,
+                CUSTOM_MODEL_CACHE_TTL_MS,
+                () -> buildCustomModel(protocol, baseUrl, apiKey, modelId, true));
+    }
+
+    /**
+     * 构造一次性连通性探针模型（不进缓存）。
+     */
+    public Model buildProbeModel(
+            ModelProtocolEnum protocol, String baseUrl, String apiKey, String modelId) {
+        return buildCustomModel(protocol, baseUrl, apiKey, modelId, false);
+    }
+
+    private Model buildCustomModel(
+            ModelProtocolEnum protocol, String baseUrl, String apiKey, String modelId, boolean stream) {
+        if (protocol == ModelProtocolEnum.ANTHROPIC) {
+            AnthropicChatModel.Builder builder = AnthropicChatModel.builder()
+                    .apiKey(apiKey)
+                    .modelName(modelId)
+                    .contextWindowSize(DEFAULT_CONTEXT_WINDOW)
+                    .stream(stream);
+            if (baseUrl != null && !baseUrl.isBlank()) {
+                builder.baseUrl(baseUrl.trim());
+            }
+            return builder.build();
+        }
+        OpenAIChatModel.Builder builder = OpenAIChatModel.builder()
+                .apiKey(apiKey)
+                .modelName(modelId)
+                .contextWindowSize(DEFAULT_CONTEXT_WINDOW)
+                .stream(stream);
+        if (baseUrl != null && !baseUrl.isBlank()) {
+            builder.baseUrl(baseUrl.trim());
+        }
+        return builder.build();
     }
 
     /**

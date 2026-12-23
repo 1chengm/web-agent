@@ -54,7 +54,8 @@ public class PptAgentSlideRewriteProcessor implements PptPipelineProcessor {
         PptOutlineDTO.SlideOutlineItem outlineItem = PptDeckManager.findOutlineItem(deck.getOutlineJson(), pageIndex);
 
         PptSlideDTO updatedSlide = pptLlmClient.rewriteSingleSlideWithRepair(
-                deck, existingSlide, outlineItem, context.getTheme(), context.getInstruction(), context.getEventMapper());
+                deck, existingSlide, outlineItem, context.getTheme(),
+                context.getInstruction(), context.getEventMapper(), context.getResolvedModel());
         slides.set(targetIdx, updatedSlide);
         context.setSlides(slides);
 

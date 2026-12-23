@@ -16,15 +16,19 @@ import com.mcc.webagent.model.request.PasswordLoginRequest;
 import com.mcc.webagent.model.request.ResetPasswordRequest;
 import com.mcc.webagent.model.request.SendBindEmailCodeRequest;
 import com.mcc.webagent.model.request.SendEmailCodeRequest;
+import com.mcc.webagent.model.request.UpdateModelPreferenceRequest;
 import com.mcc.webagent.model.request.UpdatePasswordRequest;
 import com.mcc.webagent.model.request.UpdateUserMemoryRequest;
 import com.mcc.webagent.model.request.UpdateUserRequest;
+import com.mcc.webagent.model.request.UpdateUserStatusRequest;
 import com.mcc.webagent.model.vo.AuthVO;
 import com.mcc.webagent.model.vo.EmailCodeSendVO;
 import com.mcc.webagent.model.vo.OAuthAuthorizeVO;
 import com.mcc.webagent.model.vo.OAuthCallbackVO;
 import com.mcc.webagent.model.vo.UserDailyUsageVO;
 import com.mcc.webagent.model.vo.UserMemoryVO;
+import com.mcc.webagent.model.vo.UserPageVO;
+import com.mcc.webagent.model.vo.UserSummaryVO;
 import com.mcc.webagent.model.vo.UserVO;
 import com.mcc.webagent.service.OAuthService;
 import com.mcc.webagent.service.UserMemoryService;
@@ -261,5 +265,36 @@ public class UserController {
     @GetMapping("/usage/daily")
     public Result<UserDailyUsageVO> getDailyUsage(@RequestParam(required = false) Integer days) {
         return Result.ok(userUsageService.getDailyUsage(days));
+    }
+
+    /**
+     * 更新当前登录用户的默认模型偏好（{@code platform} 或 {@code provider:{id}:{modelId}}）。
+     */
+    @PostMapping("/model-preference")
+    public Result<UserVO> updateModelPreference(@RequestBody(required = false) UpdateModelPreferenceRequest request) {
+        return Result.ok(userService.updateModelPreference(UserContextUtils.requireUserId(), request));
+    }
+
+    // ==================== 通用用户管理接口（受 AdminRoleInterceptor 守卫） ====================
+
+    /**
+     * 分页查询用户列表（支持关键词搜索、配额等级筛选与状态筛选）。
+     */
+    @GetMapping
+    public Result<UserPageVO> listUsers(
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) Integer tier,
+            @RequestParam(required = false) Short status,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size) {
+        return Result.ok(userService.listUsers(q, tier, status, page, size));
+    }
+
+    /**
+     * 启用或禁用目标用户账号（安全防锁死，禁用后既有 JWT 即时失效）。
+     */
+    @PostMapping("/status")
+    public Result<UserSummaryVO> updateUserStatus(@RequestBody(required = false) UpdateUserStatusRequest request) {
+        return Result.ok(userService.updateUserStatus(UserContextUtils.requireUserId(), request));
     }
 }
