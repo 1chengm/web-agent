@@ -74,8 +74,26 @@ describe('ProfileDialog unified fixed-size settings modal & role gating', () => 
     });
     vi.mocked(skillApi.listSkills).mockResolvedValue([]);
     vi.mocked(userApi.listUsers).mockResolvedValue({
-      items: [],
-      total: 0,
+      items: [
+        {
+          id: 9,
+          email: 'lingstar@example.com',
+          nickname: 'Seven lingstar',
+          avatarUrl: null,
+          status: 1,
+          roles: ['USER'],
+          quotaTier: 1,
+          quotaTierLabel: '普通用户',
+          unlimited: false,
+          totalAmount: 5_000_000,
+          frozenAmount: 0,
+          usedAmount: 0,
+          availableAmount: 5_000_000,
+          createdAt: '2026-12-20T00:00:00Z',
+          lastLoginAt: '2026-12-23T01:00:00Z',
+        },
+      ],
+      total: 1,
       page: 1,
       size: 15,
     });
@@ -147,6 +165,10 @@ describe('ProfileDialog unified fixed-size settings modal & role gating', () => 
     await wrapper.find('[data-testid="profile-tab-users"]').trigger('click');
     await flushPromises();
     expect(wrapper.find('[data-testid="user-management-panel"]').exists()).toBe(true);
+    const userRowLayout = wrapper.find('[data-testid="user-mgmt-row-layout"]');
+    expect(userRowLayout.exists()).toBe(true);
+    expect(userRowLayout.classes()).toContain('flex-col');
+    expect(userRowLayout.classes()).toContain('sm:flex-row');
 
     wrapper.unmount();
   });

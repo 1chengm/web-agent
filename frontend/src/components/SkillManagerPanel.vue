@@ -256,13 +256,13 @@ function verdictBadgeClass(verdict?: string | null): string {
   <div data-testid="skill-manager-panel" class="flex min-h-0 flex-1 flex-col overflow-hidden">
     <!-- Top Sub-Tab Bar -->
     <div
-      class="flex shrink-0 items-center justify-between gap-2 border-b px-5 py-3"
+      class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2.5 sm:px-5 sm:py-3"
       style="border-color: var(--wa-border)"
     >
       <div
         role="tablist"
         aria-label="技能视图切换"
-        class="inline-flex rounded-xl border p-0.5 wa-subtle"
+        class="inline-flex flex-wrap rounded-xl border p-0.5 wa-subtle"
         style="border-color: var(--wa-border)"
       >
         <button
@@ -321,12 +321,12 @@ function verdictBadgeClass(verdict?: string | null): string {
     </div>
 
     <!-- Tab 1: Skill List + Editor -->
-    <div v-if="activeTab === 'manage'" class="flex min-h-0 flex-1 overflow-hidden">
-      <!-- Left List -->
+    <div v-if="activeTab === 'manage'" class="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
+      <!-- Left List (Top Scrollable Strip on Mobile, Sidebar on Desktop) -->
       <div
         role="region"
         aria-label="Skill 列表"
-        class="flex w-56 shrink-0 flex-col border-r wa-subtle"
+        class="flex max-h-44 w-full shrink-0 flex-col border-b wa-subtle md:max-h-none md:w-56 md:border-r md:border-b-0"
         style="border-color: var(--wa-border)"
       >
         <div class="flex-1 space-y-1 overflow-y-auto p-2">

@@ -33,7 +33,7 @@ vi.mock('@/api/user', async (importOriginal) => {
   };
 });
 
-describe('Composer skills popover (no native title sprawl) and DSH model selector', () => {
+describe('Composer responsive pills, hidden skills toolbar, and DSH model selector', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     vi.clearAllMocks();
@@ -94,41 +94,37 @@ describe('Composer skills popover (no native title sprawl) and DSH model selecto
     });
   });
 
-  it('replaces native title tooltip on skills pill with compact popover and switches model with persistence', async () => {
+  it('omits mounted-skills pill/popover, hides model label on mobile, keeps pills nowrap, and switches model', async () => {
     const convStore = useConversationStore();
     convStore.selectedDraftMode = 'task';
 
     const wrapper = mount(Composer);
     await flushPromises();
 
-    // Skills pill MUST NOT have giant native title attribute and matches sibling button height/font
-    const skillsPill = wrapper.find('[data-testid="available-skills-pill"]');
-    expect(skillsPill.exists()).toBe(true);
-    expect(skillsPill.attributes('title')).toBeUndefined();
-    expect(skillsPill.classes()).toContain('min-h-7.5');
-    expect(skillsPill.classes()).toContain('text-xs');
+    // Mounted-skills button and popover MUST NOT be rendered in Composer
+    expect(wrapper.find('[data-testid="available-skills-pill"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="available-skills-popover"]').exists()).toBe(false);
 
-    // Hovering opens compact popover listing skills with full descriptions
-    await skillsPill.trigger('mouseenter');
-    const skillsPop = wrapper.find('[data-testid="available-skills-popover"]');
-    expect(skillsPop.exists()).toBe(true);
-    expect(skillsPill.attributes('aria-expanded')).toBe('true');
-    expect(skillsPop.text()).toContain('agent-browser');
-    expect(skillsPop.text()).toContain('Browser automation CLI for AI agents');
-    expect(skillsPop.text()).toContain('pdf');
-    expect(skillsPop.text()).toContain('Read and generate PDF documents');
+    // Core action pills stay single-line on narrow viewports
+    expect(wrapper.find('[data-testid="toggle-thinking-btn"]').classes()).toContain('whitespace-nowrap');
+    expect(wrapper.find('[data-testid="toggle-web-search-btn"]').classes()).toContain('whitespace-nowrap');
+    expect(wrapper.find('[data-testid="active-draft-mode-chip"]').classes()).toContain('whitespace-nowrap');
 
-    // Model selector positioned in composer switches model and persists preference
+    // Model selector hides full model name below sm (mobile) and reveals it from sm+ (desktop)
     const modelTrigger = wrapper.find('[data-testid="model-selector-trigger"]');
     expect(modelTrigger.exists()).toBe(true);
-    expect(modelTrigger.text()).toContain('Qwen4 Max');
+    const modelLabel = wrapper.find('[data-testid="model-selector-label"]');
+    expect(modelLabel.exists()).toBe(true);
+    expect(modelLabel.classes()).toContain('hidden');
+    expect(modelLabel.classes()).toContain('sm:inline');
+    expect(modelLabel.text()).toContain('Qwen4 Max');
 
     await modelTrigger.trigger('click');
     await wrapper.find('[data-testid="model-option-claude-sonnet-4-5"]').trigger('click');
     await flushPromises();
 
     expect(userApi.updateModelPreference).toHaveBeenCalledWith('provider:3:claude-sonnet-4-5');
-    expect(modelTrigger.text()).toContain('Magpie · Claude Sonnet 4.5');
+    expect(wrapper.find('[data-testid="model-selector-label"]').text()).toContain('Magpie · Claude Sonnet 4.5');
 
     // 402 Quota error banner emits open-settings('models')
     const turnStore = useTurnStore();

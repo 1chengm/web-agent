@@ -89,7 +89,7 @@ public class DockerSandboxStrategy implements SandboxProviderStrategy {
                 运行环境：本地 Docker Linux 沙箱（工作区根目录 `%s`）。
                 已预装核心能力：
                 - 运行时：Node 20（npm / pnpm 9）、Python 3（`/opt/venv`）、Bash、git、curl。
-                - 常用 Python 库：numpy、pandas、matplotlib、seaborn、openpyxl、python-docx、pypdf、reportlab、Pillow、markdown。
+                - 常用 Python 库：numpy、pandas、matplotlib、seaborn、openpyxl、python-docx、python-pptx、pypdf、pymupdf（fitz）、reportlab、Pillow、markdown、requests、beautifulsoup4、lxml。
                 - 浏览器与字体：已预装本地 Chromium、中文字体（Noto CJK）与全局 `agent-browser` CLI，可直接调用 `agent-browser` 进行网页渲染、截图与导出。
                 - 网络策略：%s
                 - 若任务需要上述清单之外的工具或库，先用 1 次合并命令探测后再按需处理。

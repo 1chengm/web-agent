@@ -288,7 +288,7 @@ onBeforeUnmount(() => {
           aria-haspopup="dialog"
           aria-controls="stats-popover-activity"
           :aria-expanded="openPopover === 'activity'"
-          class="inline-flex items-center gap-1.5 rounded-lg px-2 py-0.5 transition hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+          class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-0.5 transition hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
           :style="getTriggerStyle('activity')"
           @click="toggleDockPopover('activity')"
         >
@@ -358,7 +358,7 @@ onBeforeUnmount(() => {
           aria-haspopup="dialog"
           aria-controls="stats-popover-usage"
           :aria-expanded="openPopover === 'usage'"
-          class="inline-flex items-center gap-1.5 rounded-lg px-2 py-0.5 transition hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+          class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-0.5 transition hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
           :style="getTriggerStyle('usage')"
           @click="toggleDockPopover('usage')"
         >
@@ -451,7 +451,7 @@ onBeforeUnmount(() => {
           aria-haspopup="dialog"
           aria-controls="stats-popover-context"
           :aria-expanded="openPopover === 'context'"
-          class="inline-flex items-center gap-1.5 rounded-lg px-2 py-0.5 transition hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+          class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-0.5 transition hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
           :style="getTriggerStyle('context')"
           @click="toggleDockPopover('context')"
         >

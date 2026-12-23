@@ -652,7 +652,7 @@ function formatUpdatedAt(iso?: string | null): string {
   <Teleport to="body">
     <div
       v-if="open"
-      class="fixed inset-0 z-50 flex items-center justify-center p-4"
+      class="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="profile-dialog-title"
@@ -662,7 +662,7 @@ function formatUpdatedAt(iso?: string | null): string {
 
       <div
         data-testid="settings-modal-shell"
-        class="relative flex h-[min(90vh,42rem)] w-[min(95vw,56rem)] flex-col overflow-hidden rounded-2xl border shadow-2xl md:flex-row wa-surface"
+        class="relative flex h-[min(92dvh,42rem)] w-[min(95vw,56rem)] flex-col overflow-hidden rounded-2xl border shadow-2xl md:flex-row wa-surface"
         style="border-color: var(--wa-border); overscroll-behavior: contain"
       >
         <!-- Left Grouped Settings Navigation (Fixed Sidebar on Desktop, Scrollable Strip on Mobile) -->
@@ -706,7 +706,7 @@ function formatUpdatedAt(iso?: string | null): string {
               role="tab"
               data-testid="profile-tab-basic"
               :aria-selected="activeTab === 'profile'"
-              class="inline-flex min-h-8.5 shrink-0 items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium transition"
+              class="inline-flex min-h-8.5 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-left text-xs font-medium transition"
               :class="activeTab === 'profile' ? 'shadow-2xs wa-surface' : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'"
               :style="activeTab === 'profile' ? 'color: var(--wa-text-primary)' : 'color: var(--wa-text-secondary)'"
               @click="activeTab = 'profile'"
@@ -720,7 +720,7 @@ function formatUpdatedAt(iso?: string | null): string {
               role="tab"
               data-testid="profile-tab-security"
               :aria-selected="activeTab === 'security'"
-              class="inline-flex min-h-8.5 shrink-0 items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium transition"
+              class="inline-flex min-h-8.5 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-left text-xs font-medium transition"
               :class="activeTab === 'security' ? 'shadow-2xs wa-surface' : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'"
               :style="activeTab === 'security' ? 'color: var(--wa-text-primary)' : 'color: var(--wa-text-secondary)'"
               @click="activeTab = 'security'"
@@ -741,7 +741,7 @@ function formatUpdatedAt(iso?: string | null): string {
               role="tab"
               data-testid="profile-tab-models"
               :aria-selected="activeTab === 'models'"
-              class="inline-flex min-h-8.5 shrink-0 items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium transition"
+              class="inline-flex min-h-8.5 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-left text-xs font-medium transition"
               :class="activeTab === 'models' ? 'shadow-2xs wa-surface' : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'"
               :style="activeTab === 'models' ? 'color: var(--wa-text-primary)' : 'color: var(--wa-text-secondary)'"
               @click="activeTab = 'models'"
@@ -755,7 +755,7 @@ function formatUpdatedAt(iso?: string | null): string {
               role="tab"
               data-testid="profile-tab-memory"
               :aria-selected="activeTab === 'memory'"
-              class="inline-flex min-h-8.5 shrink-0 items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium transition"
+              class="inline-flex min-h-8.5 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-left text-xs font-medium transition"
               :class="activeTab === 'memory' ? 'shadow-2xs wa-surface' : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'"
               :style="activeTab === 'memory' ? 'color: var(--wa-text-primary)' : 'color: var(--wa-text-secondary)'"
               @click="activeTab = 'memory'"
@@ -769,7 +769,7 @@ function formatUpdatedAt(iso?: string | null): string {
               role="tab"
               data-testid="profile-tab-usage"
               :aria-selected="activeTab === 'usage'"
-              class="inline-flex min-h-8.5 shrink-0 items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium transition"
+              class="inline-flex min-h-8.5 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-left text-xs font-medium transition"
               :class="activeTab === 'usage' ? 'shadow-2xs wa-surface' : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'"
               :style="activeTab === 'usage' ? 'color: var(--wa-text-primary)' : 'color: var(--wa-text-secondary)'"
               @click="
@@ -794,7 +794,7 @@ function formatUpdatedAt(iso?: string | null): string {
                 role="tab"
                 data-testid="profile-tab-skills"
                 :aria-selected="activeTab === 'skills'"
-                class="inline-flex min-h-8.5 shrink-0 items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium transition"
+                class="inline-flex min-h-8.5 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-left text-xs font-medium transition"
                 :class="activeTab === 'skills' ? 'shadow-2xs wa-surface' : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'"
                 :style="activeTab === 'skills' ? 'color: var(--wa-text-primary)' : 'color: var(--wa-text-secondary)'"
                 @click="activeTab = 'skills'"
@@ -808,7 +808,7 @@ function formatUpdatedAt(iso?: string | null): string {
                 role="tab"
                 data-testid="profile-tab-users"
                 :aria-selected="activeTab === 'users'"
-                class="inline-flex min-h-8.5 shrink-0 items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium transition"
+                class="inline-flex min-h-8.5 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-left text-xs font-medium transition"
                 :class="activeTab === 'users' ? 'shadow-2xs wa-surface' : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'"
                 :style="activeTab === 'users' ? 'color: var(--wa-text-primary)' : 'color: var(--wa-text-secondary)'"
                 @click="activeTab = 'users'"
@@ -823,7 +823,7 @@ function formatUpdatedAt(iso?: string | null): string {
         <!-- Right Fixed-Frame Content Area -->
         <div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <header
-            class="flex shrink-0 items-center justify-between gap-3 border-b px-5 py-3.5"
+            class="flex shrink-0 items-center justify-between gap-3 border-b px-3.5 py-3 sm:px-5 sm:py-3.5"
             style="border-color: var(--wa-border)"
           >
             <div class="min-w-0">
@@ -832,7 +832,7 @@ function formatUpdatedAt(iso?: string | null): string {
               </h3>
               <p
                 v-if="currentMeta.subtitle"
-                class="mt-0.5 truncate text-[11.5px]"
+                class="mt-0.5 line-clamp-2 text-[11.5px] sm:truncate"
                 style="color: var(--wa-text-muted)"
               >
                 {{ currentMeta.subtitle }}
@@ -850,7 +850,7 @@ function formatUpdatedAt(iso?: string | null): string {
           </header>
 
         <!-- Tab 1: Basic Profile & Quota Card -->
-        <div v-if="activeTab === 'profile'" class="flex-1 space-y-5 overflow-y-auto px-5 py-5">
+        <div v-if="activeTab === 'profile'" class="flex-1 space-y-5 overflow-y-auto px-3.5 py-4 sm:px-5 sm:py-5">
           <div class="flex items-center gap-4">
             <button
               type="button"
@@ -977,7 +977,7 @@ function formatUpdatedAt(iso?: string | null): string {
         <div
           v-else-if="activeTab === 'security'"
           data-testid="profile-security-panel"
-          class="flex-1 space-y-4 overflow-y-auto px-5 py-4"
+          class="flex-1 space-y-4 overflow-y-auto px-3.5 py-3.5 sm:px-5 sm:py-4"
         >
           <!-- Section 1: Email Bind / Rebind -->
           <section
@@ -1031,7 +1031,7 @@ function formatUpdatedAt(iso?: string | null): string {
                 style="border-color: var(--wa-border); color: var(--wa-text-primary)"
               />
 
-              <div class="flex items-center gap-2">
+              <div class="flex flex-wrap items-center gap-2">
                 <label for="security-email-code-input" class="visually-hidden">邮箱验证码</label>
                 <input
                   id="security-email-code-input"
@@ -1041,7 +1041,7 @@ function formatUpdatedAt(iso?: string | null): string {
                   inputmode="numeric"
                   maxlength="6"
                   placeholder="6 位验证码"
-                  class="min-h-9 min-w-0 flex-1 rounded-lg border px-3 py-1.5 text-xs tracking-widest outline-none transition focus:border-[#0D6E76] wa-surface"
+                  class="min-h-9 min-w-[120px] flex-1 rounded-lg border px-3 py-1.5 text-xs tracking-widest outline-none transition focus:border-[#0D6E76] wa-surface"
                   style="border-color: var(--wa-border); color: var(--wa-text-primary)"
                 />
                 <button
@@ -1559,12 +1559,12 @@ function formatUpdatedAt(iso?: string | null): string {
         </div>
 
         <!-- Tab 3: Custom Model Providers (BYOK) -->
-        <div v-else-if="activeTab === 'models'" class="flex-1 overflow-y-auto px-5 py-4">
+        <div v-else-if="activeTab === 'models'" class="flex-1 overflow-y-auto px-3.5 py-3.5 sm:px-5 sm:py-4">
           <ModelProviderPanel :active="open && activeTab === 'models'" />
         </div>
 
         <!-- Tab 4: User-Level Long-Term Memory (MEMORY.md + Daily Archive) -->
-        <div v-else-if="activeTab === 'memory'" class="flex min-h-0 flex-1 flex-col space-y-4 overflow-y-auto px-5 py-4">
+        <div v-else-if="activeTab === 'memory'" class="flex min-h-0 flex-1 flex-col space-y-4 overflow-y-auto px-3.5 py-3.5 sm:px-5 sm:py-4">
           <div class="space-y-1">
             <div class="flex items-center justify-between gap-2">
               <p class="text-xs font-semibold" style="color: var(--wa-text-primary)">
@@ -1732,7 +1732,7 @@ function formatUpdatedAt(iso?: string | null): string {
         </div>
 
         <!-- Tab 5: Daily Usage Statistics & Quota Ledger -->
-        <div v-else-if="activeTab === 'usage'" class="flex-1 overflow-y-auto px-5 py-4">
+        <div v-else-if="activeTab === 'usage'" class="flex-1 overflow-y-auto px-3.5 py-3.5 sm:px-5 sm:py-4">
           <UserUsagePanel
             :active="open && activeTab === 'usage'"
             :initial-view="usageInitialView"
@@ -1746,7 +1746,7 @@ function formatUpdatedAt(iso?: string | null): string {
         />
 
         <!-- Tab 7: Generic User Management Panel (Admin Only) -->
-        <div v-else-if="activeTab === 'users' && isAdmin" class="flex-1 overflow-y-auto px-5 py-4">
+        <div v-else-if="activeTab === 'users' && isAdmin" class="flex-1 overflow-y-auto px-3.5 py-3.5 sm:px-5 sm:py-4">
           <UserManagementPanel :active="open && activeTab === 'users'" />
         </div>
         </div>

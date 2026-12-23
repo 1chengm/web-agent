@@ -1,6 +1,8 @@
 FROM node:20-bookworm-slim
 
 ENV npm_config_registry=https://registry.npmmirror.com
+ENV PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
+ENV PIP_TRUSTED_HOST=mirrors.aliyun.com
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       python3 python3-venv python3-pip git curl ca-certificates \
@@ -10,13 +12,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
  && /opt/venv/bin/pip install --no-cache-dir --upgrade pip \
  && /opt/venv/bin/pip install --no-cache-dir \
       pandas numpy matplotlib pillow seaborn \
-      openpyxl python-docx pypdf reportlab markdown \
+      openpyxl python-docx python-pptx pypdf "pymupdf<2" reportlab markdown \
+      requests beautifulsoup4 lxml \
  && fc-cache -fv \
  && npm install -g pnpm@9 agent-browser \
  && npm cache clean --force \
  && useradd -m -s /bin/bash agent \
  && mkdir -p /workspace /opt/vue-starter /opt/pnpm-store \
- && chown -R agent:agent /workspace /opt/vue-starter /opt/pnpm-store
+ && chown -R agent:agent /workspace /opt/vue-starter /opt/pnpm-store /opt/venv
 
 # Global env so USER agent inherits registry, shared offline store, Python venv, and headless Chromium for agent-browser
 ENV PATH="/opt/venv/bin:${PATH}"

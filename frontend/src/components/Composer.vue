@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import {
   AlertCircle,
   ArrowUp,
   Atom,
-  ChevronRight,
   Compass,
   Crosshair,
   FileText,
@@ -21,7 +20,6 @@ import { useRouter } from 'vue-router';
 import { uploadArtifactAttachment } from '@/api/ppt';
 import { listAvailableSkills } from '@/api/skill';
 import type { ProfileTab } from '@/components/ProfileDialog.vue';
-import { useAuthStore } from '@/stores/auth';
 import { type DraftMode, useConversationStore } from '@/stores/conversation';
 import { usePptStore } from '@/stores/ppt';
 import { useSelectionStore } from '@/stores/selection';
@@ -42,135 +40,14 @@ const emit = defineEmits<{
 }>();
 
 const router = useRouter();
-const authStore = useAuthStore();
 const conversationStore = useConversationStore();
 const turnStore = useTurnStore();
 const selectionStore = useSelectionStore();
 const siteStore = useSiteStore();
 const pptStore = usePptStore();
 
-const isAdmin = computed(() =>
-  (authStore.user?.roles ?? []).some((r) => r.toUpperCase() === 'ADMIN'),
-);
-
-const skillsTriggerRef = ref<HTMLButtonElement | null>(null);
-const skillsPopoverRef = ref<HTMLElement | null>(null);
-const skillsPopoverOpen = ref(false);
-const skillsFallbackStyle = ref<Record<string, string>>({});
-let skillsHoverCloseTimer: ReturnType<typeof setTimeout> | null = null;
-
-const supportsNativePopover =
-  typeof HTMLElement !== 'undefined' &&
-  typeof HTMLElement.prototype.showPopover === 'function';
-
-function supportsAnchorPositioning(): boolean {
-  return (
-    typeof CSS !== 'undefined' &&
-    typeof CSS.supports === 'function' &&
-    CSS.supports('position-area', 'block-start')
-  );
-}
-
-function computeSkillsFallbackCoords(): Record<string, string> {
-  const trigger = skillsTriggerRef.value;
-  if (!trigger || typeof window === 'undefined') return {};
-  const rect = trigger.getBoundingClientRect();
-  const widthPx = 320;
-  const margin = 12;
-  const left = Math.min(
-    Math.max(margin, rect.left),
-    Math.max(margin, window.innerWidth - widthPx - margin),
-  );
-  const bottom = Math.max(margin, window.innerHeight - rect.top + 8);
-  return { left: `${Math.round(left)}px`, bottom: `${Math.round(bottom)}px` };
-}
-
-function cancelSkillsHoverClose(): void {
-  if (skillsHoverCloseTimer !== null) {
-    clearTimeout(skillsHoverCloseTimer);
-    skillsHoverCloseTimer = null;
-  }
-}
-
-function openSkillsPopover(): void {
-  cancelSkillsHoverClose();
-  if (skillsPopoverOpen.value) return;
-  const el = skillsPopoverRef.value;
-  skillsFallbackStyle.value = supportsAnchorPositioning() ? {} : computeSkillsFallbackCoords();
-  if (supportsNativePopover && el && typeof el.showPopover === 'function') {
-    try {
-      if (!el.matches(':popover-open')) el.showPopover();
-      skillsPopoverOpen.value = true;
-      return;
-    } catch {
-      // fallback
-    }
-  }
-  skillsPopoverOpen.value = true;
-}
-
-function closeSkillsPopover(): void {
-  cancelSkillsHoverClose();
-  const el = skillsPopoverRef.value;
-  if (supportsNativePopover && el && typeof el.hidePopover === 'function') {
-    try {
-      if (el.matches(':popover-open')) el.hidePopover();
-    } catch {
-      // ignore
-    }
-  }
-  skillsPopoverOpen.value = false;
-}
-
-function scheduleSkillsHoverClose(): void {
-  cancelSkillsHoverClose();
-  skillsHoverCloseTimer = setTimeout(() => {
-    closeSkillsPopover();
-  }, 150);
-}
-
-function toggleSkillsPopover(): void {
-  if (skillsPopoverOpen.value) {
-    closeSkillsPopover();
-  } else {
-    openSkillsPopover();
-  }
-}
-
-function handleSkillsPopoverToggle(event: Event): void {
-  const evt = event as ToggleEvent;
-  skillsPopoverOpen.value = evt.newState === 'open';
-}
-
-function handleOpenSkillsSettings(): void {
-  if (skillsPopoverOpen.value) closeSkillsPopover();
-  emit('open-settings', 'skills');
-}
-
-function handleDocClickSkills(event: MouseEvent): void {
-  if (supportsNativePopover || !skillsPopoverOpen.value) return;
-  const target = event.target as Node | null;
-  if (
-    target &&
-    !skillsTriggerRef.value?.contains(target) &&
-    !skillsPopoverRef.value?.contains(target)
-  ) {
-    skillsPopoverOpen.value = false;
-  }
-}
-
 onMounted(() => {
-  if (typeof document !== 'undefined') {
-    document.addEventListener('click', handleDocClickSkills);
-  }
   void ensureSkillsLoaded();
-});
-
-onBeforeUnmount(() => {
-  cancelSkillsHoverClose();
-  if (typeof document !== 'undefined') {
-    document.removeEventListener('click', handleDocClickSkills);
-  }
 });
 
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
@@ -869,16 +746,16 @@ function handleTextareaKeydown(event: KeyboardEvent): void {
           @change="handleFileChange"
         />
 
-        <!-- Bottom Inline Controls Bar inside Card (DeepSeek-inspired pill layout) -->
-        <div class="mt-2 flex items-end justify-between gap-2 pt-1">
+        <!-- Bottom Inline Controls Bar inside Card (Responsive DeepSeek-inspired pill layout) -->
+        <div class="mt-2 flex flex-wrap items-center justify-between gap-2 pt-1">
           <!-- Left: Deep Thinking + Web Search Toggles + Active Mode Badge -->
-          <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          <div class="flex min-w-0 flex-wrap items-center gap-1.5">
             <button
               type="button"
               data-testid="toggle-thinking-btn"
               :aria-pressed="turnStore.enableThinking"
               :title="turnStore.enableThinking ? '深度思考已开启（点击关闭）' : '点击开启深度思考'"
-              class="inline-flex min-h-7.5 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition"
+              class="inline-flex min-h-7.5 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2 py-1 text-xs font-medium transition sm:gap-1.5 sm:px-2.5"
               :style="
                 turnStore.enableThinking
                   ? 'background-color: var(--wa-brand-soft); border-color: color-mix(in oklab, var(--wa-brand) 38%, transparent); color: var(--wa-brand-text)'
@@ -886,7 +763,7 @@ function handleTextareaKeydown(event: KeyboardEvent): void {
               "
               @click="turnStore.toggleThinking()"
             >
-              <Atom class="h-3.5 w-3.5" aria-hidden="true" />
+              <Atom class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>深度思考</span>
             </button>
 
@@ -899,7 +776,7 @@ function handleTextareaKeydown(event: KeyboardEvent): void {
                   ? '智能联网搜索与网页抓取已开启（点击关闭）'
                   : '点击开启模型内置联网搜索与网页抓取'
               "
-              class="inline-flex min-h-7.5 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition"
+              class="inline-flex min-h-7.5 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2 py-1 text-xs font-medium transition sm:gap-1.5 sm:px-2.5"
               :style="
                 turnStore.enableWebSearch
                   ? 'background-color: var(--wa-brand-soft); border-color: color-mix(in oklab, var(--wa-brand) 38%, transparent); color: var(--wa-brand-text)'
@@ -907,7 +784,7 @@ function handleTextareaKeydown(event: KeyboardEvent): void {
               "
               @click="turnStore.toggleWebSearch()"
             >
-              <Globe class="h-3.5 w-3.5" aria-hidden="true" />
+              <Globe class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>联网搜索</span>
             </button>
 
@@ -916,13 +793,13 @@ function handleTextareaKeydown(event: KeyboardEvent): void {
               type="button"
               data-testid="active-draft-mode-chip"
               aria-label="退出 Task 工作模式，返回普通对话"
-              class="inline-flex min-h-7.5 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition hover:opacity-85"
+              class="inline-flex min-h-7.5 shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-1 text-xs font-medium transition hover:opacity-85 sm:gap-1.5 sm:px-2.5"
               style="background-color: var(--wa-emerald-soft); color: var(--wa-emerald-text)"
               @click="conversationStore.selectedDraftMode = 'chat'"
             >
-              <Layers class="h-3.5 w-3.5" aria-hidden="true" />
+              <Layers class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>Task 模式</span>
-              <X class="h-3 w-3 opacity-75" aria-hidden="true" />
+              <X class="h-3 w-3 shrink-0 opacity-75" aria-hidden="true" />
             </button>
 
             <button
@@ -930,112 +807,36 @@ function handleTextareaKeydown(event: KeyboardEvent): void {
               type="button"
               data-testid="active-draft-mode-chip"
               aria-label="退出 PPT 生成模式，返回普通对话"
-              class="inline-flex min-h-7.5 items-center gap-1.5 rounded-full bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-700 transition hover:opacity-85 dark:text-amber-300"
+              class="inline-flex min-h-7.5 shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-amber-500/15 px-2 py-1 text-xs font-medium text-amber-700 transition hover:opacity-85 dark:text-amber-300 sm:gap-1.5 sm:px-2.5"
               @click="conversationStore.selectedDraftMode = 'chat'"
             >
-              <Presentation class="h-3.5 w-3.5" aria-hidden="true" />
+              <Presentation class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>PPT 生成</span>
-              <X class="h-3 w-3 opacity-75" aria-hidden="true" />
+              <X class="h-3 w-3 shrink-0 opacity-75" aria-hidden="true" />
             </button>
 
             <span
               v-else-if="conversationStore.activeConversation?.mode === 'task'"
               data-testid="locked-mode-badge"
-              class="inline-flex min-h-7.5 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium"
+              class="inline-flex min-h-7.5 shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-1 text-xs font-medium sm:gap-1.5 sm:px-2.5"
               style="background-color: var(--wa-emerald-soft); color: var(--wa-emerald-text)"
             >
-              <Layers class="h-3.5 w-3.5" aria-hidden="true" />
+              <Layers class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>Task 模式</span>
             </span>
 
             <span
               v-else-if="conversationStore.activeConversation?.mode === 'ppt'"
               data-testid="locked-mode-badge"
-              class="inline-flex min-h-7.5 items-center gap-1.5 rounded-full bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-700 dark:text-amber-300"
+              class="inline-flex min-h-7.5 shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-amber-500/15 px-2 py-1 text-xs font-medium text-amber-700 dark:text-amber-300 sm:gap-1.5 sm:px-2.5"
             >
-              <Presentation class="h-3.5 w-3.5" aria-hidden="true" />
+              <Presentation class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>PPT 生成</span>
             </span>
-
-            <div
-              v-if="conversationStore.currentMode === 'task' && availableSkills.length > 0"
-              class="relative inline-flex"
-              @mouseenter="openSkillsPopover"
-              @mouseleave="scheduleSkillsHoverClose"
-            >
-              <button
-                ref="skillsTriggerRef"
-                type="button"
-                data-testid="available-skills-pill"
-                :aria-expanded="skillsPopoverOpen"
-                class="wa-skills-anchor inline-flex min-h-7.5 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition hover:opacity-85 wa-surface"
-                style="border-color: var(--wa-border); color: var(--wa-text-secondary)"
-                @mouseenter="openSkillsPopover"
-                @click="toggleSkillsPopover"
-              >
-                <Sparkles class="h-3.5 w-3.5 text-emerald-500" aria-hidden="true" />
-                <span>已挂载 {{ availableSkills.length }} 项技能</span>
-              </button>
-
-              <div
-                ref="skillsPopoverRef"
-                popover="auto"
-                data-testid="available-skills-popover"
-                class="wa-skills-popover w-80 rounded-2xl border p-2.5 shadow-xl wa-elevated"
-                :class="!supportsNativePopover && !skillsPopoverOpen ? 'hidden' : ''"
-                :style="skillsFallbackStyle"
-                @mouseenter="cancelSkillsHoverClose"
-                @mouseleave="scheduleSkillsHoverClose"
-                @toggle="handleSkillsPopoverToggle"
-              >
-                <div class="mb-1.5 flex items-center justify-between px-1">
-                  <span class="text-xs font-semibold" style="color: var(--wa-text-primary)">
-                    已挂载技能（{{ availableSkills.length }}）
-                  </span>
-                </div>
-                <ul class="max-h-64 space-y-1.5 overflow-y-auto pr-0.5">
-                  <li
-                    v-for="skill in availableSkills"
-                    :key="skill.name"
-                    class="rounded-xl px-2.5 py-1.5 transition hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
-                  >
-                    <div class="flex items-center gap-1.5">
-                      <Sparkles class="h-3.5 w-3.5 shrink-0 text-emerald-500" aria-hidden="true" />
-                      <span class="truncate text-xs font-semibold" style="color: var(--wa-text-primary)">
-                        {{ skill.name }}
-                      </span>
-                    </div>
-                    <p
-                      v-if="skill.description"
-                      class="mt-0.5 line-clamp-3 pl-5 text-[11px] leading-relaxed"
-                      style="color: var(--wa-text-muted)"
-                    >
-                      {{ skill.description }}
-                    </p>
-                  </li>
-                </ul>
-                <div
-                  v-if="isAdmin"
-                  class="mt-1.5 border-t pt-1.5"
-                  style="border-color: var(--wa-border)"
-                >
-                  <button
-                    type="button"
-                    data-testid="skills-popover-manage-btn"
-                    class="flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-xs font-medium transition hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
-                    style="color: var(--wa-brand-text)"
-                    @click="handleOpenSkillsSettings"
-                  >
-                    <span>前往技能仓库管理</span>
-                    <ChevronRight class="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
-            </div>
           </div>
 
-          <!-- Right: Model Selector (DSH style) + Attachment Paperclip + Circular Send / Stop Button -->
-          <div class="flex shrink-0 items-center gap-1 sm:gap-1.5">
+          <!-- Right: Model Selector (compact icon on mobile, full name on sm+) + Attachment Paperclip + Circular Send / Stop Button -->
+          <div class="ml-auto flex shrink-0 items-center gap-1 sm:gap-1.5">
             <ModelSelectorPopover @manage-providers="emit('open-settings', 'models')" />
 
             <button
@@ -1086,32 +887,3 @@ function handleTextareaKeydown(event: KeyboardEvent): void {
     </div>
   </div>
 </template>
-
-<style scoped>
-.wa-skills-anchor {
-  anchor-name: --composer-skills-pill;
-}
-
-.wa-skills-popover {
-  border-color: var(--wa-border);
-  position: fixed;
-  z-index: 60;
-}
-
-@supports (position-area: block-start) {
-  .wa-skills-popover[popover] {
-    position-anchor: --composer-skills-pill;
-    position-area: block-start span-inline-end;
-    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
-    inset: auto;
-    margin: 0 0 8px 0;
-  }
-}
-
-@supports not (position-area: block-start) {
-  .wa-skills-popover[popover] {
-    inset: auto;
-    margin: 0;
-  }
-}
-</style>

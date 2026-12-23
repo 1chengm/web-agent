@@ -17,6 +17,8 @@ ARG BASE_IMAGE=serverless-registry.cn-hangzhou.cr.aliyuncs.com/functionai/sandbo
 FROM ${BASE_IMAGE}
 
 ENV npm_config_registry=https://registry.npmmirror.com
+ENV PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
+ENV PIP_TRUSTED_HOST=mirrors.aliyun.com
 ENV MPLCONFIGDIR=/tmp/matplotlib
 ENV AGENT_BROWSER_NO_VERSION_CHECK=1
 
@@ -28,10 +30,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
  && for cfg in /etc/pip.conf /root/.config/pip/pip.conf /home/user/.config/pip/pip.conf; do \
       if [ -f "$cfg" ]; then sed -i '/^\s*user\s*=/Id' "$cfg"; fi; \
     done \
- # 在基础镜像已有 numpy/pandas/openpyxl/python-docx/Pillow/requests 上补齐高 ROI 通用库（含 pymupdf 便于 PDF 校验）
+ # 在基础镜像已有 numpy/pandas/openpyxl/python-docx/Pillow/requests 上补齐高 ROI 通用库（锁定 pymupdf<2 避开 2.x 拉入 onnxruntime 膨胀）
  && PIP_USER=0 PIP_BREAK_SYSTEM_PACKAGES=1 python3 -m pip install --no-cache-dir \
       -i https://mirrors.aliyun.com/pypi/simple/ \
-      matplotlib seaborn pypdf pymupdf reportlab markdown python-pptx \
+      matplotlib seaborn pypdf "pymupdf<2" reportlab markdown python-pptx beautifulsoup4 lxml \
  # 暴露内置 Chrome 至 PATH，便于脚本与工具直接探测
  && ([ -x /usr/local/chrome/chrome ] && ln -sf /usr/local/chrome/chrome /usr/local/bin/chromium || true) \
  # 全局安装 agent-browser 至 /usr/local/bin，使 root 与 user 均直接可用（复用常驻 Chrome CDP 9222）

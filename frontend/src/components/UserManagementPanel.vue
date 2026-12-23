@@ -285,7 +285,7 @@ function formatDateTime(iso?: string | null): string {
   <div data-testid="user-management-panel" class="wa-tabular-nums space-y-3.5">
     <!-- Filter Bar: Fuzzy Nickname/Email Search + Styled Selects + Single Search Button -->
     <div class="flex flex-wrap items-center gap-2">
-      <div class="relative min-w-[180px] flex-1">
+      <div class="relative w-full sm:min-w-[180px] sm:flex-1">
         <Search class="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 opacity-50" aria-hidden="true" />
         <input
           v-model="keyword"
@@ -301,7 +301,7 @@ function formatDateTime(iso?: string | null): string {
       <select
         v-model="tierFilter"
         aria-label="按配额等级筛选"
-        class="wa-select min-h-8.5 text-xs"
+        class="wa-select min-h-8.5 min-w-0 flex-1 text-xs sm:flex-none"
         @change="handleSearch"
       >
         <option value="all">全部等级</option>
@@ -313,7 +313,7 @@ function formatDateTime(iso?: string | null): string {
       <select
         v-model="statusFilter"
         aria-label="按账号状态筛选"
-        class="wa-select min-h-8.5 text-xs"
+        class="wa-select min-h-8.5 min-w-0 flex-1 text-xs sm:flex-none"
         @change="handleSearch"
       >
         <option value="all">全部状态</option>
@@ -325,7 +325,7 @@ function formatDateTime(iso?: string | null): string {
         type="button"
         data-testid="user-mgmt-search-btn"
         :disabled="loading"
-        class="inline-flex min-h-8.5 items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium transition hover:opacity-90 disabled:opacity-60"
+        class="inline-flex min-h-8.5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-1.5 text-xs font-medium transition hover:opacity-90 disabled:opacity-60"
         style="background-color: var(--wa-brand); color: var(--wa-brand-fg)"
         @click="handleSearch"
       >
@@ -377,27 +377,30 @@ function formatDateTime(iso?: string | null): string {
         class="rounded-2xl border p-3.5 wa-surface"
         style="border-color: var(--wa-border)"
       >
-        <div class="flex flex-wrap items-start justify-between gap-2.5">
-          <div class="min-w-0 flex-1 space-y-1">
+        <div
+          data-testid="user-mgmt-row-layout"
+          class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between"
+        >
+          <div class="min-w-0 flex-1 space-y-1.5">
             <div class="flex flex-wrap items-center gap-1.5">
-              <span class="text-sm font-semibold" style="color: var(--wa-text-primary)">
+              <span class="break-words text-sm font-semibold" style="color: var(--wa-text-primary)">
                 {{ u.nickname }}
               </span>
               <span
                 v-if="u.roles.includes('ADMIN')"
-                class="inline-flex items-center gap-0.5 rounded-full bg-purple-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-purple-700 dark:text-purple-300"
+                class="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full bg-purple-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-purple-700 dark:text-purple-300"
               >
                 <Shield class="h-2.5 w-2.5" aria-hidden="true" />
                 管理员
               </span>
               <span
-                class="rounded-full px-2 py-0.5 text-[10.5px] font-medium"
+                class="shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[10.5px] font-medium"
                 :class="tierBadgeClass(u.quotaTier)"
               >
                 {{ u.quotaTierLabel }}
               </span>
               <span
-                class="rounded-full px-1.5 py-0.5 text-[10px] font-medium"
+                class="shrink-0 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-medium"
                 :class="
                   u.status === 1
                     ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
@@ -408,11 +411,11 @@ function formatDateTime(iso?: string | null): string {
               </span>
             </div>
 
-            <p class="truncate text-xs" style="color: var(--wa-text-secondary)">
+            <p class="break-words text-xs sm:truncate" style="color: var(--wa-text-secondary)">
               {{ u.email || '未绑定邮箱' }} · 最近登录：{{ formatDateTime(u.lastLoginAt) }}
             </p>
 
-            <p class="text-[11px]" style="color: var(--wa-text-muted)">
+            <p class="text-[11px] leading-relaxed" style="color: var(--wa-text-muted)">
               <template v-if="u.unlimited">
                 配额：无限额度
               </template>
@@ -425,12 +428,15 @@ function formatDateTime(iso?: string | null): string {
             </p>
           </div>
 
-          <div class="flex shrink-0 flex-wrap items-center gap-1.5">
+          <div
+            class="flex shrink-0 flex-wrap items-center gap-1.5 border-t pt-2.5 sm:border-t-0 sm:pt-0"
+            style="border-color: var(--wa-border)"
+          >
             <button
               type="button"
               :data-testid="`user-tier-btn-${u.id}`"
               :aria-expanded="tierTargetId === u.id"
-              class="inline-flex min-h-7.5 items-center gap-1 rounded-lg border px-2 py-1 text-[11.5px] font-medium transition hover:opacity-85"
+              class="inline-flex min-h-7.5 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border px-2 py-1 text-[11.5px] font-medium transition hover:opacity-85"
               :class="tierTargetId === u.id ? 'wa-subtle' : 'wa-surface'"
               style="border-color: var(--wa-border); color: var(--wa-text-primary)"
               @click="toggleTierEditor(u)"
@@ -443,7 +449,7 @@ function formatDateTime(iso?: string | null): string {
               type="button"
               :data-testid="`user-grant-btn-${u.id}`"
               :aria-expanded="grantTargetId === u.id"
-              class="inline-flex min-h-7.5 items-center gap-1 rounded-lg border px-2 py-1 text-[11.5px] font-medium transition hover:opacity-85"
+              class="inline-flex min-h-7.5 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border px-2 py-1 text-[11.5px] font-medium transition hover:opacity-85"
               :class="grantTargetId === u.id ? 'wa-subtle' : 'wa-surface'"
               style="border-color: var(--wa-border); color: var(--wa-text-primary)"
               @click="toggleGrantEditor(u)"
@@ -456,7 +462,7 @@ function formatDateTime(iso?: string | null): string {
               type="button"
               :data-testid="`user-ledger-btn-${u.id}`"
               :aria-expanded="ledgerTargetId === u.id"
-              class="inline-flex min-h-7.5 items-center gap-1 rounded-lg border px-2 py-1 text-[11.5px] font-medium transition hover:opacity-85"
+              class="inline-flex min-h-7.5 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border px-2 py-1 text-[11.5px] font-medium transition hover:opacity-85"
               :class="ledgerTargetId === u.id ? 'wa-subtle' : 'wa-surface'"
               style="border-color: var(--wa-border); color: var(--wa-text-secondary)"
               @click="toggleLedgerDrawer(u, 1)"
@@ -470,7 +476,7 @@ function formatDateTime(iso?: string | null): string {
               :data-testid="`user-status-btn-${u.id}`"
               :disabled="statusUpdatingId === u.id || u.id === authStore.user?.id"
               :title="u.id === authStore.user?.id ? '不可禁用当前登录账号' : (u.status === 1 ? '禁用该账号' : '启用该账号')"
-              class="inline-flex min-h-7.5 items-center gap-1 rounded-lg border px-2 py-1 text-[11.5px] font-medium transition disabled:cursor-not-allowed disabled:opacity-40"
+              class="inline-flex min-h-7.5 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border px-2 py-1 text-[11.5px] font-medium transition disabled:cursor-not-allowed disabled:opacity-40"
               :class="
                 u.status === 1
                   ? 'border-red-500/30 text-red-500 hover:bg-red-500/10'
@@ -496,7 +502,7 @@ function formatDateTime(iso?: string | null): string {
           <select
             v-model.number="tierSelection"
             aria-label="选择配额等级"
-            class="wa-select min-h-8 w-44 shrink-0 text-xs"
+            class="wa-select min-h-8 w-full shrink-0 text-xs sm:w-44"
           >
             <option :value="0">0 级 · 无限额度</option>
             <option :value="1">1 级 · 普通（5M）</option>
@@ -570,7 +576,7 @@ function formatDateTime(iso?: string | null): string {
               v-model="grantAmount"
               type="number"
               placeholder="正数赠送 / 负数扣减"
-              class="min-h-8 w-36 shrink-0 rounded-xl border px-3 py-1 font-mono text-xs outline-none focus:border-[#0D6E76] wa-subtle"
+              class="min-h-8 w-full shrink-0 rounded-xl border px-3 py-1 font-mono text-xs outline-none focus:border-[#0D6E76] wa-subtle sm:w-36"
               style="border-color: var(--wa-border); color: var(--wa-text-primary)"
             />
             <input
@@ -623,7 +629,14 @@ function formatDateTime(iso?: string | null): string {
           <div v-else-if="ledgerItems.length === 0" class="py-3 text-center text-xs" style="color: var(--wa-text-muted)">
             暂无流水记录
           </div>
-          <div v-else class="max-h-48 overflow-y-auto rounded-xl border wa-subtle" style="border-color: var(--wa-border)">
+          <div
+            v-else
+            tabindex="0"
+            role="region"
+            aria-label="用户配额流水表"
+            class="max-h-48 overflow-auto rounded-xl border wa-subtle"
+            style="border-color: var(--wa-border)"
+          >
             <table class="w-full border-collapse text-left text-[11px]">
               <thead>
                 <tr class="border-b" style="border-color: var(--wa-border); color: var(--wa-text-muted)">

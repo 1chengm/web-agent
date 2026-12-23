@@ -164,8 +164,9 @@ onBeforeUnmount(() => {
       type="button"
       data-testid="model-selector-trigger"
       :aria-expanded="isOpen"
-      title="切换对话模型"
-      class="wa-model-anchor inline-flex h-8 max-w-[190px] items-center gap-1 rounded-full px-2.5 text-xs font-medium transition hover:bg-black/[0.05] dark:hover:bg-white/[0.07]"
+      :aria-label="`切换对话模型：${currentLabel}`"
+      :title="`切换对话模型：${currentLabel}`"
+      class="wa-model-anchor inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 text-xs font-medium transition hover:bg-black/[0.05] dark:hover:bg-white/[0.07] sm:max-w-[190px] sm:px-2.5"
       style="color: var(--wa-text-secondary)"
       @click="toggleMenu"
     >
@@ -174,7 +175,12 @@ onBeforeUnmount(() => {
         class="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400"
         aria-hidden="true"
       />
-      <span class="truncate">{{ currentLabel }}</span>
+      <Sparkles
+        v-else
+        class="h-3.5 w-3.5 shrink-0 text-emerald-500 sm:hidden"
+        aria-hidden="true"
+      />
+      <span data-testid="model-selector-label" class="hidden truncate sm:inline">{{ currentLabel }}</span>
       <ChevronDown class="h-3 w-3 shrink-0 opacity-70" aria-hidden="true" />
     </button>
 
@@ -182,7 +188,7 @@ onBeforeUnmount(() => {
       ref="popoverRef"
       popover="auto"
       data-testid="model-selector-popover"
-      class="wa-model-popover w-72 rounded-2xl border p-2 shadow-xl wa-elevated"
+      class="wa-model-popover w-[min(18rem,calc(100vw-1.5rem))] rounded-2xl border p-2 shadow-xl wa-elevated"
       :class="!supportsNativePopover && !isOpen ? 'hidden' : ''"
       :style="fallbackStyle"
       @toggle="handleToggleEvent"

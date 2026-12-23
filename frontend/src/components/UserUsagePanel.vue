@@ -314,7 +314,10 @@ function buildDayTooltip(point: DailyUsagePoint): string {
       <template v-else>
         <div
           data-testid="usage-ledger-table"
-          class="overflow-hidden rounded-xl border wa-surface"
+          tabindex="0"
+          role="region"
+          aria-label="配额变动流水表"
+          class="overflow-x-auto rounded-xl border wa-surface"
           style="border-color: var(--wa-border)"
         >
           <table class="w-full border-collapse text-left text-[11.5px]">
@@ -568,7 +571,10 @@ function buildDayTooltip(point: DailyUsagePoint): string {
 
         <!-- Compact Daily Breakdown Table -->
         <div
-          class="overflow-hidden rounded-xl border wa-surface"
+          tabindex="0"
+          role="region"
+          aria-label="每日用量明细表"
+          class="overflow-x-auto rounded-xl border wa-surface"
           style="border-color: var(--wa-border)"
         >
           <table class="w-full border-collapse text-left text-[11.5px]">

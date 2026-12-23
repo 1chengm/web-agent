@@ -353,7 +353,7 @@ function protocolBadge(proto: ModelProtocol): string {
   <div data-testid="model-provider-panel" class="space-y-4">
     <!-- Built-in Platform Provider Row -->
     <div
-      class="flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 wa-surface"
+      class="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border px-3.5 py-3 sm:px-4 wa-surface"
       style="border-color: var(--wa-border)"
     >
       <div class="min-w-0">
@@ -411,7 +411,7 @@ function protocolBadge(proto: ModelProtocol): string {
         class="rounded-2xl border px-4 py-3 wa-surface"
         style="border-color: var(--wa-border)"
       >
-        <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
           <div class="min-w-0 flex-1">
             <div class="flex flex-wrap items-center gap-2">
               <span class="truncate text-sm font-semibold" style="color: var(--wa-text-primary)">
@@ -439,12 +439,12 @@ function protocolBadge(proto: ModelProtocol): string {
                 :title="item.enabled ? '已启用' : '已停用'"
               />
             </div>
-            <p class="mt-1 truncate font-mono text-[11px]" style="color: var(--wa-text-muted)">
+            <p class="mt-1 break-all font-mono text-[11px] sm:truncate" style="color: var(--wa-text-muted)">
               {{ item.providerCode }} · {{ item.baseUrl }} · {{ item.apiKeyMasked }} · {{ item.models.length }} 个模型
             </p>
           </div>
 
-          <div class="flex shrink-0 items-center gap-1.5">
+          <div class="flex shrink-0 flex-wrap items-center gap-1.5">
             <button
               type="button"
               :data-testid="`provider-test-btn-${item.providerCode}`"
@@ -677,7 +677,7 @@ function protocolBadge(proto: ModelProtocol): string {
                 :data-testid="`provider-model-label-${idx}`"
                 type="text"
                 placeholder="展示名（可选）"
-                class="min-h-8 w-36 rounded-lg border px-2.5 py-1 text-xs outline-none focus:border-[#0D6E76]"
+                class="min-h-8 w-full rounded-lg border px-2.5 py-1 text-xs outline-none focus:border-[#0D6E76] sm:w-36"
                 style="border-color: var(--wa-border); color: var(--wa-text-primary); background-color: transparent"
               />
               <label
