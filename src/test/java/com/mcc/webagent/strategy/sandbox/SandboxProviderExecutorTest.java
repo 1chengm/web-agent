@@ -114,6 +114,9 @@ class SandboxProviderExecutorTest {
                 .contains("<sandbox_environment>")
                 .contains("/tmp/workspace")
                 .contains("--cdp 9222")
+                .contains("30 秒")
+                .contains("--disable-dev-shm-usage")
+                .contains("web_fetch")
                 .doesNotContain("browsertool");
     }
 

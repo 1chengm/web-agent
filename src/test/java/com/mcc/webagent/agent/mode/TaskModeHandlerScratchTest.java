@@ -115,6 +115,8 @@ class TaskModeHandlerScratchTest {
                 .contains("write_files")
                 .contains("scratch/")
                 .contains("output/")
+                .contains("Promise.all")
+                .contains("1 轮综合修正")
                 .contains("<sandbox_environment>")
                 .doesNotContain("load_skill ");
 

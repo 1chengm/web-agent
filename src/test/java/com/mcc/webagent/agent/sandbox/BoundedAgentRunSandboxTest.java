@@ -58,8 +58,12 @@ class BoundedAgentRunSandboxTest {
         BoundedAgentRunSandbox sandbox = new BoundedAgentRunSandbox(delegate);
         byte[] actual = sandbox.downloadFile("/tmp/dist.tar.gz");
 
-        assertEquals(3, callCount.get(), "超过 2*256KB 的二进制文件应分为 3 片拉取，避免触碰 512KB stdout 截断");
+        assertEquals(3, callCount.get(), "超过 2*DOWNLOAD_CHUNK_BYTES 的二进制文件应分为 3 片拉取，避免触碰 512KB stdout 截断");
         assertArrayEquals(expected, actual);
+        int encodedDownloadChars = ((BoundedAgentRunSandbox.DOWNLOAD_CHUNK_BYTES + 2) / 3) * 4;
+        assertTrue(encodedDownloadChars + 64 < 524_288, "单片 Base64 下载输出必须严格低于 AgentRunSandbox 512KB 截断阈值");
+        int encodedUploadChars = ((BoundedAgentRunSandbox.UPLOAD_CHUNK_BYTES + 2) / 3) * 4;
+        assertTrue(encodedUploadChars + 1024 < 131_072, "单片 Base64 上传参数必须严格低于 Linux MAX_ARG_STRLEN 128KB 上限");
     }
 
     @Test

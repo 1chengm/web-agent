@@ -95,6 +95,10 @@ public class AgentRunSandboxStrategy implements SandboxProviderStrategy {
                 - 运行时：Node 20（npm）、Python 3（pip）、Bash、git、curl、jq。
                 - 常用 Python 库：已预装通用数据与办公文档基础库（numpy、pandas、openpyxl、python-docx、Pillow、requests；定制镜像同步预装 matplotlib、seaborn、pypdf、reportlab、markdown、python-pptx 与中文字体）。
                 - 浏览器：沙箱内 Chrome 已常驻运行并开放 CDP 端口 `127.0.0.1:9222`；使用 `agent-browser` 时通过 `agent-browser --cdp 9222 ...` 直接复用常驻浏览器（无需下载浏览器内核）。
+                - 云沙箱运行约束（提前避坑）：
+                  1. 上游同步网关对单条 `execute` 有约 30 秒响应超时限制（超时会返回 `HTTP 502`，但容器内进程可能仍在运行）：耗时较长的构建/渲染任务应拆分阶段，或用 `nohup ... > scratch/run.log 2>&1 & echo $! > scratch/run.pid` 后台执行后用独立短命令检查该 PID 与日志（严禁用 `pgrep -f` 误匹配自身命令行导致自等）。
+                  2. 容器 `/dev/shm` 仅 64 MB；如需自行启动无头 Chrome（常见路径 `/usr/local/chrome/chrome`），必须同时携带 `--no-sandbox --disable-dev-shm-usage`，否则渲染大文档或加载字体易报 `No space left on device` 崩溃。
+                  3. 访问境外站点（如 `github.com`）可能较慢或超时，命令务必加短超时（如 `timeout 20`）；读取网页纯文本优先使用宿主机 `web_fetch`。
                 - 若任务需要上述清单之外的依赖，先用 1 次合并命令探测是否已安装再按需处理。
                 </sandbox_environment>""".formatted(workspaceRoot);
     }

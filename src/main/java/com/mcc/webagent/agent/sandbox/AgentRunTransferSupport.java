@@ -21,8 +21,16 @@ import java.util.zip.GZIPOutputStream;
  */
 final class AgentRunTransferSupport {
 
-    static final int DOWNLOAD_CHUNK_BYTES = 256 * 1024;
-    static final int UPLOAD_CHUNK_BYTES = 48 * 1024;
+    /**
+     * 单片下载原始字节上限：AgentRunSandbox.doExec() 在 524,288 字符处截断 stdout，
+     * 360 KiB 原始字节经 Base64 编码后为 491,520 字符（叠加头部仍留 >32 KiB 安全余量），不可盲目继续放大。
+     */
+    static final int DOWNLOAD_CHUNK_BYTES = 360 * 1024;
+    /**
+     * 单片上传原始字节上限：Linux 单 argv 上限 MAX_ARG_STRLEN = 131,072 字节（128 KiB），
+     * 84 KiB 原始字节经 Base64 编码后为 114,688 字符（叠加命令与路径约 115 KiB，留 >16 KiB 安全余量）。
+     */
+    static final int UPLOAD_CHUNK_BYTES = 84 * 1024;
     static final int MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024;
     static final int TRANSFER_TIMEOUT_SECONDS = 120;
 
