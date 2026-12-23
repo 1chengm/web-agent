@@ -18,14 +18,18 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -38,6 +42,7 @@ class UserQuotaServiceImplTest {
     private Map<String, UserQuotaPO> quotaStore;
     private Map<String, UserQuotaLedgerPO> ledgerByBizNo;
     private Map<String, UserQuotaLedgerPO> ledgerByFreezeBizNo;
+    private UserQuotaManager manager;
     private UserQuotaServiceImpl quotaService;
 
     @BeforeEach
@@ -46,7 +51,7 @@ class UserQuotaServiceImplTest {
         ledgerByBizNo = new HashMap<>();
         ledgerByFreezeBizNo = new HashMap<>();
 
-        UserQuotaManager manager = Mockito.mock(UserQuotaManager.class);
+        manager = Mockito.mock(UserQuotaManager.class);
         when(manager.findQuota(anyLong(), anyString())).thenAnswer(inv -> {
             String key = inv.getArgument(0) + ":" + inv.getArgument(1);
             return quotaStore.get(key);
@@ -218,5 +223,20 @@ class UserQuotaServiceImplTest {
                 .build());
         assertThat(downgraded.getQuotaTier()).isEqualTo(1);
         assertThat(downgraded.getTotalAmount()).isEqualTo(50_000_000L);
+    }
+
+    @Test
+    void listLedgerExcludesFreezeAndReleaseWhenIncludeFreezeIsFalse() {
+        when(manager.countLedgers(eq(10L), eq(QuotaResourceEnum.LLM_TOKEN.getCode()), any())).thenReturn(2L);
+        when(manager.listLedgersPage(eq(10L), eq(QuotaResourceEnum.LLM_TOKEN.getCode()), any(), anyInt(), anyInt()))
+                .thenReturn(List.of());
+
+        quotaService.listLedger(10L, null, 1, 20, false);
+
+        List<String> expectedExcluded = List.of(
+                QuotaActionTypeEnum.FREEZE.name(),
+                QuotaActionTypeEnum.RELEASE.name());
+        verify(manager).countLedgers(10L, QuotaResourceEnum.LLM_TOKEN.getCode(), expectedExcluded);
+        verify(manager).listLedgersPage(10L, QuotaResourceEnum.LLM_TOKEN.getCode(), expectedExcluded, 1, 20);
     }
 }

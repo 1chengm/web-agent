@@ -53,9 +53,14 @@ public interface UserQuotaService {
     UserQuotaVO changeTier(QuotaOperationDTO operation);
 
     /**
-     * 分页查询用户配额变动流水账本。
+     * 分页查询用户配额变动流水账本（含全部动作，供管理审计使用）。
      */
     QuotaLedgerPageVO listLedger(Long userId, String resourceCode, Integer page, Integer size);
+
+    /**
+     * 分页查询用户配额变动流水账本，支持按 {@code includeFreeze} 控制是否隐藏内部预冻结/解冻流水。
+     */
+    QuotaLedgerPageVO listLedger(Long userId, String resourceCode, Integer page, Integer size, boolean includeFreeze);
 
     /**
      * 预留扩展位：供后续对接 XXL-JOB 定时巡检并释放超期未关闭冻结（本期不挂定时调度）。

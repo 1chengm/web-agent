@@ -7,7 +7,6 @@ import {
   Coins,
   Loader2,
   ReceiptText,
-  RefreshCw,
   Search,
   Shield,
   SlidersHorizontal,
@@ -39,19 +38,18 @@ const loadedOnce = ref(false);
 const errorMessage = ref<string | null>(null);
 const noticeMessage = ref<string | null>(null);
 
-// Inline Action Panels (Tier / Grant / Ledger)
-const tierTarget = ref<UserSummary | null>(null);
+// Per-row inline action state (rendered directly beneath the clicked user)
+const tierTargetId = ref<number | null>(null);
 const tierSelection = ref<number>(1);
-const tierSyncBaseline = ref(true);
 const tierRemark = ref('');
 const tierSaving = ref(false);
 
-const grantTarget = ref<UserSummary | null>(null);
+const grantTargetId = ref<number | null>(null);
 const grantAmount = ref<string>('5000000');
 const grantRemark = ref('');
 const grantSaving = ref(false);
 
-const ledgerTarget = ref<UserSummary | null>(null);
+const ledgerTargetId = ref<number | null>(null);
 const ledgerItems = ref<QuotaLedgerItem[]>([]);
 const ledgerTotal = ref(0);
 const ledgerPage = ref(1);
@@ -111,32 +109,35 @@ function handleSearch(): void {
   void loadUsers(1);
 }
 
-function openTierEditor(u: UserSummary): void {
-  grantTarget.value = null;
-  ledgerTarget.value = null;
-  tierTarget.value = u;
+function toggleTierEditor(u: UserSummary): void {
+  if (tierTargetId.value === u.id) {
+    tierTargetId.value = null;
+    return;
+  }
+  grantTargetId.value = null;
+  ledgerTargetId.value = null;
+  tierTargetId.value = u.id;
   tierSelection.value = u.quotaTier;
-  tierSyncBaseline.value = true;
   tierRemark.value = '';
   errorMessage.value = null;
   noticeMessage.value = null;
 }
 
-async function handleSaveTier(): Promise<void> {
-  if (!tierTarget.value || tierSaving.value) return;
+async function handleSaveTier(u: UserSummary): Promise<void> {
+  if (tierSaving.value) return;
   tierSaving.value = true;
   errorMessage.value = null;
   noticeMessage.value = null;
   try {
     const updated = await quotaApi.changeUserQuotaTier({
-      userId: tierTarget.value.id,
+      userId: u.id,
       quotaTier: tierSelection.value,
-      syncBaseline: tierSyncBaseline.value,
+      syncBaseline: true,
       remark: tierRemark.value.trim() || undefined,
     });
-    applyQuotaUpdateToRow(tierTarget.value.id, updated);
-    noticeMessage.value = `已将 ${tierTarget.value.nickname} 调整为「${updated.quotaTierLabel}」`;
-    tierTarget.value = null;
+    applyQuotaUpdateToRow(u.id, updated);
+    noticeMessage.value = `已将 ${u.nickname} 调整为「${updated.quotaTierLabel}」`;
+    tierTargetId.value = null;
   } catch (err) {
     errorMessage.value = describeError(err, '调整配额等级失败');
   } finally {
@@ -144,18 +145,22 @@ async function handleSaveTier(): Promise<void> {
   }
 }
 
-function openGrantEditor(u: UserSummary): void {
-  tierTarget.value = null;
-  ledgerTarget.value = null;
-  grantTarget.value = u;
+function toggleGrantEditor(u: UserSummary): void {
+  if (grantTargetId.value === u.id) {
+    grantTargetId.value = null;
+    return;
+  }
+  tierTargetId.value = null;
+  ledgerTargetId.value = null;
+  grantTargetId.value = u.id;
   grantAmount.value = '5000000';
   grantRemark.value = '';
   errorMessage.value = null;
   noticeMessage.value = null;
 }
 
-async function handleSaveGrant(): Promise<void> {
-  if (!grantTarget.value || grantSaving.value) return;
+async function handleSaveGrant(u: UserSummary): Promise<void> {
+  if (grantSaving.value) return;
   const parsed = Math.round(Number(grantAmount.value));
   if (!Number.isFinite(parsed) || parsed === 0) {
     errorMessage.value = '请输入非零整数额（正数赠送，负数扣减）';
@@ -166,14 +171,15 @@ async function handleSaveGrant(): Promise<void> {
   noticeMessage.value = null;
   try {
     const updated = await quotaApi.grantUserQuota({
-      userId: grantTarget.value.id,
+      userId: u.id,
       amount: parsed,
       remark: grantRemark.value.trim() || undefined,
     });
-    applyQuotaUpdateToRow(grantTarget.value.id, updated);
-    const sign = parsed > 0 ? `+${formatCompactTokens(parsed)}` : `-${formatCompactTokens(Math.abs(parsed))}`;
-    noticeMessage.value = `已为 ${grantTarget.value.nickname} 调整配额 ${sign}`;
-    grantTarget.value = null;
+    applyQuotaUpdateToRow(u.id, updated);
+    const sign =
+      parsed > 0 ? `+${formatCompactTokens(parsed)}` : `-${formatCompactTokens(Math.abs(parsed))}`;
+    noticeMessage.value = `已为 ${u.nickname} 调整配额 ${sign}`;
+    grantTargetId.value = null;
   } catch (err) {
     errorMessage.value = describeError(err, '调整配额失败');
   } finally {
@@ -181,10 +187,14 @@ async function handleSaveGrant(): Promise<void> {
   }
 }
 
-async function openLedgerDrawer(u: UserSummary, targetPage = 1): Promise<void> {
-  tierTarget.value = null;
-  grantTarget.value = null;
-  ledgerTarget.value = u;
+async function toggleLedgerDrawer(u: UserSummary, targetPage = 1, forceOpen = false): Promise<void> {
+  if (!forceOpen && ledgerTargetId.value === u.id) {
+    ledgerTargetId.value = null;
+    return;
+  }
+  tierTargetId.value = null;
+  grantTargetId.value = null;
+  ledgerTargetId.value = u.id;
   ledgerLoading.value = true;
   errorMessage.value = null;
   try {
@@ -272,8 +282,8 @@ function formatDateTime(iso?: string | null): string {
 </script>
 
 <template>
-  <div data-testid="user-management-panel" class="wa-tabular-nums space-y-4">
-    <!-- Filter Bar -->
+  <div data-testid="user-management-panel" class="wa-tabular-nums space-y-3.5">
+    <!-- Filter Bar: Fuzzy Nickname/Email Search + Styled Selects + Single Search Button -->
     <div class="flex flex-wrap items-center gap-2">
       <div class="relative min-w-[180px] flex-1">
         <Search class="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 opacity-50" aria-hidden="true" />
@@ -281,8 +291,8 @@ function formatDateTime(iso?: string | null): string {
           v-model="keyword"
           data-testid="user-mgmt-search-input"
           type="search"
-          placeholder="搜索昵称 / 邮箱 / 用户 ID…"
-          class="min-h-8.5 w-full rounded-xl border py-1.5 pr-3 pl-8 text-xs outline-none focus:border-[#0D6E76] wa-surface"
+          placeholder="搜索昵称或邮箱…"
+          class="min-h-8.5 w-full rounded-xl border py-1.5 pr-3 pl-8 text-xs outline-none transition focus:border-[#0D6E76] wa-surface"
           style="border-color: var(--wa-border); color: var(--wa-text-primary)"
           @keyup.enter="handleSearch"
         />
@@ -291,8 +301,7 @@ function formatDateTime(iso?: string | null): string {
       <select
         v-model="tierFilter"
         aria-label="按配额等级筛选"
-        class="min-h-8.5 rounded-xl border px-2.5 py-1.5 text-xs outline-none wa-surface"
-        style="border-color: var(--wa-border); color: var(--wa-text-primary)"
+        class="wa-select min-h-8.5 text-xs"
         @change="handleSearch"
       >
         <option value="all">全部等级</option>
@@ -304,8 +313,7 @@ function formatDateTime(iso?: string | null): string {
       <select
         v-model="statusFilter"
         aria-label="按账号状态筛选"
-        class="min-h-8.5 rounded-xl border px-2.5 py-1.5 text-xs outline-none wa-surface"
-        style="border-color: var(--wa-border); color: var(--wa-text-primary)"
+        class="wa-select min-h-8.5 text-xs"
         @change="handleSearch"
       >
         <option value="all">全部状态</option>
@@ -316,22 +324,14 @@ function formatDateTime(iso?: string | null): string {
       <button
         type="button"
         data-testid="user-mgmt-search-btn"
-        class="inline-flex min-h-8.5 items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-medium"
+        :disabled="loading"
+        class="inline-flex min-h-8.5 items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium transition hover:opacity-90 disabled:opacity-60"
         style="background-color: var(--wa-brand); color: var(--wa-brand-fg)"
         @click="handleSearch"
       >
-        查询
-      </button>
-
-      <button
-        type="button"
-        aria-label="刷新用户列表"
-        :disabled="loading"
-        class="inline-flex h-8.5 w-8.5 items-center justify-center rounded-xl border wa-surface"
-        style="border-color: var(--wa-border); color: var(--wa-text-secondary)"
-        @click="loadUsers(page)"
-      >
-        <RefreshCw class="h-3.5 w-3.5" :class="loading ? 'animate-spin' : ''" aria-hidden="true" />
+        <Loader2 v-if="loading" class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+        <Search v-else class="h-3.5 w-3.5" aria-hidden="true" />
+        <span>搜索</span>
       </button>
     </div>
 
@@ -353,191 +353,6 @@ function formatDateTime(iso?: string | null): string {
     >
       <CheckCircle2 class="h-4 w-4 shrink-0" aria-hidden="true" />
       <span>{{ noticeMessage }}</span>
-    </div>
-
-    <!-- Inline Tier Adjust Card -->
-    <div
-      v-if="tierTarget"
-      data-testid="user-tier-editor"
-      class="space-y-3 rounded-2xl border p-4 wa-subtle"
-      style="border-color: var(--wa-border)"
-    >
-      <div class="flex items-center justify-between">
-        <span class="text-xs font-semibold" style="color: var(--wa-text-primary)">
-          调整配额等级 · {{ tierTarget.nickname }} (#{{ tierTarget.id }})
-        </span>
-        <button type="button" class="p-1" style="color: var(--wa-text-muted)" @click="tierTarget = null">
-          <X class="h-3.5 w-3.5" aria-hidden="true" />
-        </button>
-      </div>
-      <div class="flex flex-wrap items-center gap-3">
-        <select
-          v-model.number="tierSelection"
-          class="min-h-8.5 rounded-xl border px-3 py-1.5 text-xs wa-surface"
-          style="border-color: var(--wa-border); color: var(--wa-text-primary)"
-        >
-          <option :value="0">0 级 · 无限额度（免冻结免扣减）</option>
-          <option :value="1">1 级 · 普通用户（默认 5M）</option>
-          <option :value="2">2 级 · 高级会员（默认 50M）</option>
-        </select>
-        <label class="inline-flex cursor-pointer items-center gap-1.5 text-xs" style="color: var(--wa-text-secondary)">
-          <input v-model="tierSyncBaseline" type="checkbox" class="accent-[#0D6E76]" />
-          <span>升级自动补齐新等级基线（降级绝不倒扣）</span>
-        </label>
-      </div>
-      <div class="flex items-center gap-2">
-        <input
-          v-model="tierRemark"
-          type="text"
-          placeholder="备注（可选）"
-          class="min-h-8.5 flex-1 rounded-xl border px-3 py-1.5 text-xs outline-none wa-surface"
-          style="border-color: var(--wa-border); color: var(--wa-text-primary)"
-        />
-        <button
-          type="button"
-          data-testid="user-tier-save-btn"
-          :disabled="tierSaving"
-          class="inline-flex min-h-8.5 items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold disabled:opacity-50"
-          style="background-color: var(--wa-brand); color: var(--wa-brand-fg)"
-          @click="handleSaveTier"
-        >
-          <Loader2 v-if="tierSaving" class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-          <span>确认调级</span>
-        </button>
-      </div>
-    </div>
-
-    <!-- Inline Grant / Adjust Quota Card -->
-    <div
-      v-if="grantTarget"
-      data-testid="user-grant-editor"
-      class="space-y-3 rounded-2xl border p-4 wa-subtle"
-      style="border-color: var(--wa-border)"
-    >
-      <div class="flex items-center justify-between">
-        <span class="text-xs font-semibold" style="color: var(--wa-text-primary)">
-          增减配额 · {{ grantTarget.nickname }} (#{{ grantTarget.id }})
-        </span>
-        <button type="button" class="p-1" style="color: var(--wa-text-muted)" @click="grantTarget = null">
-          <X class="h-3.5 w-3.5" aria-hidden="true" />
-        </button>
-      </div>
-      <div class="flex flex-wrap items-center gap-1.5">
-        <button
-          v-for="preset in GRANT_PRESETS"
-          :key="preset.label"
-          type="button"
-          class="rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition hover:opacity-85 wa-surface"
-          style="border-color: var(--wa-border); color: var(--wa-text-secondary)"
-          @click="grantAmount = String(preset.value)"
-        >
-          {{ preset.label }}
-        </button>
-      </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <input
-          v-model="grantAmount"
-          type="number"
-          placeholder="正数赠送 / 负数扣减"
-          class="min-h-8.5 w-44 rounded-xl border px-3 py-1.5 font-mono text-xs outline-none wa-surface"
-          style="border-color: var(--wa-border); color: var(--wa-text-primary)"
-        />
-        <input
-          v-model="grantRemark"
-          type="text"
-          placeholder="备注（如：活动赠送 / 手动冲正）"
-          class="min-h-8.5 min-w-[160px] flex-1 rounded-xl border px-3 py-1.5 text-xs outline-none wa-surface"
-          style="border-color: var(--wa-border); color: var(--wa-text-primary)"
-        />
-        <button
-          type="button"
-          data-testid="user-grant-save-btn"
-          :disabled="grantSaving"
-          class="inline-flex min-h-8.5 items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold disabled:opacity-50"
-          style="background-color: var(--wa-brand); color: var(--wa-brand-fg)"
-          @click="handleSaveGrant"
-        >
-          <Loader2 v-if="grantSaving" class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-          <span>确认调整</span>
-        </button>
-      </div>
-    </div>
-
-    <!-- Inline Ledger Panel -->
-    <div
-      v-if="ledgerTarget"
-      data-testid="user-ledger-viewer"
-      class="space-y-2.5 rounded-2xl border p-4 wa-subtle"
-      style="border-color: var(--wa-border)"
-    >
-      <div class="flex items-center justify-between">
-        <span class="text-xs font-semibold" style="color: var(--wa-text-primary)">
-          配额流水 · {{ ledgerTarget.nickname }} (#{{ ledgerTarget.id }}) · 共 {{ ledgerTotal }} 条
-        </span>
-        <button type="button" class="p-1" style="color: var(--wa-text-muted)" @click="ledgerTarget = null">
-          <X class="h-3.5 w-3.5" aria-hidden="true" />
-        </button>
-      </div>
-      <div v-if="ledgerLoading" class="flex items-center gap-2 py-4 text-xs" style="color: var(--wa-text-muted)">
-        <Loader2 class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-        <span>加载流水中…</span>
-      </div>
-      <div v-else-if="ledgerItems.length === 0" class="py-4 text-center text-xs" style="color: var(--wa-text-muted)">
-        暂无流水记录
-      </div>
-      <div v-else class="max-h-52 overflow-y-auto rounded-xl border wa-surface" style="border-color: var(--wa-border)">
-        <table class="w-full border-collapse text-left text-[11px]">
-          <thead>
-            <tr class="border-b" style="border-color: var(--wa-border); color: var(--wa-text-muted)">
-              <th class="px-2.5 py-1.5 font-medium">类型</th>
-              <th class="px-2 py-1.5 text-right font-medium">变动额</th>
-              <th class="px-2 py-1.5 text-right font-medium">变动后可用</th>
-              <th class="px-2 py-1.5 font-medium">备注</th>
-              <th class="px-2.5 py-1.5 text-right font-medium">时间</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="item in ledgerItems" :key="item.id" class="border-b last:border-b-0" style="border-color: var(--wa-border)">
-              <td class="px-2.5 py-1.5 font-medium" style="color: var(--wa-text-primary)">
-                {{ formatActionLabel(item.actionType) }}
-              </td>
-              <td class="px-2 py-1.5 text-right font-mono" style="color: var(--wa-text-primary)">
-                {{ formatExactTokens(item.amount) }}
-              </td>
-              <td class="px-2 py-1.5 text-right font-mono" style="color: var(--wa-text-secondary)">
-                {{ formatCompactTokens(item.availableAfter) }}
-              </td>
-              <td class="max-w-[160px] truncate px-2 py-1.5" style="color: var(--wa-text-muted)">
-                {{ item.remark || item.bizNo }}
-              </td>
-              <td class="px-2.5 py-1.5 text-right whitespace-nowrap" style="color: var(--wa-text-muted)">
-                {{ formatDateTime(item.createdAt) }}
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <div v-if="ledgerTotalPages > 1" class="flex items-center justify-end gap-2 text-[11px]">
-        <button
-          type="button"
-          :disabled="ledgerPage <= 1 || ledgerLoading"
-          class="rounded-lg border px-2 py-0.5 disabled:opacity-40 wa-surface"
-          style="border-color: var(--wa-border)"
-          @click="openLedgerDrawer(ledgerTarget, ledgerPage - 1)"
-        >
-          上一页
-        </button>
-        <span style="color: var(--wa-text-muted)">{{ ledgerPage }} / {{ ledgerTotalPages }}</span>
-        <button
-          type="button"
-          :disabled="ledgerPage >= ledgerTotalPages || ledgerLoading"
-          class="rounded-lg border px-2 py-0.5 disabled:opacity-40 wa-surface"
-          style="border-color: var(--wa-border)"
-          @click="openLedgerDrawer(ledgerTarget, ledgerPage + 1)"
-        >
-          下一页
-        </button>
-      </div>
     </div>
 
     <!-- Users List -->
@@ -568,7 +383,6 @@ function formatDateTime(iso?: string | null): string {
               <span class="text-sm font-semibold" style="color: var(--wa-text-primary)">
                 {{ u.nickname }}
               </span>
-              <span class="font-mono text-[11px]" style="color: var(--wa-text-muted)">#{{ u.id }}</span>
               <span
                 v-if="u.roles.includes('ADMIN')"
                 class="inline-flex items-center gap-0.5 rounded-full bg-purple-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-purple-700 dark:text-purple-300"
@@ -600,7 +414,7 @@ function formatDateTime(iso?: string | null): string {
 
             <p class="text-[11px]" style="color: var(--wa-text-muted)">
               <template v-if="u.unlimited">
-                配额：无限额度（免冻结免扣减）
+                配额：无限额度
               </template>
               <template v-else>
                 可用 <strong style="color: var(--wa-text-primary)">{{ formatCompactTokens(u.availableAmount) }}</strong>
@@ -615,9 +429,11 @@ function formatDateTime(iso?: string | null): string {
             <button
               type="button"
               :data-testid="`user-tier-btn-${u.id}`"
-              class="inline-flex min-h-7.5 items-center gap-1 rounded-lg border px-2 py-1 text-[11.5px] font-medium transition hover:opacity-85 wa-surface"
+              :aria-expanded="tierTargetId === u.id"
+              class="inline-flex min-h-7.5 items-center gap-1 rounded-lg border px-2 py-1 text-[11.5px] font-medium transition hover:opacity-85"
+              :class="tierTargetId === u.id ? 'wa-subtle' : 'wa-surface'"
               style="border-color: var(--wa-border); color: var(--wa-text-primary)"
-              @click="openTierEditor(u)"
+              @click="toggleTierEditor(u)"
             >
               <SlidersHorizontal class="h-3 w-3" aria-hidden="true" />
               <span>调级</span>
@@ -626,9 +442,11 @@ function formatDateTime(iso?: string | null): string {
             <button
               type="button"
               :data-testid="`user-grant-btn-${u.id}`"
-              class="inline-flex min-h-7.5 items-center gap-1 rounded-lg border px-2 py-1 text-[11.5px] font-medium transition hover:opacity-85 wa-surface"
+              :aria-expanded="grantTargetId === u.id"
+              class="inline-flex min-h-7.5 items-center gap-1 rounded-lg border px-2 py-1 text-[11.5px] font-medium transition hover:opacity-85"
+              :class="grantTargetId === u.id ? 'wa-subtle' : 'wa-surface'"
               style="border-color: var(--wa-border); color: var(--wa-text-primary)"
-              @click="openGrantEditor(u)"
+              @click="toggleGrantEditor(u)"
             >
               <Coins class="h-3 w-3" aria-hidden="true" />
               <span>调额</span>
@@ -637,9 +455,11 @@ function formatDateTime(iso?: string | null): string {
             <button
               type="button"
               :data-testid="`user-ledger-btn-${u.id}`"
-              class="inline-flex min-h-7.5 items-center gap-1 rounded-lg border px-2 py-1 text-[11.5px] font-medium transition hover:opacity-85 wa-surface"
+              :aria-expanded="ledgerTargetId === u.id"
+              class="inline-flex min-h-7.5 items-center gap-1 rounded-lg border px-2 py-1 text-[11.5px] font-medium transition hover:opacity-85"
+              :class="ledgerTargetId === u.id ? 'wa-subtle' : 'wa-surface'"
               style="border-color: var(--wa-border); color: var(--wa-text-secondary)"
-              @click="openLedgerDrawer(u, 1)"
+              @click="toggleLedgerDrawer(u, 1)"
             >
               <ReceiptText class="h-3 w-3" aria-hidden="true" />
               <span>流水</span>
@@ -662,6 +482,198 @@ function formatDateTime(iso?: string | null): string {
               <Ban v-else-if="u.status === 1" class="h-3 w-3" aria-hidden="true" />
               <UserCheck v-else class="h-3 w-3" aria-hidden="true" />
               <span>{{ u.status === 1 ? '禁用' : '启用' }}</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Inline Tier Editor Directly Under Clicked User (Single Row: Compact Select + Remark + 确认) -->
+        <div
+          v-if="tierTargetId === u.id"
+          data-testid="user-tier-editor"
+          class="mt-3 flex flex-wrap items-center gap-2 border-t pt-3"
+          style="border-color: var(--wa-border)"
+        >
+          <select
+            v-model.number="tierSelection"
+            aria-label="选择配额等级"
+            class="wa-select min-h-8 w-44 shrink-0 text-xs"
+          >
+            <option :value="0">0 级 · 无限额度</option>
+            <option :value="1">1 级 · 普通（5M）</option>
+            <option :value="2">2 级 · 会员（50M）</option>
+          </select>
+
+          <input
+            v-model="tierRemark"
+            type="text"
+            placeholder="备注"
+            class="min-h-8 min-w-[140px] flex-1 rounded-xl border px-3 py-1 text-xs outline-none transition focus:border-[#0D6E76] wa-subtle"
+            style="border-color: var(--wa-border); color: var(--wa-text-primary)"
+            @keyup.enter="handleSaveTier(u)"
+          />
+
+          <button
+            type="button"
+            data-testid="user-tier-save-btn"
+            :disabled="tierSaving"
+            class="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-xl px-3.5 py-1 text-xs font-semibold transition hover:opacity-90 disabled:opacity-50"
+            style="background-color: var(--wa-brand); color: var(--wa-brand-fg)"
+            @click="handleSaveTier(u)"
+          >
+            <Loader2 v-if="tierSaving" class="h-3 w-3 animate-spin" aria-hidden="true" />
+            <span>确认</span>
+          </button>
+
+          <button
+            type="button"
+            aria-label="收起调级"
+            class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition hover:bg-black/[0.05] dark:hover:bg-white/[0.06]"
+            style="color: var(--wa-text-muted)"
+            @click="tierTargetId = null"
+          >
+            <X class="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
+
+        <!-- Inline Grant / Adjust Quota Editor Directly Under Clicked User -->
+        <div
+          v-else-if="grantTargetId === u.id"
+          data-testid="user-grant-editor"
+          class="mt-3 space-y-2 border-t pt-3"
+          style="border-color: var(--wa-border)"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button
+                v-for="preset in GRANT_PRESETS"
+                :key="preset.label"
+                type="button"
+                class="rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition hover:opacity-85 wa-subtle"
+                style="border-color: var(--wa-border); color: var(--wa-text-secondary)"
+                @click="grantAmount = String(preset.value)"
+              >
+                {{ preset.label }}
+              </button>
+            </div>
+            <button
+              type="button"
+              aria-label="收起调额"
+              class="inline-flex h-7 w-7 items-center justify-center rounded-lg transition hover:bg-black/[0.05] dark:hover:bg-white/[0.06]"
+              style="color: var(--wa-text-muted)"
+              @click="grantTargetId = null"
+            >
+              <X class="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <input
+              v-model="grantAmount"
+              type="number"
+              placeholder="正数赠送 / 负数扣减"
+              class="min-h-8 w-36 shrink-0 rounded-xl border px-3 py-1 font-mono text-xs outline-none focus:border-[#0D6E76] wa-subtle"
+              style="border-color: var(--wa-border); color: var(--wa-text-primary)"
+            />
+            <input
+              v-model="grantRemark"
+              type="text"
+              placeholder="备注"
+              class="min-h-8 min-w-[140px] flex-1 rounded-xl border px-3 py-1 text-xs outline-none focus:border-[#0D6E76] wa-subtle"
+              style="border-color: var(--wa-border); color: var(--wa-text-primary)"
+              @keyup.enter="handleSaveGrant(u)"
+            />
+            <button
+              type="button"
+              data-testid="user-grant-save-btn"
+              :disabled="grantSaving"
+              class="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-xl px-3.5 py-1 text-xs font-semibold transition hover:opacity-90 disabled:opacity-50"
+              style="background-color: var(--wa-brand); color: var(--wa-brand-fg)"
+              @click="handleSaveGrant(u)"
+            >
+              <Loader2 v-if="grantSaving" class="h-3 w-3 animate-spin" aria-hidden="true" />
+              <span>确认</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Inline Ledger Panel Directly Under Clicked User -->
+        <div
+          v-else-if="ledgerTargetId === u.id"
+          data-testid="user-ledger-viewer"
+          class="mt-3 space-y-2 border-t pt-3"
+          style="border-color: var(--wa-border)"
+        >
+          <div class="flex items-center justify-between">
+            <span class="text-[11.5px] font-medium" style="color: var(--wa-text-secondary)">
+              配额流水（共 {{ ledgerTotal }} 条）
+            </span>
+            <button
+              type="button"
+              aria-label="收起流水"
+              class="inline-flex h-7 w-7 items-center justify-center rounded-lg transition hover:bg-black/[0.05] dark:hover:bg-white/[0.06]"
+              style="color: var(--wa-text-muted)"
+              @click="ledgerTargetId = null"
+            >
+              <X class="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+          <div v-if="ledgerLoading" class="flex items-center gap-2 py-3 text-xs" style="color: var(--wa-text-muted)">
+            <Loader2 class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            <span>加载流水中…</span>
+          </div>
+          <div v-else-if="ledgerItems.length === 0" class="py-3 text-center text-xs" style="color: var(--wa-text-muted)">
+            暂无流水记录
+          </div>
+          <div v-else class="max-h-48 overflow-y-auto rounded-xl border wa-subtle" style="border-color: var(--wa-border)">
+            <table class="w-full border-collapse text-left text-[11px]">
+              <thead>
+                <tr class="border-b" style="border-color: var(--wa-border); color: var(--wa-text-muted)">
+                  <th class="px-2.5 py-1.5 font-medium">类型</th>
+                  <th class="px-2 py-1.5 text-right font-medium">变动额</th>
+                  <th class="px-2 py-1.5 text-right font-medium">变动后可用</th>
+                  <th class="px-2 py-1.5 font-medium">备注</th>
+                  <th class="px-2.5 py-1.5 text-right font-medium">时间</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="item in ledgerItems" :key="item.id" class="border-b last:border-b-0" style="border-color: var(--wa-border)">
+                  <td class="px-2.5 py-1.5 font-medium" style="color: var(--wa-text-primary)">
+                    {{ formatActionLabel(item.actionType) }}
+                  </td>
+                  <td class="px-2 py-1.5 text-right font-mono" style="color: var(--wa-text-primary)">
+                    {{ formatExactTokens(item.amount) }}
+                  </td>
+                  <td class="px-2 py-1.5 text-right font-mono" style="color: var(--wa-text-secondary)">
+                    {{ formatCompactTokens(item.availableAfter) }}
+                  </td>
+                  <td class="max-w-[150px] truncate px-2 py-1.5" style="color: var(--wa-text-muted)">
+                    {{ item.remark || item.bizNo }}
+                  </td>
+                  <td class="px-2.5 py-1.5 text-right whitespace-nowrap" style="color: var(--wa-text-muted)">
+                    {{ formatDateTime(item.createdAt) }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div v-if="ledgerTotalPages > 1" class="flex items-center justify-end gap-2 text-[11px]">
+            <button
+              type="button"
+              :disabled="ledgerPage <= 1 || ledgerLoading"
+              class="rounded-lg border px-2 py-0.5 disabled:opacity-40 wa-surface"
+              style="border-color: var(--wa-border)"
+              @click="toggleLedgerDrawer(u, ledgerPage - 1, true)"
+            >
+              上一页
+            </button>
+            <span style="color: var(--wa-text-muted)">{{ ledgerPage }} / {{ ledgerTotalPages }}</span>
+            <button
+              type="button"
+              :disabled="ledgerPage >= ledgerTotalPages || ledgerLoading"
+              class="rounded-lg border px-2 py-0.5 disabled:opacity-40 wa-surface"
+              style="border-color: var(--wa-border)"
+              @click="toggleLedgerDrawer(u, ledgerPage + 1, true)"
+            >
+              下一页
             </button>
           </div>
         </div>

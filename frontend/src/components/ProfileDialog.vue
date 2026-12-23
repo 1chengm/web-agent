@@ -86,11 +86,11 @@ const isAdmin = computed(() =>
   (authStore.user?.roles ?? []).some((r) => r.toUpperCase() === 'ADMIN'),
 );
 
-const TAB_META: Record<ProfileTab, { title: string; subtitle: string }> = {
-  profile: { title: '账号与配额', subtitle: '管理个人资料、平台 Token 配额余额与账号登录态' },
+const TAB_META: Record<ProfileTab, { title: string; subtitle?: string }> = {
+  profile: { title: '账号与配额' },
   security: { title: '账号安全', subtitle: '绑定/换绑邮箱、设置密码、管理第三方 OAuth 与 IM 机器人' },
   models: { title: '模型供应商', subtitle: '接入自有 OpenAI / Anthropic 兼容 API，切换模型并免扣平台配额' },
-  memory: { title: '长期记忆', subtitle: '管理跨对话、Task 与 PPT 模式共享的个人核心记忆' },
+  memory: { title: '长期记忆' },
   usage: { title: '用量统计', subtitle: '查看每日 Token 消耗趋势与配额变动流水账本' },
   skills: { title: '技能仓库', subtitle: '统一管理平台 Agent Skills、安全扫描与 Git 一键导入' },
   users: { title: '用户管理', subtitle: '检索平台用户、分配配额等级、手动调额与控制账号启停' },
@@ -830,7 +830,11 @@ function formatUpdatedAt(iso?: string | null): string {
               <h3 class="truncate text-sm font-semibold" style="color: var(--wa-text-primary)">
                 {{ currentMeta.title }}
               </h3>
-              <p class="mt-0.5 truncate text-[11.5px]" style="color: var(--wa-text-muted)">
+              <p
+                v-if="currentMeta.subtitle"
+                class="mt-0.5 truncate text-[11.5px]"
+                style="color: var(--wa-text-muted)"
+              >
                 {{ currentMeta.subtitle }}
               </p>
             </div>
@@ -890,9 +894,6 @@ function formatUpdatedAt(iso?: string | null): string {
                   aria-label="邮箱已验证"
                 />
               </div>
-              <p class="mt-1 text-[11.5px]" style="color: var(--wa-text-muted)">
-                点击左侧头像可上传新头像
-              </p>
             </div>
 
             <input
@@ -955,7 +956,6 @@ function formatUpdatedAt(iso?: string | null): string {
             :loading="modelStore.loadingQuota"
             @refresh="modelStore.loadQuota(true)"
             @open-ledger="handleOpenLedgerFromQuota"
-            @open-models="activeTab = 'models'"
           />
 
           <!-- Account actions -->
@@ -1579,7 +1579,7 @@ function formatUpdatedAt(iso?: string | null): string {
               </span>
             </div>
             <p class="text-[11.5px] leading-relaxed" style="color: var(--wa-text-muted)">
-              按当前账号独立隔离，自动在「对话 / 构建应用 / PPT 生成」全模式共享。可手动增删个人偏好、技术栈或常用背景信息。
+              在「对话 / 构建应用 / PPT 生成」全模式共享。可手动增删个人偏好、技术栈或常用背景信息。
             </p>
           </div>
 
@@ -1653,7 +1653,7 @@ function formatUpdatedAt(iso?: string | null): string {
                     @click="handleSaveMemory"
                   >
                     <Loader2 v-if="memorySaving" class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                    <span>保存记忆</span>
+                    <span>保存</span>
                   </button>
                 </div>
               </div>

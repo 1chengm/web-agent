@@ -105,12 +105,14 @@ describe('ProfileDialog unified fixed-size settings modal & role gating', () => 
     expect(wrapper.find('[data-testid="profile-tab-skills"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="profile-tab-users"]').exists()).toBe(false);
 
-    // Quota card rendered
+    // Quota card rendered without "配置自有 API" shortcut button
     expect(wrapper.find('[data-testid="account-quota-card"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="quota-available-amount"]').text()).toContain('4.8M');
+    expect(wrapper.find('[data-testid="quota-open-models-btn"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="quota-open-ledger-btn"]').exists()).toBe(true);
 
-    // Clicking "配置自有 API" switches to models tab
-    await wrapper.find('[data-testid="quota-open-models-btn"]').trigger('click');
+    // Clicking "模型供应商" tab switches to models panel
+    await wrapper.find('[data-testid="profile-tab-models"]').trigger('click');
     await flushPromises();
     expect(wrapper.find('[data-testid="model-provider-panel"]').exists()).toBe(true);
 

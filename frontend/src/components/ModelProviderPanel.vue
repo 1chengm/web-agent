@@ -16,11 +16,9 @@ import { ApiError } from '@/api/client';
 import * as providerApi from '@/api/provider';
 import { useModelStore } from '@/stores/model';
 import {
-  PROVIDER_PRESETS,
   type ModelProtocol,
   type ModelProvider,
   type ProviderModelItem,
-  type ProviderPreset,
 } from '@/types/provider';
 
 const props = defineProps<{
@@ -34,7 +32,6 @@ const loading = ref(false);
 const loadedOnce = ref(false);
 const listError = ref<string | null>(null);
 
-const formMode = ref<'presets' | 'custom'>('presets');
 const editingId = ref<number | null>(null);
 const providerCode = ref('');
 const displayName = ref('');
@@ -43,6 +40,36 @@ const baseUrl = ref('');
 const apiKey = ref('');
 const enabled = ref(true);
 const models = ref<ProviderModelItem[]>([{ id: '', label: '', supportsThinking: false }]);
+
+const PROTOCOL_OPTIONS: ReadonlyArray<{
+  value: ModelProtocol;
+  key: 'openai' | 'anthropic';
+  title: string;
+  subtitle: string;
+  placeholderUrl: string;
+  placeholderModel: string;
+}> = [
+  {
+    value: 'OPENAI_COMPAT',
+    key: 'openai',
+    title: 'OpenAI 兼容',
+    subtitle: 'Chat Completions 协议（OpenAI / DeepSeek / 中转站等）',
+    placeholderUrl: 'https://api.openai.com/v1',
+    placeholderModel: '例如：deepseek-chat / gpt-4.1',
+  },
+  {
+    value: 'ANTHROPIC',
+    key: 'anthropic',
+    title: 'Anthropic',
+    subtitle: 'Anthropic Messages 原生协议（Claude 官方 / 兼容网关）',
+    placeholderUrl: 'https://api.anthropic.com',
+    placeholderModel: '例如：claude-sonnet-4-5',
+  },
+];
+
+const currentProtocolMeta = computed(
+  () => PROTOCOL_OPTIONS.find((opt) => opt.value === protocol.value) ?? PROTOCOL_OPTIONS[0],
+);
 
 const saving = ref(false);
 const testing = ref(false);
@@ -103,23 +130,10 @@ function resetForm(): void {
   testResult.value = null;
 }
 
-function applyPreset(preset: ProviderPreset): void {
-  editingId.value = null;
-  providerCode.value = preset.providerCode;
-  displayName.value = preset.displayName;
-  protocol.value = preset.protocol;
-  baseUrl.value = preset.baseUrl;
-  apiKey.value = '';
-  enabled.value = true;
-  models.value = preset.suggestedModels.map((m) => ({
-    id: m.id,
-    label: m.label ?? m.id,
-    supportsThinking: Boolean(m.supportsThinking),
-  }));
+function selectProtocol(next: ModelProtocol): void {
+  protocol.value = next;
   formError.value = null;
-  formNotice.value = `已预填 ${preset.displayName} 参数，请填入 API 密钥并按需增删模型`;
   testResult.value = null;
-  formMode.value = 'custom';
 }
 
 function startEdit(item: ModelProvider): void {
@@ -141,7 +155,6 @@ function startEdit(item: ModelProvider): void {
   formError.value = null;
   formNotice.value = null;
   testResult.value = null;
-  formMode.value = 'custom';
 }
 
 function addModelRow(): void {
@@ -501,43 +514,15 @@ function protocolBadge(proto: ModelProtocol): string {
       </div>
     </div>
 
-    <!-- Bottom Add / Edit Card (DeepSeek Harness 2-Tab Style) -->
+    <!-- Bottom Add / Edit Card (Only 2 Protocol Choices: OpenAI 兼容 & Anthropic) -->
     <section
       class="rounded-2xl border p-4 wa-subtle"
       style="border-color: var(--wa-border)"
     >
       <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <div
-          role="tablist"
-          aria-label="添加模型供应商方式"
-          class="inline-flex items-center gap-1 rounded-xl border p-0.5 wa-surface"
-          style="border-color: var(--wa-border)"
-        >
-          <button
-            type="button"
-            role="tab"
-            data-testid="provider-mode-presets"
-            :aria-selected="formMode === 'presets'"
-            class="rounded-lg px-3 py-1 text-xs font-medium transition"
-            :class="formMode === 'presets' ? 'wa-subtle shadow-2xs' : 'hover:opacity-80'"
-            :style="formMode === 'presets' ? 'color: var(--wa-text-primary)' : 'color: var(--wa-text-secondary)'"
-            @click="formMode = 'presets'"
-          >
-            第三方模型提供商
-          </button>
-          <button
-            type="button"
-            role="tab"
-            data-testid="provider-mode-custom"
-            :aria-selected="formMode === 'custom'"
-            class="rounded-lg px-3 py-1 text-xs font-medium transition"
-            :class="formMode === 'custom' ? 'wa-subtle shadow-2xs' : 'hover:opacity-80'"
-            :style="formMode === 'custom' ? 'color: var(--wa-text-primary)' : 'color: var(--wa-text-secondary)'"
-            @click="formMode = 'custom'"
-          >
-            {{ isEditing ? '编辑自定义模型 API' : '自定义模型 API' }}
-          </button>
-        </div>
+        <span class="text-xs font-semibold" style="color: var(--wa-text-primary)">
+          {{ isEditing ? '编辑模型供应商' : '添加模型供应商' }}
+        </span>
 
         <button
           v-if="isEditing"
@@ -551,51 +536,42 @@ function protocolBadge(proto: ModelProtocol): string {
         </button>
       </div>
 
-      <!-- Preset Cards Grid -->
-      <div v-if="formMode === 'presets'" class="space-y-2.5">
-        <p class="text-xs" style="color: var(--wa-text-muted)">
-          选择常用服务商快速填充协议、API 地址与推荐模型（支持 OpenAI 兼容与 Anthropic Messages 协议）。
-        </p>
-        <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+      <form class="space-y-3.5" @submit.prevent="handleSave">
+        <!-- Two-Protocol Selector (OpenAI 兼容 / Anthropic) -->
+        <div role="radiogroup" aria-label="API 协议类型" class="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <button
-            v-for="preset in PROVIDER_PRESETS"
-            :key="preset.key"
+            v-for="opt in PROTOCOL_OPTIONS"
+            :key="opt.key"
             type="button"
-            :data-testid="`provider-preset-${preset.key}`"
-            class="flex flex-col items-start rounded-xl border p-3 text-left transition hover:border-[#0D6E76]/50 wa-surface"
-            style="border-color: var(--wa-border)"
-            @click="applyPreset(preset)"
+            role="radio"
+            :aria-checked="protocol === opt.value"
+            :data-testid="`provider-protocol-${opt.key}`"
+            class="flex flex-col items-start rounded-xl border px-3.5 py-2.5 text-left transition wa-surface"
+            :style="
+              protocol === opt.value
+                ? 'border-color: var(--wa-brand); background-color: var(--wa-brand-soft)'
+                : 'border-color: var(--wa-border)'
+            "
+            @click="selectProtocol(opt.value)"
           >
             <div class="flex w-full items-center justify-between gap-2">
               <span class="text-xs font-semibold" style="color: var(--wa-text-primary)">
-                {{ preset.displayName }}
+                {{ opt.title }}
               </span>
               <span
-                class="rounded-md px-1.5 py-0.5 text-[10px] font-medium"
-                :class="
-                  preset.protocol === 'ANTHROPIC'
-                    ? 'bg-amber-500/12 text-amber-700 dark:text-amber-300'
-                    : 'bg-sky-500/12 text-sky-700 dark:text-sky-300'
+                class="h-2.5 w-2.5 rounded-full border transition"
+                :style="
+                  protocol === opt.value
+                    ? 'border-color: var(--wa-brand); background-color: var(--wa-brand)'
+                    : 'border-color: var(--wa-border-strong)'
                 "
-              >
-                {{ protocolBadge(preset.protocol) }}
-              </span>
+              />
             </div>
-            <p class="mt-1 line-clamp-1 text-[11px]" style="color: var(--wa-text-muted)">
-              {{ preset.description }}
+            <p class="mt-1 text-[11px]" style="color: var(--wa-text-muted)">
+              {{ opt.subtitle }}
             </p>
-            <span class="mt-1.5 truncate font-mono text-[10.5px]" style="color: var(--wa-text-secondary)">
-              {{ preset.baseUrl }}
-            </span>
           </button>
         </div>
-      </div>
-
-      <!-- Custom Provider Form (Aligned with DeepSeek Harness Screenshot, No Context Window Input) -->
-      <form v-else class="space-y-3.5" @submit.prevent="handleSave">
-        <p class="text-xs" style="color: var(--wa-text-muted)">
-          连接中转站、自部署服务或其他兼容 OpenAI / Anthropic 协议的公网 HTTPS 接口，需填写 API 地址、协议、密钥和模型名称。使用自有模型免扣平台配额。
-        </p>
 
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div class="space-y-1">
@@ -611,9 +587,6 @@ function protocolBadge(proto: ModelProtocol): string {
               class="min-h-9 w-full rounded-xl border px-3 py-1.5 font-mono text-xs outline-none transition focus:border-[#0D6E76] wa-surface"
               style="border-color: var(--wa-border); color: var(--wa-text-primary)"
             />
-            <p class="text-[10.5px]" style="color: var(--wa-text-muted)">
-              以小写字母开头的标识，在账号内唯一识别该提供商。
-            </p>
           </div>
 
           <div class="space-y-1">
@@ -625,28 +598,14 @@ function protocolBadge(proto: ModelProtocol): string {
               v-model="displayName"
               data-testid="provider-name-input"
               type="text"
-              placeholder="例如：DeepSeek API / Magpie"
+              placeholder="例如：我的 OpenAI / Claude 网关"
               class="min-h-9 w-full rounded-xl border px-3 py-1.5 text-xs outline-none transition focus:border-[#0D6E76] wa-surface"
               style="border-color: var(--wa-border); color: var(--wa-text-primary)"
             />
           </div>
+        </div>
 
-          <div class="space-y-1">
-            <label for="provider-protocol-select" class="text-xs font-medium" style="color: var(--wa-text-secondary)">
-              API 协议
-            </label>
-            <select
-              id="provider-protocol-select"
-              v-model="protocol"
-              data-testid="provider-protocol-select"
-              class="min-h-9 w-full rounded-xl border px-3 py-1.5 text-xs outline-none transition focus:border-[#0D6E76] wa-surface"
-              style="border-color: var(--wa-border); color: var(--wa-text-primary)"
-            >
-              <option value="OPENAI_COMPAT">OpenAI Chat Completions</option>
-              <option value="ANTHROPIC">Anthropic Messages</option>
-            </select>
-          </div>
-
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div class="space-y-1">
             <label for="provider-url-input" class="text-xs font-medium" style="color: var(--wa-text-secondary)">
               API 地址
@@ -656,27 +615,27 @@ function protocolBadge(proto: ModelProtocol): string {
               v-model="baseUrl"
               data-testid="provider-url-input"
               type="url"
-              placeholder="https://gateway.example/v1"
+              :placeholder="currentProtocolMeta.placeholderUrl"
               class="min-h-9 w-full rounded-xl border px-3 py-1.5 font-mono text-xs outline-none transition focus:border-[#0D6E76] wa-surface"
               style="border-color: var(--wa-border); color: var(--wa-text-primary)"
             />
           </div>
-        </div>
 
-        <div class="space-y-1">
-          <label for="provider-apikey-input" class="text-xs font-medium" style="color: var(--wa-text-secondary)">
-            API 密钥
-          </label>
-          <input
-            id="provider-apikey-input"
-            v-model="apiKey"
-            data-testid="provider-apikey-input"
-            type="password"
-            autocomplete="new-password"
-            :placeholder="isEditing ? '留空则保留原加密存储的 API 密钥不变' : '输入 API 密钥（服务端 AES-256-GCM 加密存储）'"
-            class="min-h-9 w-full rounded-xl border px-3 py-1.5 font-mono text-xs outline-none transition focus:border-[#0D6E76] wa-surface"
-            style="border-color: var(--wa-border); color: var(--wa-text-primary)"
-          />
+          <div class="space-y-1">
+            <label for="provider-apikey-input" class="text-xs font-medium" style="color: var(--wa-text-secondary)">
+              API 密钥
+            </label>
+            <input
+              id="provider-apikey-input"
+              v-model="apiKey"
+              data-testid="provider-apikey-input"
+              type="password"
+              autocomplete="new-password"
+              :placeholder="isEditing ? '留空则保留原密钥不变' : '输入 API 密钥'"
+              class="min-h-9 w-full rounded-xl border px-3 py-1.5 font-mono text-xs outline-none transition focus:border-[#0D6E76] wa-surface"
+              style="border-color: var(--wa-border); color: var(--wa-text-primary)"
+            />
+          </div>
         </div>
 
         <!-- Models List (Only model ID, optional display label, optional thinking flag; NO context window) -->
@@ -709,7 +668,7 @@ function protocolBadge(proto: ModelProtocol): string {
                 v-model="row.id"
                 :data-testid="`provider-model-id-${idx}`"
                 type="text"
-                placeholder="模型名称 / ID（如 deepseek-chat）"
+                :placeholder="currentProtocolMeta.placeholderModel"
                 class="min-h-8 min-w-[160px] flex-1 rounded-lg border px-2.5 py-1 font-mono text-xs outline-none focus:border-[#0D6E76]"
                 style="border-color: var(--wa-border); color: var(--wa-text-primary); background-color: transparent"
               />

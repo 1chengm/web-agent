@@ -36,14 +36,15 @@ public class QuotaController {
     }
 
     /**
-     * 分页查询当前登录用户的配额变动流水。
+     * 分页查询当前登录用户的配额变动流水（隐藏内部预冻结/释放，仅展示用户可感知的发放/扣减/调整）。
      */
     @GetMapping("/me/ledger")
     public Result<QuotaLedgerPageVO> listMyLedger(
             @RequestParam(required = false) String resourceCode,
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size) {
-        return Result.ok(userQuotaService.listLedger(UserContextUtils.requireUserId(), resourceCode, page, size));
+        return Result.ok(userQuotaService.listLedger(
+                UserContextUtils.requireUserId(), resourceCode, page, size, false));
     }
 
     /**

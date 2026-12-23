@@ -31,7 +31,7 @@ describe('ModelProviderPanel BYOK presets, validation and probe', () => {
     });
   });
 
-  it('fills Anthropic preset, requires no context window input, tests connection and saves provider', async () => {
+  it('offers only OpenAI-compatible and Anthropic protocols, tests connection and saves provider', async () => {
     vi.mocked(providerApi.testModelProvider).mockResolvedValue({
       success: true,
       latencyMs: 320,
@@ -45,24 +45,27 @@ describe('ModelProviderPanel BYOK presets, validation and probe', () => {
       protocol: 'ANTHROPIC',
       baseUrl: 'https://api.anthropic.com',
       apiKeyMasked: 'sk-****9999',
-      models: [
-        { id: 'claude-sonnet-4-5', label: 'Claude Sonnet 4.5', supportsThinking: true },
-        { id: 'claude-opus-4-1', label: 'Claude Opus 4.1', supportsThinking: true },
-      ],
+      models: [{ id: 'claude-sonnet-4-5', label: 'Claude Sonnet 4.5', supportsThinking: true }],
       enabled: true,
     });
 
     const wrapper = mount(ModelProviderPanel, { props: { active: true } });
     await flushPromises();
 
-    // Click Anthropic preset
-    await wrapper.find('[data-testid="provider-preset-anthropic"]').trigger('click');
-    expect((wrapper.find('[data-testid="provider-code-input"]').element as HTMLInputElement).value).toBe('anthropic-api');
-    expect((wrapper.find('[data-testid="provider-protocol-select"]').element as HTMLSelectElement).value).toBe('ANTHROPIC');
-    expect((wrapper.find('[data-testid="provider-url-input"]').element as HTMLInputElement).value).toBe('https://api.anthropic.com');
+    // Only OpenAI 兼容 and Anthropic protocol choices are exposed
+    expect(wrapper.find('[data-testid="provider-protocol-openai"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="provider-protocol-anthropic"]').exists()).toBe(true);
 
-    // Fill API key and test connection
+    // Select Anthropic protocol and fill minimal required fields
+    await wrapper.find('[data-testid="provider-protocol-anthropic"]').trigger('click');
+    expect(wrapper.find('[data-testid="provider-protocol-anthropic"]').attributes('aria-checked')).toBe('true');
+
+    await wrapper.find('[data-testid="provider-code-input"]').setValue('anthropic-api');
+    await wrapper.find('[data-testid="provider-name-input"]').setValue('Anthropic Claude');
+    await wrapper.find('[data-testid="provider-url-input"]').setValue('https://api.anthropic.com');
     await wrapper.find('[data-testid="provider-apikey-input"]').setValue('sk-ant-test-key-9999');
+    await wrapper.find('[data-testid="provider-model-id-0"]').setValue('claude-sonnet-4-5');
+
     await wrapper.find('[data-testid="provider-form-test-btn"]').trigger('click');
     await flushPromises();
     expect(wrapper.find('[data-testid="provider-test-result"]').text()).toContain('连接成功');
@@ -81,7 +84,6 @@ describe('ModelProviderPanel BYOK presets, validation and probe', () => {
     const wrapper = mount(ModelProviderPanel, { props: { active: true } });
     await flushPromises();
 
-    await wrapper.find('[data-testid="provider-mode-custom"]').trigger('click');
     await wrapper.find('[data-testid="provider-code-input"]').setValue('my-local');
     await wrapper.find('[data-testid="provider-name-input"]').setValue('My Local');
     await wrapper.find('[data-testid="provider-url-input"]').setValue('http://127.0.0.1:8000/v1');

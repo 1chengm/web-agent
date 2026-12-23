@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Coins, KeyRound, Loader2, ReceiptText, RefreshCw } from 'lucide-vue-next';
+import { Coins, Loader2, ReceiptText, RefreshCw } from 'lucide-vue-next';
 import type { UserQuota } from '@/types/quota';
 import { formatCompactTokens, formatExactTokens } from '@/utils/telemetry';
 
@@ -12,7 +12,6 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'refresh'): void;
   (e: 'open-ledger'): void;
-  (e: 'open-models'): void;
 }>();
 
 const usedPercent = computed(() => {
@@ -131,55 +130,37 @@ const discountLabel = computed(() => {
           :style="{ width: `${frozenPercent.toFixed(2)}%` }"
         />
       </div>
-      <div class="flex items-center justify-between text-[10.5px]" style="color: var(--wa-text-muted)">
-        <div class="flex items-center gap-3">
-          <span class="inline-flex items-center gap-1">
-            <span class="h-2 w-2 rounded-full" style="background-color: var(--wa-brand)" />
-            已扣减
-          </span>
-          <span v-if="quota.frozenAmount > 0" class="inline-flex items-center gap-1">
-            <span class="h-2 w-2 rounded-full bg-amber-400" />
-            运行冻结
-          </span>
-          <span class="inline-flex items-center gap-1">
-            <span class="h-2 w-2 rounded-full border" style="border-color: var(--wa-border-strong)" />
-            剩余可用
-          </span>
-        </div>
-        <span>使用自有 API Key 免扣配额</span>
+      <div class="flex items-center gap-3 text-[10.5px]" style="color: var(--wa-text-muted)">
+        <span class="inline-flex items-center gap-1">
+          <span class="h-2 w-2 rounded-full" style="background-color: var(--wa-brand)" />
+          已扣减
+        </span>
+        <span v-if="quota.frozenAmount > 0" class="inline-flex items-center gap-1">
+          <span class="h-2 w-2 rounded-full bg-amber-400" />
+          运行冻结
+        </span>
+        <span class="inline-flex items-center gap-1">
+          <span class="h-2 w-2 rounded-full border" style="border-color: var(--wa-border-strong)" />
+          剩余可用
+        </span>
       </div>
     </div>
 
-    <!-- Bottom Quick Action Row (DeepSeek Harness style) -->
+    <!-- Bottom Quick Action Row -->
     <div
-      class="mt-4 flex flex-wrap items-center justify-between gap-2 border-t pt-3"
+      class="mt-4 flex items-center justify-end gap-2 border-t pt-3"
       style="border-color: var(--wa-border)"
     >
-      <span class="text-[11.5px]" style="color: var(--wa-text-muted)">
-        配额不足时可随时接入自有 OpenAI / Anthropic 兼容接口
-      </span>
-      <div class="flex items-center gap-2">
-        <button
-          type="button"
-          data-testid="quota-open-ledger-btn"
-          class="inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-3 py-1 text-xs font-medium transition hover:opacity-85 wa-surface"
-          style="border-color: var(--wa-border); color: var(--wa-text-primary)"
-          @click="emit('open-ledger')"
-        >
-          <ReceiptText class="h-3.5 w-3.5" aria-hidden="true" />
-          <span>查询流水</span>
-        </button>
-        <button
-          type="button"
-          data-testid="quota-open-models-btn"
-          class="inline-flex min-h-8 items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold transition hover:opacity-90"
-          style="background-color: var(--wa-brand); color: var(--wa-brand-fg)"
-          @click="emit('open-models')"
-        >
-          <KeyRound class="h-3.5 w-3.5" aria-hidden="true" />
-          <span>配置自有 API</span>
-        </button>
-      </div>
+      <button
+        type="button"
+        data-testid="quota-open-ledger-btn"
+        class="inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-3 py-1 text-xs font-medium transition hover:opacity-85 wa-surface"
+        style="border-color: var(--wa-border); color: var(--wa-text-primary)"
+        @click="emit('open-ledger')"
+      >
+        <ReceiptText class="h-3.5 w-3.5" aria-hidden="true" />
+        <span>查询流水</span>
+      </button>
     </div>
   </section>
 </template>

@@ -308,24 +308,10 @@ public class UserAccountManager {
         }
         if (StringUtils.hasText(keyword)) {
             String trimmed = keyword.trim();
-            Long parsedId = null;
-            try {
-                long idCandidate = Long.parseLong(trimmed);
-                if (idCandidate > 0L) {
-                    parsedId = idCandidate;
-                }
-            } catch (NumberFormatException ignored) {
-                // 非纯数字按昵称/邮箱模糊搜索
-            }
-            Long finalParsedId = parsedId;
-            wrapper.and(w -> {
-                w.like(UserPO::getNickname, trimmed)
-                        .or()
-                        .like(UserPO::getEmail, trimmed);
-                if (finalParsedId != null) {
-                    w.or().eq(UserPO::getId, finalParsedId);
-                }
-            });
+            wrapper.and(w -> w
+                    .like(UserPO::getNickname, trimmed)
+                    .or()
+                    .like(UserPO::getEmail, trimmed));
         }
         return wrapper;
     }

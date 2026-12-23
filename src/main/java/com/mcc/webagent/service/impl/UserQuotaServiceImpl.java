@@ -404,16 +404,25 @@ public class UserQuotaServiceImpl implements UserQuotaService {
 
     @Override
     public QuotaLedgerPageVO listLedger(Long userId, String resourceCode, Integer page, Integer size) {
+        return listLedger(userId, resourceCode, page, size, true);
+    }
+
+    @Override
+    public QuotaLedgerPageVO listLedger(
+            Long userId, String resourceCode, Integer page, Integer size, boolean includeFreeze) {
         if (userId == null || userId <= 0L) {
             throw BusinessException.of(ErrorCodeEnum.INVALID_PARAM, "userId 非法");
         }
         String normalizedCode = QuotaResourceEnum.normalizeCode(resourceCode);
         int safePage = page != null && page > 0 ? page : 1;
         int safeSize = size != null && size > 0 ? Math.min(size, MAX_PAGE_SIZE) : DEFAULT_PAGE_SIZE;
+        List<String> excludedActions = includeFreeze
+                ? List.of()
+                : List.of(QuotaActionTypeEnum.FREEZE.getCode(), QuotaActionTypeEnum.RELEASE.getCode());
 
-        long total = quotaManager.countLedgers(userId, normalizedCode);
+        long total = quotaManager.countLedgers(userId, normalizedCode, excludedActions);
         List<UserQuotaLedgerPO> rows = total > 0L
-                ? quotaManager.listLedgersPage(userId, normalizedCode, safePage, safeSize)
+                ? quotaManager.listLedgersPage(userId, normalizedCode, excludedActions, safePage, safeSize)
                 : List.of();
         List<QuotaLedgerItemVO> items = rows.stream()
                 .map(row -> BeanCopyUtils.copy(row, QuotaLedgerItemVO::new))

@@ -124,24 +124,36 @@ public class UserQuotaManager {
     }
 
     public long countLedgers(Long userId, String resourceCode) {
-        Long count = ledgerMapper.selectCount(buildLedgerQuery(userId, resourceCode));
+        return countLedgers(userId, resourceCode, Collections.emptyList());
+    }
+
+    public long countLedgers(Long userId, String resourceCode, List<String> excludeActionTypes) {
+        Long count = ledgerMapper.selectCount(buildLedgerQuery(userId, resourceCode, excludeActionTypes));
         return count != null ? count : 0L;
     }
 
     public List<UserQuotaLedgerPO> listLedgersPage(Long userId, String resourceCode, int page, int size) {
+        return listLedgersPage(userId, resourceCode, Collections.emptyList(), page, size);
+    }
+
+    public List<UserQuotaLedgerPO> listLedgersPage(
+            Long userId, String resourceCode, List<String> excludeActionTypes, int page, int size) {
         int safePage = Math.max(1, page);
         int safeSize = Math.max(1, Math.min(100, size));
         int offset = (safePage - 1) * safeSize;
-        List<UserQuotaLedgerPO> rows = ledgerMapper.selectList(buildLedgerQuery(userId, resourceCode)
-                .orderByDesc(UserQuotaLedgerPO::getCreatedAt)
-                .orderByDesc(UserQuotaLedgerPO::getId)
-                .last("LIMIT " + safeSize + " OFFSET " + offset));
+        List<UserQuotaLedgerPO> rows = ledgerMapper.selectList(
+                buildLedgerQuery(userId, resourceCode, excludeActionTypes)
+                        .orderByDesc(UserQuotaLedgerPO::getCreatedAt)
+                        .orderByDesc(UserQuotaLedgerPO::getId)
+                        .last("LIMIT " + safeSize + " OFFSET " + offset));
         return rows != null ? rows : Collections.emptyList();
     }
 
-    private LambdaQueryWrapper<UserQuotaLedgerPO> buildLedgerQuery(Long userId, String resourceCode) {
+    private LambdaQueryWrapper<UserQuotaLedgerPO> buildLedgerQuery(
+            Long userId, String resourceCode, List<String> excludeActionTypes) {
         return Wrappers.<UserQuotaLedgerPO>lambdaQuery()
                 .eq(userId != null, UserQuotaLedgerPO::getUserId, userId)
-                .eq(StringUtils.hasText(resourceCode), UserQuotaLedgerPO::getResourceCode, resourceCode);
+                .eq(StringUtils.hasText(resourceCode), UserQuotaLedgerPO::getResourceCode, resourceCode)
+                .notIn(!CollectionUtils.isEmpty(excludeActionTypes), UserQuotaLedgerPO::getActionType, excludeActionTypes);
     }
 }

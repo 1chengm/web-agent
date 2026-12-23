@@ -62,7 +62,6 @@ const currentDetail = ref<SkillDetail | null>(null);
 const gitRepoUrl = ref('');
 const gitBranch = ref('');
 const gitSubPath = ref('');
-const gitOverwrite = ref(false);
 const importingGit = ref(false);
 const gitError = ref<string | null>(null);
 const gitResult = ref<SkillGitImportResult | null>(null);
@@ -234,7 +233,7 @@ async function handleGitImport(): Promise<void> {
       repoUrl,
       branch: gitBranch.value.trim() || undefined,
       subPath: gitSubPath.value.trim() || undefined,
-      overwrite: gitOverwrite.value,
+      overwrite: true,
     });
     gitResult.value = res;
     await refreshSkills();
@@ -269,14 +268,30 @@ function verdictBadgeClass(verdict?: string | null): string {
         <button
           type="button"
           role="tab"
-          :aria-selected="activeTab === 'manage'"
+          :aria-selected="activeTab === 'manage' && !isCreatingNew"
           data-testid="skill-tab-manage"
           class="rounded-lg px-3 py-1 text-xs font-medium transition"
-          :class="activeTab === 'manage' ? 'wa-elevated shadow-2xs' : ''"
-          :style="activeTab === 'manage' ? 'color: var(--wa-text-primary)' : 'color: var(--wa-text-muted)'"
-          @click="activeTab = 'manage'"
+          :class="activeTab === 'manage' && !isCreatingNew ? 'wa-elevated shadow-2xs' : ''"
+          :style="activeTab === 'manage' && !isCreatingNew ? 'color: var(--wa-text-primary)' : 'color: var(--wa-text-muted)'"
+          @click="
+            activeTab = 'manage';
+            isCreatingNew = false;
+          "
         >
           技能列表 ({{ skills.length }})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          :aria-selected="activeTab === 'manage' && isCreatingNew"
+          data-testid="skill-new-btn"
+          class="inline-flex items-center gap-1 rounded-lg px-3 py-1 text-xs font-medium transition"
+          :class="activeTab === 'manage' && isCreatingNew ? 'wa-elevated shadow-2xs' : ''"
+          :style="activeTab === 'manage' && isCreatingNew ? 'color: var(--wa-text-primary)' : 'color: var(--wa-text-muted)'"
+          @click="startCreateNew"
+        >
+          <Plus class="h-3.5 w-3.5" aria-hidden="true" />
+          <span>新建 Skill</span>
         </button>
         <button
           type="button"
@@ -314,19 +329,6 @@ function verdictBadgeClass(verdict?: string | null): string {
         class="flex w-56 shrink-0 flex-col border-r wa-subtle"
         style="border-color: var(--wa-border)"
       >
-        <div class="border-b p-2.5" style="border-color: var(--wa-border)">
-          <button
-            type="button"
-            data-testid="skill-new-btn"
-            class="inline-flex min-h-8 w-full items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium shadow-2xs transition"
-            style="background-color: var(--wa-brand); color: var(--wa-brand-fg)"
-            @click="startCreateNew"
-          >
-            <Plus class="h-3.5 w-3.5" aria-hidden="true" />
-            <span>新建 Skill</span>
-          </button>
-        </div>
-
         <div class="flex-1 space-y-1 overflow-y-auto p-2">
           <p v-if="listError" class="rounded-xl bg-red-500/10 p-2.5 text-xs text-red-600 dark:text-red-400">
             {{ listError }}
@@ -373,19 +375,21 @@ function verdictBadgeClass(verdict?: string | null): string {
 
             <button
               type="button"
+              role="switch"
               :data-testid="`skill-toggle-${item.name}`"
               :disabled="togglingName === item.name"
-              :aria-pressed="item.enabled"
-              class="mt-0.5 shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium transition"
-              :class="
-                item.enabled
-                  ? 'bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300'
-                  : 'wa-surface hover:opacity-80'
-              "
-              :style="!item.enabled ? 'color: var(--wa-text-muted)' : undefined"
+              :aria-checked="item.enabled"
+              :aria-label="item.enabled ? `停用 ${item.name}` : `启用 ${item.name}`"
+              :title="item.enabled ? '已启用（点击停用）' : '已停用（点击启用）'"
+              class="relative mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D6E76] disabled:cursor-not-allowed disabled:opacity-50"
+              :class="item.enabled ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-600'"
               @click="handleToggle(item)"
             >
-              {{ item.enabled ? '启用' : '停用' }}
+              <span
+                aria-hidden="true"
+                class="pointer-events-none inline-block h-4 w-4 rounded-full bg-white shadow-xs transition-transform duration-150"
+                :class="item.enabled ? 'translate-x-4' : 'translate-x-0'"
+              />
             </button>
           </div>
         </div>
@@ -429,27 +433,19 @@ function verdictBadgeClass(verdict?: string | null): string {
             <span>{{ actionError }}</span>
           </p>
 
-          <div class="grid gap-3 sm:grid-cols-2">
-            <div class="space-y-1">
-              <label for="skill-name-input" class="text-xs font-medium" style="color: var(--wa-text-secondary)">
-                Skill 名称（kebab-case）
-              </label>
-              <input
-                id="skill-name-input"
-                v-model="formName"
-                :disabled="!isCreatingNew"
-                required
-                placeholder="例如：data-chart-analyst"
-                class="w-full rounded-xl border px-3 py-1.5 text-xs outline-none disabled:opacity-60 wa-surface"
-                style="border-color: var(--wa-border); color: var(--wa-text-primary)"
-              />
-            </div>
-            <div class="flex items-end pb-1">
-              <label class="inline-flex cursor-pointer items-center gap-2 text-xs font-medium" style="color: var(--wa-text-primary)">
-                <input v-model="formEnabled" type="checkbox" class="h-4 w-4 rounded" />
-                <span>启用该 Skill</span>
-              </label>
-            </div>
+          <div class="space-y-1">
+            <label for="skill-name-input" class="text-xs font-medium" style="color: var(--wa-text-secondary)">
+              Skill 名称（kebab-case）
+            </label>
+            <input
+              id="skill-name-input"
+              v-model="formName"
+              :disabled="!isCreatingNew"
+              required
+              placeholder="例如：data-chart-analyst"
+              class="w-full rounded-xl border px-3 py-1.5 text-xs outline-none disabled:opacity-60 wa-surface"
+              style="border-color: var(--wa-border); color: var(--wa-text-primary)"
+            />
           </div>
 
           <div class="space-y-1">
@@ -543,7 +539,7 @@ function verdictBadgeClass(verdict?: string | null): string {
             </ul>
           </div>
 
-          <div class="flex items-center justify-between gap-2 border-t pt-3" style="border-color: var(--wa-border)">
+          <div class="flex items-center justify-end gap-2 border-t pt-3" style="border-color: var(--wa-border)">
             <button
               v-if="!isCreatingNew && selectedName"
               type="button"
@@ -554,9 +550,8 @@ function verdictBadgeClass(verdict?: string | null): string {
             >
               <Loader2 v-if="deleting" class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
               <Trash2 v-else class="h-3.5 w-3.5" aria-hidden="true" />
-              <span>删除 Skill</span>
+              <span>删除</span>
             </button>
-            <span v-else />
 
             <button
               type="submit"
@@ -567,7 +562,7 @@ function verdictBadgeClass(verdict?: string | null): string {
             >
               <Loader2 v-if="saving" class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
               <Save v-else class="h-3.5 w-3.5" aria-hidden="true" />
-              <span>保存并安全扫描</span>
+              <span>保存</span>
             </button>
           </div>
         </form>
@@ -605,50 +600,46 @@ function verdictBadgeClass(verdict?: string | null): string {
         <div class="grid gap-3 sm:grid-cols-2">
           <div class="space-y-1">
             <label for="git-branch" class="text-xs font-medium" style="color: var(--wa-text-secondary)">
-              分支名（可选）
+              分支名
             </label>
             <input
               id="git-branch"
               v-model="gitBranch"
-              placeholder="留空自动识别"
+              placeholder="留空默认仓库默认分支（如 main）"
               class="w-full rounded-xl border px-3 py-1.5 text-xs outline-none wa-surface"
               style="border-color: var(--wa-border); color: var(--wa-text-primary)"
             />
           </div>
           <div class="space-y-1">
             <label for="git-subpath" class="text-xs font-medium" style="color: var(--wa-text-secondary)">
-              子目录路径（可选）
+              子目录路径
             </label>
             <input
               id="git-subpath"
               v-model="gitSubPath"
-              placeholder="留空自动扫全仓"
+              placeholder="留空默认仓库根目录（自动扫全仓）"
               class="w-full rounded-xl border px-3 py-1.5 text-xs outline-none wa-surface"
               style="border-color: var(--wa-border); color: var(--wa-text-primary)"
             />
           </div>
         </div>
 
-        <label class="inline-flex cursor-pointer items-center gap-2 text-xs" style="color: var(--wa-text-primary)">
-          <input v-model="gitOverwrite" type="checkbox" class="h-4 w-4 rounded" />
-          <span>覆盖平台内已存在的同名 Skill</span>
-        </label>
-
         <p v-if="gitError" role="alert" class="rounded-xl bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-400">
           {{ gitError }}
         </p>
 
-        <button
-          type="submit"
-          data-testid="skill-git-submit"
-          :disabled="importingGit || !gitRepoUrl.trim()"
-          class="inline-flex min-h-9 items-center gap-1.5 rounded-xl px-4 py-1.5 text-xs font-semibold shadow-xs transition disabled:opacity-50"
-          style="background-color: var(--wa-brand); color: var(--wa-brand-fg)"
-        >
-          <Loader2 v-if="importingGit" class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-          <GitBranch v-else class="h-3.5 w-3.5" aria-hidden="true" />
-          <span>{{ importingGit ? '正在拉取并扫描…' : '立即拉取并扫描导入' }}</span>
-        </button>
+        <div class="flex justify-end pt-1">
+          <button
+            type="submit"
+            data-testid="skill-git-submit"
+            :disabled="importingGit || !gitRepoUrl.trim()"
+            class="inline-flex min-h-9 items-center gap-1.5 rounded-xl px-4 py-1.5 text-xs font-semibold shadow-xs transition disabled:opacity-50"
+            style="background-color: var(--wa-brand); color: var(--wa-brand-fg)"
+          >
+            <Loader2 v-if="importingGit" class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            <span>{{ importingGit ? '导入中…' : '确认' }}</span>
+          </button>
+        </div>
       </form>
 
       <div

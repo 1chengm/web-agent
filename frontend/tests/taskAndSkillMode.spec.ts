@@ -320,10 +320,12 @@ describe('v0.7.0 Task Mode, FileArtifactCanvas & SkillManagerModal', () => {
 
     expect(wrapper.find('[data-testid="skill-row-csv-chart"]').exists()).toBe(true);
 
-    // Toggle skill enabled -> disabled
+    // Toggle skill enabled -> disabled via accessible Switch control
+    expect(wrapper.find('[data-testid="skill-toggle-csv-chart"]').attributes('role')).toBe('switch');
+    expect(wrapper.find('[data-testid="skill-toggle-csv-chart"]').attributes('aria-checked')).toBe('true');
     await wrapper.find('[data-testid="skill-toggle-csv-chart"]').trigger('click');
     await flushPromises();
-    expect(wrapper.find('[data-testid="skill-toggle-csv-chart"]').text()).toBe('停用');
+    expect(wrapper.find('[data-testid="skill-toggle-csv-chart"]').attributes('aria-checked')).toBe('false');
 
     // Switch to Git import tab and submit
     await wrapper.find('[data-testid="skill-tab-git"]').trigger('click');
