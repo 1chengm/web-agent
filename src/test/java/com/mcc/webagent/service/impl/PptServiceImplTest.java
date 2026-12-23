@@ -223,7 +223,7 @@ class PptServiceImplTest {
         assertThat(first.getStatus()).isEqualTo(PptDeckStatusEnum.OUTLINE_DRAFT.getCode());
         assertThat(first.getStage()).isEqualTo(PptStageEnum.OUTLINE.getCode());
         assertThat(first.getRevision()).isEqualTo(1);
-        assertThat(eventMapper.usageAccumulator().totalPromptTokens()).isEqualTo(120);
+        assertThat(eventMapper.telemetry().totalPromptTokens()).isEqualTo(120);
         assertThat(frames).anySatisfy(f -> assertThat(asMeta(f)).containsEntry("stage", "outline"));
 
         // 再次调用同会话 generateOutline 应执行 Upsert，复用同一 artifactId，不再次 insert artifact
@@ -325,7 +325,11 @@ class PptServiceImplTest {
                 .filter(f -> "slide_ready".equals(asMeta(f).get("stage")))
                 .count();
         assertThat(slideReadyFrames).isEqualTo(2);
-        CapturedFrame terminal = frames.get(frames.size() - 1);
+        assertThat(frames).anySatisfy(f -> assertThat(f.type()).isEqualTo(SseEventTypeEnum.USAGE));
+        List<CapturedFrame> artifactFrames = frames.stream()
+                .filter(f -> f.type() == SseEventTypeEnum.ARTIFACT_UPDATE)
+                .toList();
+        CapturedFrame terminal = artifactFrames.get(artifactFrames.size() - 1);
         assertThat(asMeta(terminal))
                 .containsEntry("stage", "ready")
                 .doesNotContainKey("slides");
@@ -596,7 +600,8 @@ class PptServiceImplTest {
 
     @SuppressWarnings("unchecked")
     private static Map<String, Object> asMeta(CapturedFrame frame) {
-        return (Map<String, Object>) frame.data().get("meta");
+        Map<String, Object> meta = (Map<String, Object>) frame.data().get("meta");
+        return meta != null ? meta : Map.of();
     }
 
     private static ChatResponse chatResp(String text, int inTokens, int outTokens) {

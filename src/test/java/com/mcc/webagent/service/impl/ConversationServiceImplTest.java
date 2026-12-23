@@ -481,6 +481,77 @@ class ConversationServiceImplTest {
         assertThat(created.isGroupScope()).isTrue();
     }
 
+    @Test
+    void getConversationDetailAggregatesSessionTelemetryAndGetMessagesHydratesUsageInSingleBatchQuery() {
+        ChatConversationPO conv = buildConversation(60L, 1L, false);
+        conv.setMode("chat");
+        conv.setSessionId("chat-60");
+        conv.setTitle("用量回显会话");
+        when(conversationMapper.selectById(60L)).thenReturn(conv);
+
+        com.mcc.webagent.model.dto.TurnTelemetryDTO t1Dto = new com.mcc.webagent.model.dto.TurnTelemetryDTO();
+        t1Dto.setLlmMs(3200L);
+        t1Dto.setToolMs(800L);
+        t1Dto.setTtftMs(600L);
+        t1Dto.setTtftSteps(1);
+        t1Dto.setDecodeMs(2600L);
+        t1Dto.setDecodeTokens(200);
+        t1Dto.setContextTokens(90_400);
+        t1Dto.setContextWindow(1_000_000);
+        t1Dto.setContextBreakdown(new com.mcc.webagent.model.dto.ContextBreakdownDTO(8_700, 9_900, 71_700));
+
+        ChatTurnPO doneTurn = new ChatTurnPO();
+        doneTurn.setId(801L);
+        doneTurn.setConversationId(60L);
+        doneTurn.setStatus("DONE");
+        doneTurn.setPromptTokens(2_506_467);
+        doneTurn.setCompletionTokens(23_620);
+        doneTurn.setCachedTokens(2_411_392);
+        doneTurn.setCacheCreationTokens(0);
+        doneTurn.setReasoningTokens(1_200);
+        doneTurn.setStepCount(12);
+        doneTurn.setElapsedMs(4000L);
+        doneTurn.setRewound(Boolean.FALSE);
+        doneTurn.setTelemetry(t1Dto);
+
+        ChatTurnPO runningTurn = new ChatTurnPO();
+        runningTurn.setId(802L);
+        runningTurn.setConversationId(60L);
+        runningTurn.setStatus("RUNNING");
+        runningTurn.setPromptTokens(500);
+        runningTurn.setCompletionTokens(100);
+        runningTurn.setStepCount(1);
+
+        when(turnMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(runningTurn);
+        when(turnMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(doneTurn, runningTurn));
+
+        ConversationDetailVO detail = service.getConversationDetail(1L, 60L);
+        assertThat(detail.getTelemetry()).isNotNull();
+        assertThat(detail.getTelemetry().getTurns()).isEqualTo(1);
+        assertThat(detail.getTelemetry().getSteps()).isEqualTo(12);
+        assertThat(detail.getTelemetry().getTotalTokens()).isEqualTo(2_530_087L);
+        assertThat(detail.getTelemetry().getUncachedInputTokens()).isEqualTo(95_075L);
+        assertThat(detail.getTelemetry().getCacheReadTokens()).isEqualTo(2_411_392L);
+        assertThat(detail.getTelemetry().getOutputTokens()).isEqualTo(23_620L);
+        assertThat(detail.getTelemetry().getContext()).isNotNull();
+        assertThat(detail.getTelemetry().getContext().getUsedTokens()).isEqualTo(90_400);
+        assertThat(detail.getTelemetry().getContext().getBreakdown().getSystemTokens()).isEqualTo(8_700);
+
+        ChatMessagePO userMsg = buildMessage(1001L, 60L, 801L, "user", "你好");
+        ChatMessagePO assistantMsg = buildMessage(1002L, 60L, 801L, "assistant", "你好呀");
+        when(messageMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(assistantMsg, userMsg));
+        when(turnMapper.selectBatchIds(any())).thenReturn(List.of(doneTurn));
+
+        var page = service.getMessages(new com.mcc.webagent.model.param.MessageQueryParam(1L, 60L, null, 20));
+        assertThat(page.getItems()).hasSize(2);
+        assertThat(page.getItems().get(0).getUsage()).isNull();
+        assertThat(page.getItems().get(1).getUsage()).isNotNull();
+        assertThat(page.getItems().get(1).getUsage().getPromptTokens()).isEqualTo(2_506_467);
+        assertThat(page.getItems().get(1).getUsage().getCachedTokens()).isEqualTo(2_411_392);
+        assertThat(page.getItems().get(1).getUsage().getStepCount()).isEqualTo(12);
+        verify(turnMapper, Mockito.times(1)).selectBatchIds(any());
+    }
+
     private static ChatConversationPO buildConversation(Long id, Long userId, boolean deleted) {
         ChatConversationPO conv = new ChatConversationPO();
         conv.setId(id);

@@ -7,6 +7,8 @@ import type {
   UpdatePasswordRequest,
   User,
 } from '@/types/auth';
+import type { UserDailyUsage } from '@/types/conversation';
+import { normalizeUserDailyUsage } from '@/utils/telemetry';
 
 export interface UpdateUserRequest {
   nickname?: string;
@@ -133,4 +135,13 @@ export async function deleteDailyMemory(filename: string): Promise<UserMemoryDat
     method: 'POST',
     body: { filename },
   });
+}
+
+/** 查询当前用户近 N 天的每日 Token 用量聚合统计（默认 14 天，服务端限幅 1..90）。 */
+export async function fetchUserDailyUsage(days = 14): Promise<UserDailyUsage> {
+  const safeDays = Math.min(90, Math.max(1, Math.round(days)));
+  const raw = await apiRequest<unknown>(`/api/users/usage/daily?days=${safeDays}`, {
+    method: 'GET',
+  });
+  return normalizeUserDailyUsage(raw);
 }

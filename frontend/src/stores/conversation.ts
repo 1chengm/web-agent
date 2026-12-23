@@ -1,8 +1,14 @@
 import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
 import * as conversationApi from '@/api/conversation';
-import type { Conversation, ForkConversationRequest } from '@/types/conversation';
+import type {
+  Conversation,
+  ForkConversationRequest,
+  SessionTelemetry,
+} from '@/types/conversation';
 import type { ChatMessage } from '@/types/message';
+import type { UsagePayload } from '@/types/sse';
+import { mergeLiveTelemetry } from '@/utils/telemetry';
 import { useAuthStore } from './auth';
 import { useFileArtifactStore } from './fileArtifact';
 import { usePptStore } from './ppt';
@@ -17,6 +23,7 @@ export const useConversationStore = defineStore('conversation', () => {
   const activeConversationId = ref<number | null>(null);
   const activeConversation = ref<Conversation | null>(null);
   const messages = ref<ChatMessage[]>([]);
+  const sessionTelemetry = ref<SessionTelemetry | null>(null);
   const hasMoreMessages = ref(false);
   const selectedDraftMode = ref<DraftMode>('chat');
   const loadingList = ref(false);
@@ -62,6 +69,7 @@ export const useConversationStore = defineStore('conversation', () => {
     activeConversationId.value = null;
     activeConversation.value = null;
     messages.value = [];
+    sessionTelemetry.value = null;
     hasMoreMessages.value = false;
     loadingDetail.value = false;
     selectedDraftMode.value = mode;
@@ -83,6 +91,7 @@ export const useConversationStore = defineStore('conversation', () => {
     if (isSwitchingConversation) {
       activeConversation.value = null;
       messages.value = [];
+      sessionTelemetry.value = null;
       hasMoreMessages.value = false;
       useSiteStore().resetCanvas();
       usePptStore().resetCanvas();
@@ -103,6 +112,7 @@ export const useConversationStore = defineStore('conversation', () => {
       activeConversation.value = detail.conversation;
       upsertConversation(detail.conversation);
       messages.value = msgPage.items;
+      sessionTelemetry.value = detail.telemetry ?? null;
       hasMoreMessages.value = Boolean(msgPage.hasMore);
 
       const authStore = useAuthStore();
@@ -165,6 +175,7 @@ export const useConversationStore = defineStore('conversation', () => {
       }
       activeConversation.value = null;
       messages.value = [];
+      sessionTelemetry.value = null;
       hasMoreMessages.value = false;
       useSiteStore().resetCanvas();
       usePptStore().resetCanvas();
@@ -313,6 +324,11 @@ export const useConversationStore = defineStore('conversation', () => {
     }
   }
 
+  function mergeCompletedTurnTelemetry(usage: UsagePayload | null): void {
+    if (!usage) return;
+    sessionTelemetry.value = mergeLiveTelemetry(sessionTelemetry.value, usage);
+  }
+
   function resetState(): void {
     _selectionNonce.value += 1;
     useTurnStore().clearPersistedActiveTurn();
@@ -320,6 +336,7 @@ export const useConversationStore = defineStore('conversation', () => {
     activeConversationId.value = null;
     activeConversation.value = null;
     messages.value = [];
+    sessionTelemetry.value = null;
     hasMoreMessages.value = false;
     selectedDraftMode.value = 'chat';
     loadingList.value = false;
@@ -338,6 +355,7 @@ export const useConversationStore = defineStore('conversation', () => {
     activeConversationId,
     activeConversation,
     messages,
+    sessionTelemetry,
     hasMoreMessages,
     selectedDraftMode,
     loadingList,
@@ -359,6 +377,7 @@ export const useConversationStore = defineStore('conversation', () => {
     truncateMessagesFrom,
     deleteConversation,
     appendMessage,
+    mergeCompletedTurnTelemetry,
     upsertConversation,
     resetState,
   };

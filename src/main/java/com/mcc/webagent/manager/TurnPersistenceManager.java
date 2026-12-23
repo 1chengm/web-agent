@@ -21,6 +21,7 @@ import com.mcc.webagent.mapper.ToolCallLogMapper;
 import com.mcc.webagent.model.dto.ConversationDTO;
 import com.mcc.webagent.model.param.ArtifactUpdateParam;
 import com.mcc.webagent.model.param.MessageDeltaQueryParam;
+import com.mcc.webagent.model.param.TurnFinalizeParam;
 import com.mcc.webagent.model.po.ArtifactPO;
 import com.mcc.webagent.model.po.ChatConversationPO;
 import com.mcc.webagent.model.po.ChatMessagePO;
@@ -278,8 +279,11 @@ public class TurnPersistenceManager {
         turnPO.setModelId(modelId);
         turnPO.setPromptTokens(0);
         turnPO.setCompletionTokens(0);
-        turnPO.setUsageDetail(Collections.emptyMap());
-        turnPO.setToolCallCount(0);
+        turnPO.setCachedTokens(0);
+        turnPO.setCacheCreationTokens(0);
+        turnPO.setReasoningTokens(0);
+        turnPO.setStepCount(0);
+        turnPO.setRewound(Boolean.FALSE);
         turnPO.setBeforeContextSize(beforeContextSize);
         turnPO.setCreatedAt(OffsetDateTime.now());
 
@@ -394,34 +398,47 @@ public class TurnPersistenceManager {
         return assistantMsg.getId();
     }
 
-    public void finalizeTurnRecord(
-            Long turnId,
-            TurnStatusEnum finalStatus,
-            int promptTokens,
-            int completionTokens,
-            Map<String, Object> usageDetail,
-            int toolCallCount,
-            long elapsedMs,
-            String errorCode,
-            Integer afterContextSize) {
-
+    public void finalizeTurnRecord(TurnFinalizeParam param) {
+        if (param == null || param.getTurnId() == null) {
+            return;
+        }
         ChatTurnPO patch = new ChatTurnPO();
-        patch.setStatus(finalStatus.getCode());
-        patch.setPromptTokens(promptTokens);
-        patch.setCompletionTokens(completionTokens);
-        patch.setUsageDetail(usageDetail);
-        patch.setToolCallCount(toolCallCount);
-        patch.setElapsedMs(elapsedMs);
-        patch.setErrorCode(errorCode);
-        patch.setAfterContextSize(afterContextSize);
+        patch.setStatus(param.getFinalStatus().getCode());
+        if (param.getModelId() != null && !param.getModelId().isBlank()) {
+            patch.setModelId(param.getModelId().trim());
+        }
+        patch.setPromptTokens(param.getPromptTokens());
+        patch.setCompletionTokens(param.getCompletionTokens());
+        patch.setCachedTokens(param.getCachedTokens());
+        patch.setCacheCreationTokens(param.getCacheCreationTokens());
+        patch.setReasoningTokens(param.getReasoningTokens());
+        patch.setStepCount(param.getStepCount());
+        patch.setTelemetry(param.getTelemetry());
+        patch.setElapsedMs(param.getElapsedMs());
+        patch.setErrorCode(param.getErrorCode());
+        patch.setAfterContextSize(param.getAfterContextSize());
         patch.setFinishedAt(OffsetDateTime.now());
 
         LambdaUpdateWrapper<ChatTurnPO> wrapper = Wrappers.<ChatTurnPO>lambdaUpdate()
-                .eq(ChatTurnPO::getId, turnId)
-                .set(errorCode == null, ChatTurnPO::getErrorCode, null)
-                .set(afterContextSize == null, ChatTurnPO::getAfterContextSize, null)
-                .set(usageDetail == null, ChatTurnPO::getUsageDetail, null, com.mcc.webagent.config.PgJsonbTypeHandler.MAPPING);
+                .eq(ChatTurnPO::getId, param.getTurnId())
+                .set(param.getErrorCode() == null, ChatTurnPO::getErrorCode, null)
+                .set(param.getTelemetry() == null, ChatTurnPO::getTelemetry, null, com.mcc.webagent.config.PgJsonbTypeHandler.MAPPING);
         turnMapper.update(patch, wrapper);
+    }
+
+    /**
+     * 将指定会话中 {@code id >= fromTurnId} 的轮次标记为已回滚（{@code rewound = true}），
+     * 供 {@code edit-last} 隔离上下文锚点同时保留每日账本消耗。
+     */
+    public void markTurnsRewoundFrom(Long conversationId, Long fromTurnId) {
+        if (conversationId == null || conversationId <= 0L || fromTurnId == null || fromTurnId <= 0L) {
+            return;
+        }
+        ChatTurnPO patch = new ChatTurnPO();
+        patch.setRewound(Boolean.TRUE);
+        turnMapper.update(patch, Wrappers.<ChatTurnPO>lambdaUpdate()
+                .eq(ChatTurnPO::getConversationId, conversationId)
+                .ge(ChatTurnPO::getId, fromTurnId));
     }
 
     public void updateTurnStopped(Long turnId) {

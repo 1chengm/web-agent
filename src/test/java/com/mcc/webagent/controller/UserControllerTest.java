@@ -45,6 +45,7 @@ class UserControllerTest {
     private UserService userService;
     private OAuthService oauthService;
     private UserMemoryService userMemoryService;
+    private com.mcc.webagent.service.UserUsageService userUsageService;
     private JwtUtils jwtUtils;
     private UserController controller;
 
@@ -60,7 +61,8 @@ class UserControllerTest {
         userService = mock(UserService.class);
         oauthService = mock(OAuthService.class);
         userMemoryService = mock(UserMemoryService.class);
-        controller = new UserController(userService, oauthService, userMemoryService, jwtUtils);
+        userUsageService = mock(com.mcc.webagent.service.UserUsageService.class);
+        controller = new UserController(userService, oauthService, userMemoryService, userUsageService, jwtUtils);
     }
 
     @AfterEach

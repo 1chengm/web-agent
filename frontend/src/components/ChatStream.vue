@@ -32,9 +32,9 @@ import {
   getSelectionKey,
   type VisualSelectionTarget,
 } from '@/types/selection';
-import type { UsagePayload } from '@/types/sse';
 import { buildCopyAnnouncement, copyTextToClipboard } from '@/utils/clipboard';
 import MessageBlockList from './MessageBlockList.vue';
+import TurnUsagePopover from './TurnUsagePopover.vue';
 
 const props = withDefaults(
   defineProps<{
@@ -320,17 +320,7 @@ async function handleCopyMessage(key: string, text: string): Promise<void> {
   copyTimers.set(key, timer);
 }
 
-function formatUsageSummary(usage: UsagePayload): string {
-  const total = usage.promptTokens + usage.completionTokens;
-  const secs = (usage.elapsedMs / 1000).toFixed(1);
-  if (!usage.detail) {
-    return `${total.toLocaleString()} tokens · ${secs}s`;
-  }
-  const slots = Object.entries(usage.detail)
-    .map(([slot, stat]) => `${slot} ${stat.prompt + stat.completion}`)
-    .join(' / ');
-  return slots ? `${total.toLocaleString()} tokens (${slots}) · ${secs}s` : `${total.toLocaleString()} tokens · ${secs}s`;
-}
+const usagePopoverCloseSignal = ref(0);
 
 function handlePreviewArtifact(block: ArtifactBlock): void {
   if (block.kind === 'ppt' || block.kind === 'ppt_file') {
@@ -352,6 +342,7 @@ function handlePreviewArtifact(block: ArtifactBlock): void {
 }
 
 function handleScroll(): void {
+  usagePopoverCloseSignal.value += 1;
   const el = scrollContainer.value;
   if (!el) return;
   const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
@@ -802,9 +793,12 @@ watch(
               </span>
             </div>
 
-            <span v-if="msg.usage" class="font-mono text-[11px] opacity-80">
-              {{ formatUsageSummary(msg.usage) }}
-            </span>
+            <TurnUsagePopover
+              v-if="msg.usage"
+              :usage="msg.usage"
+              :anchor-id="`msg-${msg.id}`"
+              :close-signal="usagePopoverCloseSignal"
+            />
           </div>
         </article>
 
@@ -909,10 +903,13 @@ watch(
 
         <div
           v-if="turnStore.streamingUsage"
-          class="text-right font-mono text-[11px]"
-          style="color: var(--wa-text-muted)"
+          class="flex justify-end"
         >
-          {{ formatUsageSummary(turnStore.streamingUsage) }}
+          <TurnUsagePopover
+            :usage="turnStore.streamingUsage"
+            anchor-id="live"
+            :close-signal="usagePopoverCloseSignal"
+          />
         </div>
       </div>
     </div>

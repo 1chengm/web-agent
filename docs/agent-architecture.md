@@ -167,16 +167,17 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
 
 ### 5.1 AgentScope 2.0.5 集成与模型槽位
 - **官方持久化与 OSS 沙箱快照混搭**：通过 `AgentScopeAutoConfiguration` 以 `DistributedStore.builder()` 组合 `agentscope-extensions-jdbc:2.0.5`（PostgreSQL 承接 `agentStateStore`、`baseStore`、`sandboxExecutionGuard`）与官方 `agentscope-extensions-oss:2.0.5`（当 `webagent.storage.provider=oss` 时，自动将 `sandboxSnapshotSpec` 切至 `OssSnapshotSpec`，与业务对象存储复用同一 `OSS` 客户端 Bean；本地 `minio` 开发态自动回退 JDBC 快照）；
-- **动态模型槽位（`webagent.models.slots.*`）**：通过 `ModelFactory` 按槽位动态创建 DashScope 或 OpenAI 兼容客户端，当前配置 `chat` / `task` / `memory` / `ppt` / `router` / `compact` 六个槽位（`TaskModeHandler` 采用 `TASK -> CHAT` 回退链；`compact` 为可选压缩摘要槽位，未配时按 `compact -> memory -> chat` 自动降级并统一经 `NonThinkingModelDecorator` 强制禁用思考且流式剔除 `ThinkingBlock`，根除 `ConversationCompactor` 因思考块拒收摘要的死循环；`router` 专用于 IM Slow Path 非思考轻量意图路由），单轮多槽位用量汇总写入 `chat_turn.usage_detail`。
-- **上下文压缩与按模式收紧长期记忆**：`HarnessAgentExecutor` 统一显式装配 `CompactionConfig`（关闭默认 50 条消息硬触发 `triggerMessages=0`，按 1M 上下文 70% 水位固定 `triggerTokens=700000` + `keepMessages=24`，不早熟触发压缩以保护 Prompt Cache）；`MemoryConfig` 按模式区分：`chat` 模式采用 `FlushTrigger.throttled(30m)` + 精简白名单 `MEMORY_FLUSH_PROMPT`（保留 `NO_REPLY` 哨兵），`task` / `ppt` 模式采用 `FlushTrigger.never()` 并关闭 `flushBeforeCompact`（仅靠显式 `memory_save` 按需记录用户偏好），防止沙箱排障流水账污染共享 `MEMORY.md`。
+- **动态模型槽位与原生窗口元信息（`webagent.models.slots.*`）**：通过 `ModelFactory` 按槽位动态创建 DashScope 或 OpenAI 兼容客户端，并在构造期直接注入 `builder.contextWindowSize(...)`（零 `Model` 遥测装饰器）；当前配置 `chat` / `task` / `memory` / `ppt` / `router` / `compact` 六个槽位（`TaskModeHandler` 采用 `TASK -> CHAT` 回退链；`compact` 为可选压缩摘要槽位，未配时按 `compact -> memory -> chat` 自动降级并统一经 `NonThinkingModelDecorator` 强制禁用思考且流式剔除 `ThinkingBlock`，根除 `ConversationCompactor` 因思考块拒收摘要的死循环；`router` 专用于 IM Slow Path 非思考轻量意图路由）。
+- **上下文压缩与按模式收紧长期记忆**：`HarnessAgentExecutor` 统一显式装配 `CompactionConfig`（关闭默认 50 条消息硬触发 `triggerMessages=0`，显式读取**主模型**原生 `contextWindow` 按 70% 动态推导 `triggerTokens`，如 1M 模型为 `700000`、128K 模型为 `89600`，搭配 `keepMessages=24`，兼顾多供应商模型切换与 Prompt Cache 保护）；`MemoryConfig` 按模式区分：`chat` 模式采用 `FlushTrigger.throttled(30m)` + 精简白名单 `MEMORY_FLUSH_PROMPT`（保留 `NO_REPLY` 哨兵），`task` / `ppt` 模式采用 `FlushTrigger.never()` 并关闭 `flushBeforeCompact`（仅靠显式 `memory_save` 按需记录用户偏好），防止沙箱排障流水账污染共享 `MEMORY.md`。
 - **平台 Skill 仓库与安全治理（v0.7.0）**：
   - 集成 AgentScope 2.0.5 `agentscope-extensions-skill-postgresql-repository` 与 `agentscope-extensions-skill-git-repository`（`agentscope_skills` + `agentscope_skill_resources`），Spring 容器注册具体类型 `LazyPostgresSkillRepository`（供 `SkillRepositoryManager` 读写，零 `@Qualifier`）与 `@Primary AgentSkillRepository`（`EnabledSkillRepositoryDecorator`，运行时仅暴露 `enabled=true` 的 Skill）；
   - 领域层彻底去 `Admin` 前缀，统一收口于 `SkillController`（`/api/skills/**`，采用参数化 `SkillDTO` 与 `/detail`、`/save`、`/status`、`/delete`、`/import-git` 零路径冲突契约）+ `SkillService` / `SkillServiceImpl` + `SkillRepositoryManager`；`AdminRoleInterceptor` 当前守卫 `/api/admin/**` 与 `/api/skills/**`（显式排除 `/api/skills/available`），实时查库校验 `ADMIN` 角色，未来开放用户上传个人 Skill 时可直接按角色/归属权平滑演进；
   - `SkillServiceImpl` 提供 Skill CRUD、启停、以及 1 步式受控公开 HTTPS Git 仓库导入（白名单 `github.com` / `gitee.com` / `cnb.cool`，每次落库前均强制执行 `SkillSecurityScanner`：`SAFE` / `CAUTION` 入库并落盘 `scanVerdict`，`DANGEROUS` 硬拦截并返回结构化 `findings`），每次写操作自动失效 `SkillRepositoryManager` 内聚的已启用目录 TTL 缓存。
-- **中间件（`agent/middleware/`）**：
+- **中间件（`agent/middleware/`）与事件溯源遥测（`agent/telemetry/`）**：
   - `TurnOptionsMiddleware`：透传单轮深度思考与联网搜索选项（Web 与 IM 全端默认均开启思考 + 联网搜索，IM Router 分类模型单独显式关闭）；
   - `ToolArgsCaptureMiddleware`：捕获工具调用参数用于审计与前端展示；
-  - `TaskCircuitBreakerMiddleware`：Task 沙箱连续失败熔断保护（已清理旧 `BuilderCircuitBreakerMiddleware`）。
+  - `TaskCircuitBreakerMiddleware`：Task 沙箱连续失败熔断保护（复用 `ToolOutputParser` 提取 `execute` 退出码，已清理旧 `BuilderCircuitBreakerMiddleware`）；
+  - `RequestContextMiddleware`（`order = -100`，100% 无状态）：在最内层 `onModelCall` 原地增强原生 `ModelCallStartEvent.metadata`（写入 `RequestContextSnapshot`，零额外事件以保护 `CompactionMiddleware` 溢出紧急重试），结合 `ContextBreakdownEstimator`（覆盖 5 类 `ContentBlock` 与 `ToolSchema`）与纯事件状态机 `TurnTelemetryProjection`（活跃区间并集 `toolMs`、抗失真 TPS 采样门槛 `>= 50ms && >= 2 deltas`、`ChatUsage` 子集四桶拆分与实时增量 SSE `usage` 推帧）实现 1:1 对标 DeepSeek Harness 的上下文与用量观测；`ToolCallTracker` 基于原生 `TOOL_RESULT_START -> TOOL_RESULT_END` 精确计时并复用 `ToolOutputParser` 落库真实 `exitCode`。
 
 ### 5.2 Turn 与连接解耦（Redis Stream + SSE）
 - `TurnServiceImpl` 专注轮次生命周期编排，内存运行态由包级 `ActiveTurnRegistry` 托管，产物终态提取收敛至 `TurnCompletionResult.fromBlocks(...)`，并通过内部 `TurnLaunchSpec` 消除长参数列表；
@@ -244,10 +245,10 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
 | | `user_roles` | 用户-角色多对多关联表 |
 | | `role_permissions` | 角色-权限多对多关联表 |
 | | `user_oauth_identities` | 第三方 OAuth 身份绑定表（含 `provider_family` / `provider` / `provider_app_id` / `provider_user_id` / `union_id` / `raw_profile` / 逻辑删除部分唯一索引） |
-| **对话与轮次** | `chat_conversation` | 会话元数据（`mode`、`agent_id`、`parent_conversation_id`、`seed_context`、`source_channel`、`source_scope`、`agent_user_key`） |
-| | `chat_turn` | 轮次闸门、状态机、`usage_detail jsonb`（`uk_turn_active` 防并发） |
+| **对话与轮次** | `chat_conversation` | 会话元数据（`mode`、`agent_id`、`parent_conversation_id`、`source_channel`、`source_scope`、`agent_user_key`） |
+| | `chat_turn` | 轮次闸门与冷热分离遥测账本（6 聚合标量列 + `rewound` 回滚隔离 + 强类型 `telemetry jsonb` + `before_context_size`/`after_context_size` 切片水位，`uk_turn_active` 防并发，`idx_turn_user_time` 支撑按日聚合） |
 | | `chat_message` | 展示消息与结构化 `blocks jsonb`（含文本、思考、工具、产物卡、可选群聊 `sender` 块） |
-| | `tool_call_log` | 工具调用审计日志（含调用方 `source`） |
+| | `tool_call_log` | 工具调用审计日志（含调用方 `source`、真实 `cost_ms` 与 `execute` `exit_code`） |
 | **IM 渠道** | `channel_user_identity` | IM 外部身份 ↔ `users.id` 1:N 映射表（支持飞书 `unified` / QQ `dm` 与 `group_member` / 预留 Telegram，含逻辑删除部分唯一索引） |
 | | `channel_conversation_binding` | IM 聊天窗口（DM/Group）↔ 常驻主干 `trunk_conversation_id` 指针表（DB 保留可空旧列 `active_conversation_id` 零停机兼容） |
 | | `channel_task` | IM 窗口轻量任务账本表（1 作品 = 1 任务卡 `#seq` = 1 独立分支 `conversation_id`，含状态、摘要、公开链接、主干增量水位 `last_trunk_msg_id` 与归档标志） |
@@ -262,8 +263,8 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
 
 | 控制器 | 路由前缀 | 核心接口 |
 | :--- | :--- | :--- |
-| `UserController` | `/api/users` | **公开**：`POST /email/code`、`POST /register`、`POST /login`、`POST /login/email-code`、`POST /password/reset`、`POST /logout`、`GET /oauth/{provider}/authorize`、`POST /oauth/{provider}/callback`<br>**需登录**：`GET /profile`、`POST /profile/update`、`POST /password/update`、`POST /email/bind-code`、`POST /email/bind`、`POST /oauth/{provider}/bind-url`、`POST /oauth/{provider}/unbind`、`GET /memory`、`POST /memory/update`、`POST /memory/daily/delete` |
-| `ConversationController` | `/api/chat/conversations` | `POST ""`、`GET ""`、`GET /{id}`（含 `workspaceFiles`）、`GET /{id}/messages`、`POST /{id}/fork`（`task` 模式拒分叉）、`POST /{id}/promote`、`POST /{id}/delete` |
+| `UserController` | `/api/users` | **公开**：`POST /email/code`、`POST /register`、`POST /login`、`POST /login/email-code`、`POST /password/reset`、`POST /logout`、`GET /oauth/{provider}/authorize`、`POST /oauth/{provider}/callback`<br>**需登录**：`GET /profile`、`POST /profile/update`、`POST /password/update`、`POST /email/bind-code`、`POST /email/bind`、`POST /oauth/{provider}/bind-url`、`POST /oauth/{provider}/unbind`、`GET /memory`、`POST /memory/update`、`POST /memory/daily/delete`、`GET /usage/daily`（`days=1..90`，PostgreSQL 端按日聚合） |
+| `ConversationController` | `/api/chat/conversations` | `POST ""`、`GET ""`、`GET /{id}`（含 `workspaceFiles` 与整会话聚合 `telemetry`）、`GET /{id}/messages`（含助手消息批量回填 `usage`）、`POST /{id}/fork`（`task` 模式拒分叉）、`POST /{id}/promote`、`POST /{id}/delete` |
 | `TurnController` | `/api/chat/turns` | `POST ""`、`POST /edit-last`、`GET /{id}/events`（SSE）、`POST /{id}/stop` |
 | `SiteController` | `/api/sites` | `GET ""`、`GET /{siteId}`、`GET /{siteId}/versions`、`GET /{siteId}/files`、`GET /{siteId}/file`、`GET /{siteId}/download`、`POST /{siteId}/publish`、`POST /{siteId}/rollback` |
 | `PptController` | `/api/ppt` | `GET /themes`、`GET /by-conversation/{conversationId}`、`POST /{deckId}/outline/update`、`POST /{deckId}/slide/update`、`POST /{deckId}/theme` |
@@ -298,9 +299,9 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
 ```text
 web-agent/
 ├── src/main/java/com/mcc/webagent/
-│   ├── agent/          # AgentScope Harness：mode / sandbox / builder / tool / middleware / memory / event / model / context
+│   ├── agent/          # AgentScope Harness：mode / sandbox / builder / tool / middleware / memory / event / telemetry / model / context
 │   ├── channel/        # IM 入站长连接网关与统一路由：gateway（AbstractChannelWsGateway、FeishuWsGateway、QqWsGateway）/ router（ChannelRouter、ChannelRouteDecision）/ util（GroupSpeakerLabelUtils、PptOutlineFormatter、ChannelContextFormatter）
-│   ├── common/         # constant / enums / exception / result / util（ExpiringCache、BeanCopyUtils、JwtUtils、ArtifactDownloadSignUtils、PasswordHashUtils、MailTemplateUtils 等）
+│   ├── common/         # constant / enums / exception / result / util（ExpiringCache、BeanCopyUtils、JwtUtils、ArtifactDownloadSignUtils、PasswordHashUtils、MailTemplateUtils、ToolOutputParser、TurnTelemetryAssembler 等）
 │   ├── config/         # WebAgentProperties、WebMvcConfig、AuthTokenInterceptor、AuditMetaObjectHandler、ExternalHttpClientConfig、AgentScopeConfig、MinioConfig、Jackson2Config、SiteLinkConfig、PgJsonbTypeHandler、AsyncConfig
 │   ├── controller/     # 10 个纯薄 REST 控制器（含 ChannelBindController）
 │   ├── manager/        # UserAccountManager、ArtifactManager、ChannelBindingManager、ChannelTaskManager、TurnPersistenceManager、PptDeckManager、SkillRepositoryManager、AgentStateManager、AliyunOssObjectStorageManager、MinioObjectStorageManager
@@ -308,24 +309,24 @@ web-agent/
 │   ├── model/          # request / param / dto / po / vo
 │   ├── processor/      # 通用 Pipeline 责任链框架 + processor/ppt/*
 │   ├── rpc/http/       # 外部 HTTP 防腐层（GitHubOAuthHttpClient、QqOAuthHttpClient、FeishuBotHttpClient、QqBotHttpClient、ResendMailHttpClient、ExternalAvatarHttpClient）
-│   ├── service/        # 业务 Service 接口与 impl 实现（含 ChannelBindServiceImpl、ChannelIngressServiceImpl、ChannelTaskDeliveryHelper）
+│   ├── service/        # 业务 Service 接口与 impl 实现（含 UserUsageServiceImpl、ChannelBindServiceImpl、ChannelIngressServiceImpl、ChannelTaskDeliveryHelper）
 │   └── strategy/       # channel / mail / oauth / sandbox / site / ppt(block, image) 策略与 Executor
 ├── frontend/
 │   ├── public/         # favicon.svg、epsilon-logo.png（128×128 邮件与品牌图标）
 │   ├── src/
 │   │   ├── api/        # client、auth、user、channel、conversation、site、ppt、artifact、skill
-│   │   ├── components/ # BrandLogo、ProfileDialog、Sidebar、ChatStream、Composer、ArtifactCanvas、WebAppCanvas、FileArtifactCanvas、CodeViewer、PptCanvas、preview(DocxPreview/ExcelPreview/PptxPreview) 等
+│   │   ├── components/ # BrandLogo、ProfileDialog、UserUsagePanel、Sidebar、ChatStream、TurnUsagePopover、Composer、SessionStatsDock、ArtifactCanvas、WebAppCanvas、FileArtifactCanvas、CodeViewer、PptCanvas、preview(DocxPreview/ExcelPreview/PptxPreview) 等
 │   │   ├── composables/# useCanvasShell、useEmailCountdown
 │   │   ├── router/     # /login、/register、/forgot-password、/oauth/:provider/callback、/、/c/:conversationId
 │   │   ├── stores/     # auth、conversation、turn、site、fileArtifact、ppt、selection
 │   │   ├── types/      # auth、channel、conversation、message、site、ppt、skill、sse
-│   │   ├── utils/      # auth、blocks、clipboard、codeHighlight、filePreview、previewInspector 等
+│   │   ├── utils/      # auth、blocks、clipboard、codeHighlight、filePreview、previewInspector、telemetry 等
 │   │   └── views/      # LoginView、RegisterView、ForgotPasswordView、OAuthCallbackView、WorkspaceView
 │   ├── nginx.conf / nginx-app-locations.inc / nginx-ssl.conf.template / docker-entrypoint-ssl.sh
 │   └── tests/          # Vitest 单元测试套件
 ├── builder-image/      # Vue 3 + Vite + Tailwind + 离线 pnpm Store 沙箱镜像
 ├── deploy/             # .env.example、remote-deploy.sh
-├── docs/               # 架构、认证专题、Schema、部署与历史计划归档
+├── docs/               # 架构、认证专题、Schema、迁移 SQL、部署与历史计划归档
 └── docker-compose.prod.yml / Dockerfile / .cnb.yml
 ```
 
@@ -339,7 +340,7 @@ web-agent/
 | **RBAC 权限控制** | 已落地 `AdminRoleInterceptor` 实时查库校验 `/api/admin/**` 与 `/api/skills/**`（排除 `/api/skills/available`）的 `ADMIN` 角色，`UserVO.roles` 同步驱动前端技能管理入口显示 | 后续按需基于 `permissions` / `role_permissions` 与资源归属权开放普通用户上传私有 Skill |
 | **更多登录方式** | 已上线 邮箱密码 / 邮箱验证码 / GitHub / QQ 互联；手机号登录暂缓（受国内个人开发者短信签名政策限制） | 后续按需评估阿里云「号码认证服务（短信认证）」+ 人机校验，或办理个体户后一次性解锁微信扫码 + 企业短信 |
 | **云端构建沙箱** | 已落地 `strategy/sandbox/` 双引擎策略：支持本地 Docker（默认 1C/1GB）与阿里云 AgentRun（FC 3.0 MicroVM）按 `WEBAGENT_SANDBOX_PROVIDER` 一键切换；接入阿里云 OSS 统一承接业务存储、预签名 `uploads/` 直拉与官方 `OssSnapshotSpec` 快照，支持 100+ 并发连接池 | 后续按需以单类零侵入扩展 E2B / OpenSandbox 策略，并可为 AgentRun 模板配 ACR 自定义镜像预热依赖 |
-| **自动化验证** | 后端 `mvn test` 302 用例 + 前端 Vitest 129 用例及 `vite build` 全部自动化通过 | 同步更新 `e2e-tests/` Playwright 端到端用例适配 Task 模式、Office 预览与 Skill 管理流程 |
+| **自动化验证** | 后端 `mvn test` 322 用例 + 前端 Vitest 134 用例及 `vite build` 全部自动化通过 | 同步更新 `e2e-tests/` Playwright 端到端用例适配 Task 模式、Office 预览与 Skill 管理流程 |
 
 ---
 

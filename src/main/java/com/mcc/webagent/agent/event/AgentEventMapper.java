@@ -1,26 +1,27 @@
 package com.mcc.webagent.agent.event;
 
+import com.mcc.webagent.agent.model.ModelFactory;
+import com.mcc.webagent.agent.telemetry.TurnTelemetryProjection;
 import com.mcc.webagent.common.enums.ArtifactKindEnum;
 import com.mcc.webagent.common.enums.ArtifactStatusEnum;
 import com.mcc.webagent.common.enums.EventSourceEnum;
 import com.mcc.webagent.common.enums.MessageBlockTypeEnum;
-import com.mcc.webagent.common.enums.ModelSlotEnum;
 import com.mcc.webagent.common.enums.SseEventTypeEnum;
 import com.mcc.webagent.common.enums.ToolCallStatusEnum;
 import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.AgentResultEvent;
-import io.agentscope.core.event.ModelCallEndEvent;
 import io.agentscope.core.event.TextBlockDeltaEvent;
 import io.agentscope.core.event.ThinkingBlockDeltaEvent;
 import io.agentscope.core.event.ToolCallEndEvent;
 import io.agentscope.core.event.ToolCallStartEvent;
 import io.agentscope.core.event.ToolResultEndEvent;
+import io.agentscope.core.event.ToolResultStartEvent;
 import io.agentscope.core.event.ToolResultTextDeltaEvent;
 import io.agentscope.core.message.ContentBlock;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.TextBlock;
-import io.agentscope.core.model.ChatUsage;
 
+import java.time.Clock;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -28,9 +29,9 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * AgentScope 内部事件映射协调器：
- * 负责将内部 {@link AgentEvent} 路由并转换为对外标准 SSE 帧，
- * 并将工具生命周期追踪、结构化消息块归约与 Token 用量统计分别委托给
- * {@link ToolCallTracker}、{@link MessageBlockAccumulator} 与 {@link UsageAccumulator}。
+ * 作为单轮原生 {@link AgentEvent} 的唯一消费分发入口，平级驱动三个正交纯折叠器——
+ * {@link MessageBlockAccumulator}（消息块归约）、{@link ToolCallTracker}（工具生命周期与审计）
+ * 与 {@link TurnTelemetryProjection}（会话统计、Token 用量与上下文水位），并在遥测状态跃迁时推送实时 SSE {@code usage} 帧。
  *
  * @author mcc
  * @since 2026-11-24
@@ -40,42 +41,80 @@ public class AgentEventMapper {
     private final Long turnId;
     private final TurnEventPublisher publisher;
     private final ToolAuditCallback auditCallback;
+    private final long turnStartMs;
+    private final Clock clock;
     private final ToolCallTracker toolCallTracker = new ToolCallTracker();
     private final MessageBlockAccumulator blockAccumulator = new MessageBlockAccumulator();
-    private final UsageAccumulator usageAccumulator = new UsageAccumulator();
+    private final TurnTelemetryProjection telemetryProjection;
     private final Map<String, Boolean> textDeltaSeenBySource = new ConcurrentHashMap<>(4);
 
     public AgentEventMapper(Long turnId, TurnEventPublisher publisher, ToolAuditCallback auditCallback) {
+        this(turnId, publisher, auditCallback, ModelFactory.DEFAULT_CONTEXT_WINDOW, System.currentTimeMillis());
+    }
+
+    public AgentEventMapper(
+            Long turnId,
+            TurnEventPublisher publisher,
+            ToolAuditCallback auditCallback,
+            int defaultContextWindow,
+            long turnStartMs) {
+        this(turnId, publisher, auditCallback, defaultContextWindow, turnStartMs, Clock.systemUTC());
+    }
+
+    public AgentEventMapper(
+            Long turnId,
+            TurnEventPublisher publisher,
+            ToolAuditCallback auditCallback,
+            int defaultContextWindow,
+            long turnStartMs,
+            Clock clock) {
         this.turnId = turnId;
         this.publisher = publisher;
         this.auditCallback = auditCallback;
+        this.turnStartMs = turnStartMs;
+        this.clock = clock != null ? clock : Clock.systemUTC();
+        this.telemetryProjection = new TurnTelemetryProjection(defaultContextWindow, this.clock);
     }
 
     /**
-     * 处理单条 AgentScope 内部事件并映射为标准 SSE 帧。
+     * 处理单条 AgentScope 内部事件：先折叠至 {@link TurnTelemetryProjection}，再分发至消息块与工具追踪器。
      *
      * @param event         内部事件
      * @param defaultSource 默认事件来源枚举
-     * @param usageSlot     Token 统计归属槽位
      */
-    public void handleAgentEvent(AgentEvent event, EventSourceEnum defaultSource, ModelSlotEnum usageSlot) {
+    public void handleAgentEvent(AgentEvent event, EventSourceEnum defaultSource) {
         if (event == null) {
             return;
         }
+        boolean telemetryUpdated = telemetryProjection.apply(event);
         String source = resolveSource(event.getSource(), defaultSource.getCode());
         switch (event.getType()) {
             case THINKING_BLOCK_DELTA -> handleThinkingDelta(event, source);
             case TEXT_BLOCK_DELTA -> handleTextDelta(event, source);
             case TOOL_CALL_START -> handleToolCallStart(event, source);
             case TOOL_CALL_END -> handleToolCallEnd(event, source);
+            case TOOL_RESULT_START -> handleToolResultStart(event, source);
             case TOOL_RESULT_TEXT_DELTA -> handleToolResultDelta(event, source);
             case TOOL_RESULT_END -> handleToolResultEnd(event, source);
-            case MODEL_CALL_END -> handleModelCallEnd(event, usageSlot);
             case AGENT_RESULT -> handleAgentResult(event, source);
             default -> {
-                // 严格屏蔽其他内部生命周期事件（含 TOOL_CALL_DELTA，入参已由 ToolArgsCaptureMiddleware 前置捕获）
+                // 其他内部生命周期事件（含 MODEL_CALL_START / MODEL_CALL_END / TOOL_CALL_DELTA）已由遥测状态机消费
             }
         }
+        if (telemetryUpdated) {
+            emitUsageSnapshot();
+        }
+    }
+
+    /**
+     * 推送当前轮次最新实时 {@code usage} 增量帧（终态关闭后自动忽略，避免迟到回调写向已关闭流）。
+     */
+    public void emitUsageSnapshot() {
+        if (telemetryProjection.isClosed()) {
+            return;
+        }
+        long elapsedMs = Math.max(0L, clock.millis() - turnStartMs);
+        publisher.publish(turnId, SseEventTypeEnum.USAGE, telemetryProjection.toUsageFrameData(elapsedMs));
     }
 
     /**
@@ -190,12 +229,8 @@ public class AgentEventMapper {
         }
     }
 
-    public UsageAccumulator usageAccumulator() {
-        return usageAccumulator;
-    }
-
-    public int toolCallCount() {
-        return toolCallTracker.startedCount();
+    public TurnTelemetryProjection telemetry() {
+        return telemetryProjection;
     }
 
     public List<Map<String, Object>> snapshotBlocks() {
@@ -232,6 +267,13 @@ public class AgentEventMapper {
         }
     }
 
+    private void handleToolResultStart(AgentEvent event, String source) {
+        if (event instanceof ToolResultStartEvent trs) {
+            long eventTimeMs = TurnTelemetryProjection.parseEventTimeMs(trs.getCreatedAt(), clock);
+            toolCallTracker.markExecStarted(source, trs.getToolCallId(), trs.getToolCallName(), eventTimeMs);
+        }
+    }
+
     private void handleToolResultDelta(AgentEvent event, String source) {
         if (event instanceof ToolResultTextDeltaEvent trd && trd.getDelta() != null) {
             toolCallTracker.appendOutput(source, trd.getToolCallId(), trd.getToolCallName(), trd.getDelta());
@@ -243,8 +285,9 @@ public class AgentEventMapper {
             return;
         }
         ToolCallStatusEnum status = ToolCallStatusEnum.fromAgentScopeState(tre.getState());
+        long eventTimeMs = TurnTelemetryProjection.parseEventTimeMs(tre.getCreatedAt(), clock);
         ToolCallTracker.CompletedCall completed =
-                toolCallTracker.complete(source, tre.getToolCallId(), tre.getToolCallName(), status);
+                toolCallTracker.complete(source, tre.getToolCallId(), tre.getToolCallName(), status, eventTimeMs);
 
         if (completed.needsStartEmit()) {
             publishToolStart(new ToolCallTracker.StartedCall(
@@ -258,7 +301,7 @@ public class AgentEventMapper {
                 completed.status().getWireCode(),
                 completed.summary(),
                 completed.tail(),
-                null,
+                completed.exitCode(),
                 completed.costMs());
         publisher.publish(turnId, SseEventTypeEnum.TOOL_RESULT, payload.toMap());
 
@@ -268,7 +311,7 @@ public class AgentEventMapper {
                 completed.status(),
                 completed.summary(),
                 completed.tail(),
-                null,
+                completed.exitCode(),
                 completed.costMs());
 
         if (auditCallback != null) {
@@ -281,16 +324,9 @@ public class AgentEventMapper {
                     completed.status(),
                     completed.outputChars(),
                     completed.offloaded(),
-                    null,
+                    completed.exitCode(),
                     completed.costMs(),
                     errMsg);
-        }
-    }
-
-    private void handleModelCallEnd(AgentEvent event, ModelSlotEnum usageSlot) {
-        if (event instanceof ModelCallEndEvent mce && mce.getUsage() != null) {
-            ChatUsage usage = mce.getUsage();
-            usageAccumulator.add(usageSlot, usage.getInputTokens(), usage.getOutputTokens());
         }
     }
 

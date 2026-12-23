@@ -13,6 +13,7 @@ import com.mcc.webagent.common.enums.TurnStatusEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.common.util.BeanCopyUtils;
 import com.mcc.webagent.common.util.SitePathUtils;
+import com.mcc.webagent.common.util.TurnTelemetryAssembler;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.manager.AgentStateManager;
 import com.mcc.webagent.manager.ArtifactManager;
@@ -44,6 +45,7 @@ import com.mcc.webagent.model.vo.ConversationVO;
 import com.mcc.webagent.model.vo.LatestArtifactVO;
 import com.mcc.webagent.model.vo.MessageListVO;
 import com.mcc.webagent.model.vo.MessageVO;
+import com.mcc.webagent.model.vo.SessionTelemetryVO;
 import com.mcc.webagent.model.vo.SiteVO;
 import com.mcc.webagent.model.vo.WorkspaceFileArtifactVO;
 import com.mcc.webagent.service.ConversationService;
@@ -58,10 +60,12 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -173,8 +177,10 @@ public class ConversationServiceImpl implements ConversationService {
         LatestArtifactVO latestArtifact = loadLatestArtifact(convPO, siteDTO);
         ActiveTurnVO activeTurn = loadActiveTurn(conversationId);
         List<WorkspaceFileArtifactVO> workspaceFiles = artifactManager.listWorkspaceFilesByConversationId(conversationId);
+        SessionTelemetryVO telemetry = loadSessionTelemetry(
+                conversationId, activeTurn != null ? activeTurn.getTurnId() : null);
         ConversationVO convVO = toConversationVO(convPO, siteDTO != null ? siteDTO.getId() : null);
-        return new ConversationDetailVO(convVO, latestArtifact, siteVO, activeTurn, workspaceFiles);
+        return new ConversationDetailVO(convVO, latestArtifact, siteVO, activeTurn, workspaceFiles, telemetry);
     }
 
     @Override
@@ -200,15 +206,56 @@ public class ConversationServiceImpl implements ConversationService {
                 : new ArrayList<>(rows);
         Collections.reverse(pageRows);
 
+        Map<Long, ChatTurnPO> turnsById = loadAssistantTurnsById(pageRows);
         List<MessageVO> items = new ArrayList<>(pageRows.size());
         for (ChatMessagePO row : pageRows) {
             MessageVO vo = BeanCopyUtils.copy(row, MessageVO::new);
             if (vo.getBlocks() == null) {
                 vo.setBlocks(Collections.emptyList());
             }
+            if ("assistant".equalsIgnoreCase(row.getRole()) && row.getTurnId() != null) {
+                vo.setUsage(TurnTelemetryAssembler.toMessageUsage(turnsById.get(row.getTurnId())));
+            }
             items.add(vo);
         }
         return new MessageListVO(items, hasMore);
+    }
+
+    private SessionTelemetryVO loadSessionTelemetry(Long conversationId, Long excludeActiveTurnId) {
+        if (turnMapper == null || conversationId == null) {
+            return null;
+        }
+        List<ChatTurnPO> turns = turnMapper.selectList(
+                new LambdaQueryWrapper<ChatTurnPO>()
+                        .eq(ChatTurnPO::getConversationId, conversationId)
+                        .orderByAsc(ChatTurnPO::getId));
+        return TurnTelemetryAssembler.aggregateSession(turns, excludeActiveTurnId);
+    }
+
+    private Map<Long, ChatTurnPO> loadAssistantTurnsById(List<ChatMessagePO> pageRows) {
+        if (turnMapper == null || pageRows == null || pageRows.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Set<Long> turnIds = new LinkedHashSet<>();
+        for (ChatMessagePO row : pageRows) {
+            if (row != null && "assistant".equalsIgnoreCase(row.getRole()) && row.getTurnId() != null) {
+                turnIds.add(row.getTurnId());
+            }
+        }
+        if (turnIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<ChatTurnPO> turns = turnMapper.selectBatchIds(turnIds);
+        if (turns == null || turns.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<Long, ChatTurnPO> map = new HashMap<>(turns.size() * 2);
+        for (ChatTurnPO turn : turns) {
+            if (turn != null && turn.getId() != null) {
+                map.put(turn.getId(), turn);
+            }
+        }
+        return map;
     }
 
     @Override

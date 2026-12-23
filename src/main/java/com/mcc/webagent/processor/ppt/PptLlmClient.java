@@ -59,7 +59,6 @@ public class PptLlmClient {
             AgentEventMapper eventMapper) {
 
         ModelFactory.ResolvedModel resolved = modelFactory.resolve(preferredSlot);
-        ModelSlotEnum effectiveSlot = resolved.getSlot();
         Model model = resolved.getModel();
 
         List<Msg> messages = List.of(
@@ -69,6 +68,9 @@ public class PptLlmClient {
                 .temperature(0.4)
                 .build();
 
+        long startNs = System.nanoTime();
+        long[] firstTokenNs = {-1L};
+        int[] contentDeltaCount = {0};
         StringBuilder sb = new StringBuilder(1024);
         AtomicReference<ChatUsage> latestUsage = new AtomicReference<>();
 
@@ -77,12 +79,20 @@ public class PptLlmClient {
                     if (resp == null) {
                         return;
                     }
+                    boolean hasTextDelta = false;
                     if (resp.getContent() != null) {
                         for (ContentBlock cb : resp.getContent()) {
-                            if (cb instanceof TextBlock tb && tb.getText() != null) {
+                            if (cb instanceof TextBlock tb && tb.getText() != null && !tb.getText().isEmpty()) {
                                 sb.append(tb.getText());
+                                hasTextDelta = true;
                             }
                         }
+                    }
+                    if (hasTextDelta) {
+                        if (firstTokenNs[0] < 0L) {
+                            firstTokenNs[0] = System.nanoTime();
+                        }
+                        contentDeltaCount[0]++;
                     }
                     if (resp.getUsage() != null) {
                         latestUsage.set(resp.getUsage());
@@ -90,9 +100,13 @@ public class PptLlmClient {
                 })
                 .blockLast();
 
+        long endNs = System.nanoTime();
         ChatUsage usage = latestUsage.get();
         if (eventMapper != null && usage != null) {
-            eventMapper.usageAccumulator().add(effectiveSlot, usage.getInputTokens(), usage.getOutputTokens());
+            long ttftMs = firstTokenNs[0] > 0L ? Math.max(0L, (firstTokenNs[0] - startNs) / 1_000_000L) : -1L;
+            long decodeMs = firstTokenNs[0] > 0L ? Math.max(0L, (endNs - firstTokenNs[0]) / 1_000_000L) : 0L;
+            eventMapper.telemetry().recordAuxiliaryCall(usage, ttftMs, decodeMs, contentDeltaCount[0]);
+            eventMapper.emitUsageSnapshot();
         }
         return sb.toString();
     }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import {
+  BarChart3,
   Bot,
   Brain,
   Camera,
@@ -28,6 +29,7 @@ import type { DailyMemoryItem } from '@/api/user';
 import { ApiError } from '@/api/client';
 import GitHubIcon from '@/components/GitHubIcon.vue';
 import QqIcon from '@/components/QqIcon.vue';
+import UserUsagePanel from '@/components/UserUsagePanel.vue';
 import { useEmailCountdown } from '@/composables/useEmailCountdown';
 import { useAuthStore } from '@/stores/auth';
 import type { ChannelBindCodeResponse, ChannelBindingItem } from '@/types/channel';
@@ -40,7 +42,7 @@ import {
 } from '@/utils/auth';
 import { buildCopyAnnouncement, copyTextToClipboard } from '@/utils/clipboard';
 
-export type ProfileTab = 'profile' | 'security' | 'memory';
+export type ProfileTab = 'profile' | 'security' | 'memory' | 'usage';
 
 const props = withDefaults(
   defineProps<{
@@ -605,8 +607,8 @@ function formatUpdatedAt(iso?: string | null): string {
       >
         <header class="flex shrink-0 items-center justify-between border-b px-5 py-3.5" style="border-color: var(--wa-border)">
           <div class="flex items-center gap-3">
-            <h2 id="profile-dialog-title" class="visually-hidden">个人主页、账号安全与长期记忆</h2>
-            <div role="tablist" aria-label="个人主页标签页" class="inline-flex items-center gap-1 rounded-xl p-0.5 wa-subtle">
+            <h2 id="profile-dialog-title" class="visually-hidden">个人主页、账号安全、长期记忆与用量统计</h2>
+            <div role="tablist" aria-label="个人主页标签页" class="inline-flex flex-wrap items-center gap-1 rounded-xl p-0.5 wa-subtle">
               <button
                 type="button"
                 role="tab"
@@ -659,6 +661,24 @@ function formatUpdatedAt(iso?: string | null): string {
               >
                 <Brain class="h-3.5 w-3.5" aria-hidden="true" />
                 <span>长期记忆</span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                data-testid="profile-tab-usage"
+                :aria-selected="activeTab === 'usage'"
+                class="inline-flex min-h-7.5 items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition"
+                :class="activeTab === 'usage' ? 'shadow-2xs wa-surface' : 'hover:opacity-80'"
+                :style="
+                  activeTab === 'usage'
+                    ? 'color: var(--wa-text-primary)'
+                    : 'color: var(--wa-text-secondary)'
+                "
+                @click="activeTab = 'usage'"
+              >
+                <BarChart3 class="h-3.5 w-3.5" aria-hidden="true" />
+                <span>用量统计</span>
               </button>
             </div>
           </div>
@@ -1545,6 +1565,12 @@ function formatUpdatedAt(iso?: string | null): string {
             </div>
           </template>
         </div>
+
+        <!-- Tab 4: Daily Usage Statistics (Pure Token Ledger) -->
+        <UserUsagePanel
+          v-if="activeTab === 'usage'"
+          :active="open && activeTab === 'usage'"
+        />
       </div>
     </div>
   </Teleport>

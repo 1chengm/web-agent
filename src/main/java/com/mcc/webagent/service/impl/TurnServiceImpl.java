@@ -27,6 +27,7 @@ import com.mcc.webagent.model.dto.SiteDTO;
 import com.mcc.webagent.model.dto.VisualSelectionDTO;
 import com.mcc.webagent.model.param.ChannelTaskWindowParam;
 import com.mcc.webagent.model.param.InternalSubmitTurnParam;
+import com.mcc.webagent.model.param.TurnFinalizeParam;
 import com.mcc.webagent.model.po.ChatMessagePO;
 import com.mcc.webagent.model.po.ChatTurnPO;
 import com.mcc.webagent.model.request.EditLastTurnRequest;
@@ -280,13 +281,18 @@ public class TurnServiceImpl implements TurnService {
             ActiveTurnRegistry.ActiveTurnState state) {
 
         long startMs = System.currentTimeMillis();
+        int defaultContextWindow = modelFactory.resolveOptional(spec.handler().primaryModelSlot())
+                .map(ModelFactory.ResolvedModel::getContextWindow)
+                .orElse(ModelFactory.DEFAULT_CONTEXT_WINDOW);
         AgentEventMapper mapper = new AgentEventMapper(
                 turnPO.getId(),
                 turnEventService,
                 (source, callId, toolName, args, status, outputChars, offloaded, exitCode, costMs, errorMsg) ->
                         persistenceManager.saveToolCallLog(
                                 turnPO, source, callId, toolName, args, status,
-                                outputChars, offloaded, exitCode, costMs, errorMsg));
+                                outputChars, offloaded, exitCode, costMs, errorMsg),
+                defaultContextWindow,
+                startMs);
 
         TurnStatusEnum finalStatus = TurnStatusEnum.DONE;
         FinishReasonEnum finishReason = FinishReasonEnum.STOP;
@@ -357,22 +363,37 @@ public class TurnServiceImpl implements TurnService {
         String callbackErrorCode = errorCode;
 
         try {
-            long elapsedMs = Math.max(1L, System.currentTimeMillis() - startMs);
-            Map<String, Object> usageFrame = mapper.usageAccumulator().toUsageFrameData(elapsedMs);
+            long endMs = System.currentTimeMillis();
+            mapper.telemetry().close(endMs);
+            long elapsedMs = Math.max(1L, endMs - startMs);
+            Map<String, Object> usageFrame = mapper.telemetry().toUsageFrameData(elapsedMs);
             turnEventService.publish(turnPO.getId(), SseEventTypeEnum.USAGE, usageFrame);
 
             blocks = mapper.snapshotBlocks();
             Long assistantMsgId = persistenceManager.insertAssistantMessage(
                     convDTO.getId(), turnPO.getId(), blocks, mapper.textPreview(), finishReason);
 
+            String effectiveModelId = mapper.telemetry().latestModelName();
+            if (effectiveModelId == null || effectiveModelId.isBlank()) {
+                effectiveModelId = turnPO.getModelId();
+            }
             int afterContextSize = agentStateManager.getContextSize(
                     convDTO.resolveAgentUserKey(), convDTO.getSessionId());
-            persistenceManager.finalizeTurnRecord(
-                    turnPO.getId(), finalStatus,
-                    mapper.usageAccumulator().totalPromptTokens(),
-                    mapper.usageAccumulator().totalCompletionTokens(),
-                    mapper.usageAccumulator().detailMap(),
-                    mapper.toolCallCount(), elapsedMs, errorCode, afterContextSize);
+            persistenceManager.finalizeTurnRecord(TurnFinalizeParam.builder()
+                    .turnId(turnPO.getId())
+                    .finalStatus(finalStatus)
+                    .modelId(effectiveModelId)
+                    .promptTokens(mapper.telemetry().totalPromptTokens())
+                    .completionTokens(mapper.telemetry().totalCompletionTokens())
+                    .cachedTokens(mapper.telemetry().cachedTokens())
+                    .cacheCreationTokens(mapper.telemetry().cacheCreationTokens())
+                    .reasoningTokens(mapper.telemetry().reasoningTokens())
+                    .stepCount(mapper.telemetry().stepCount())
+                    .elapsedMs(elapsedMs)
+                    .errorCode(errorCode)
+                    .afterContextSize(afterContextSize)
+                    .telemetry(mapper.telemetry().toTelemetryDto())
+                    .build());
 
             int lastSeq = publishTurnEndFrame(turnPO.getId(), assistantMsgId, finishReason);
             persistenceManager.updateLastSeq(turnPO.getId(), lastSeq);
@@ -435,6 +456,7 @@ public class TurnServiceImpl implements TurnService {
             if (prevTurn != null) {
                 beforeContextSize = prevTurn.getBeforeContextSize();
             }
+            persistenceManager.markTurnsRewoundFrom(convDTO.getId(), lastUserMsg.getTurnId());
         }
         List<ChatMessagePO> remainingMessages =
                 persistenceManager.listMessagesBefore(convDTO.getId(), lastUserMsg.getId());

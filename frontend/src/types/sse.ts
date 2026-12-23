@@ -102,10 +102,40 @@ export interface UsageSlotDetail {
   completion: number;
 }
 
+export interface ContextBreakdown {
+  systemTokens: number;
+  toolsTokens: number;
+  messageTokens: number;
+}
+
+export interface ContextUsage {
+  usedTokens: number;
+  contextWindow: number;
+  breakdown?: ContextBreakdown | null;
+}
+
+export interface TurnStatsPayload {
+  steps: number;
+  llmMs: number;
+  toolMs: number;
+  ttftMs: number;
+  ttftSteps: number;
+  decodeMs: number;
+  decodeTokens: number;
+}
+
 export interface UsagePayload {
   promptTokens: number;
   completionTokens: number;
+  cachedTokens?: number;
+  cacheCreationTokens?: number;
+  reasoningTokens?: number;
   elapsedMs: number;
+  stepCount?: number;
+  llmMs?: number;
+  toolMs?: number;
+  turnStats?: TurnStatsPayload | null;
+  context?: ContextUsage | null;
   detail?: Record<string, UsageSlotDetail>;
 }
 

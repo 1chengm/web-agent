@@ -23,11 +23,13 @@ import com.mcc.webagent.model.vo.AuthVO;
 import com.mcc.webagent.model.vo.EmailCodeSendVO;
 import com.mcc.webagent.model.vo.OAuthAuthorizeVO;
 import com.mcc.webagent.model.vo.OAuthCallbackVO;
+import com.mcc.webagent.model.vo.UserDailyUsageVO;
 import com.mcc.webagent.model.vo.UserMemoryVO;
 import com.mcc.webagent.model.vo.UserVO;
 import com.mcc.webagent.service.OAuthService;
 import com.mcc.webagent.service.UserMemoryService;
 import com.mcc.webagent.service.UserService;
+import com.mcc.webagent.service.UserUsageService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
@@ -41,7 +43,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 统一用户认证、邮箱验证码、第三方 OAuth 2.0 及个人资料/长期记忆 REST 控制器。
+ * 统一用户认证、邮箱验证码、第三方 OAuth 2.0 及个人资料/长期记忆/用量统计 REST 控制器。
  * 全接口严格遵循 GET/POST + 统一 {@link Result} 约定。
  *
  * @author web-agent
@@ -55,6 +57,7 @@ public class UserController {
     private final UserService userService;
     private final OAuthService oauthService;
     private final UserMemoryService userMemoryService;
+    private final UserUsageService userUsageService;
     private final JwtUtils jwtUtils;
 
     // ==================== 公开认证与验证码接口 ====================
@@ -248,5 +251,15 @@ public class UserController {
     @PostMapping("/memory/daily/delete")
     public Result<UserMemoryVO> deleteDailyMemory(@RequestBody(required = false) DeleteDailyMemoryRequest request) {
         return Result.ok(userMemoryService.deleteDailyMemory(UserContextUtils.requireUserId(), request));
+    }
+
+    // ==================== 用户每日 Token 用量统计 ====================
+
+    /**
+     * 查询当前登录用户近 {@code days} 天的每日 Token 用量聚合（默认 14 天，限幅 1..90 天）。
+     */
+    @GetMapping("/usage/daily")
+    public Result<UserDailyUsageVO> getDailyUsage(@RequestParam(required = false) Integer days) {
+        return Result.ok(userUsageService.getDailyUsage(days));
     }
 }

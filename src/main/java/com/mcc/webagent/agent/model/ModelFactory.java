@@ -29,6 +29,8 @@ import java.util.concurrent.ConcurrentHashMap;
 @RequiredArgsConstructor
 public class ModelFactory {
 
+    public static final int DEFAULT_CONTEXT_WINDOW = 1_000_000;
+
     private static final String OPENAI_API_ENV_KEY = "OPENAI-API";
     private static final String OPENAI_STANDARD_ENV_KEY = "OPENAI_API_KEY";
 
@@ -37,8 +39,8 @@ public class ModelFactory {
     private final Map<String, Model> cache = new ConcurrentHashMap<>(8);
 
     /**
-     * 已解析的模型装配结果：一次性封装生效槽位、动态槽位名、模型标识与流式 {@link Model} 实例，
-     * 避免调用方多次往返拼装槽位回退、模型名与实例获取。
+     * 已解析的模型装配结果：一次性封装生效槽位、动态槽位名、模型标识、流式 {@link Model} 实例与上下文窗口容量，
+     * 避免调用方多次往返拼装槽位回退、模型名与窗口获取。
      */
     @Getter
     @AllArgsConstructor
@@ -48,6 +50,11 @@ public class ModelFactory {
         private final String slotName;
         private final String modelName;
         private final Model model;
+        private final int contextWindow;
+
+        public ResolvedModel(ModelSlotEnum slot, String slotName, String modelName, Model model) {
+            this(slot, slotName, modelName, model, DEFAULT_CONTEXT_WINDOW);
+        }
     }
 
     /**
@@ -99,7 +106,8 @@ public class ModelFactory {
     private ResolvedModel buildResolved(ModelSlotEnum enumSlot, String slotName) {
         WebAgentProperties.ModelSlot slot = requireSlot(slotName);
         Model model = cache.computeIfAbsent(slotName, this::buildModel);
-        return new ResolvedModel(enumSlot, slotName, slot.getModel(), model);
+        int contextWindow = resolveWindow(slot.getContextWindow(), model);
+        return new ResolvedModel(enumSlot, slotName, slot.getModel(), model, contextWindow);
     }
 
     private boolean hasSlot(String slotName) {
@@ -140,6 +148,9 @@ public class ModelFactory {
                 .apiKey(apiKey)
                 .modelName(modelName)
                 .stream(true);
+        if (slot.getContextWindow() > 0) {
+            builder.contextWindowSize(slot.getContextWindow());
+        }
         String baseUrl = slot.getBaseUrl();
         if ((baseUrl == null || baseUrl.isBlank()) && !ModelSlotEnum.CHAT.getCode().equals(slotName)) {
             Map<String, WebAgentProperties.ModelSlot> slots = properties.getModels().getSlots();
@@ -158,11 +169,24 @@ public class ModelFactory {
                 .modelName(modelName)
                 .multimodalModelPatterns(List.of("qwen4"))
                 .stream(true);
+        if (slot.getContextWindow() > 0) {
+            builder.contextWindowSize(slot.getContextWindow());
+        }
         String baseUrl = firstNonBlank(slot.getBaseUrl(), properties.getDashscope().getBaseUrl());
         if (!baseUrl.isBlank()) {
             builder.baseUrl(baseUrl);
         }
         return builder.build();
+    }
+
+    private static int resolveWindow(int configuredWindow, Model model) {
+        if (configuredWindow > 0) {
+            return configuredWindow;
+        }
+        if (model != null && model.getContextWindowSize() > 0) {
+            return model.getContextWindowSize();
+        }
+        return DEFAULT_CONTEXT_WINDOW;
     }
 
     private String resolveApiKey(ModelProviderEnum provider, WebAgentProperties.ModelSlot slot) {

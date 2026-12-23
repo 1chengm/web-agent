@@ -5,6 +5,7 @@ import com.mcc.webagent.agent.context.TurnExecutionHandle;
 import com.mcc.webagent.agent.context.TurnModelOptions;
 import com.mcc.webagent.agent.event.AgentEventMapper;
 import com.mcc.webagent.agent.memory.SharedUserMemoryStore;
+import com.mcc.webagent.agent.middleware.RequestContextMiddleware;
 import com.mcc.webagent.agent.middleware.ToolArgsCaptureMiddleware;
 import com.mcc.webagent.agent.middleware.TurnOptionsMiddleware;
 import com.mcc.webagent.agent.model.ModelFactory;
@@ -67,7 +68,7 @@ import java.util.function.Consumer;
 public class HarnessAgentExecutor {
 
     public static final long CANCEL_FALLBACK_DELAY_MS = 1500L;
-    static final int COMPACTION_TRIGGER_TOKENS = 700_000;
+    static final double COMPACTION_TRIGGER_RATIO = 0.70d;
     static final int COMPACTION_KEEP_MESSAGES = 24;
     static final Duration CHAT_MEMORY_FLUSH_MIN_GAP = Duration.ofMinutes(30);
 
@@ -115,7 +116,6 @@ public class HarnessAgentExecutor {
         String effectiveInput = (spec.effectiveUserInput() != null && !spec.effectiveUserInput().isBlank())
                 ? spec.effectiveUserInput()
                 : ctx.buildPrefixedUserContent();
-        ModelSlotEnum usageSlot = modelFactory.resolve(spec.primaryModelSlot()).getSlot();
         Consumer<RuntimeContext> contextCustomizer = spec.contextCustomizer();
         Runnable extraInterruptHook = spec.extraInterruptHook();
 
@@ -181,7 +181,7 @@ public class HarnessAgentExecutor {
                         run.interrupt();
                         return;
                     }
-                    ctx.eventMapper().handleAgentEvent(event, EventSourceEnum.MAIN, usageSlot);
+                    ctx.eventMapper().handleAgentEvent(event, EventSourceEnum.MAIN);
                 })
                 .blockLast();
     }
@@ -269,6 +269,7 @@ public class HarnessAgentExecutor {
                         .timeout(Duration.ofSeconds(properties.getSandbox().getToolTimeoutSeconds()))
                         .build())
                 .middleware(new TurnOptionsMiddleware())
+                .middleware(new RequestContextMiddleware())
                 .middleware(new ToolArgsCaptureMiddleware(EventSourceEnum.MAIN))
                 .compaction(buildCompactionConfig(spec, enableLongTermMemory));
         if (enableLongTermMemory) {
@@ -283,13 +284,27 @@ public class HarnessAgentExecutor {
     }
 
     CompactionConfig buildCompactionConfig(HarnessRunSpec spec, boolean enableLongTermMemory) {
+        int primaryWindow = resolvePrimaryContextWindow(spec);
+        int triggerTokens = Math.max(1, (int) Math.round(primaryWindow * COMPACTION_TRIGGER_RATIO));
         return CompactionConfig.builder()
                 .triggerMessages(0)
-                .triggerTokens(COMPACTION_TRIGGER_TOKENS)
+                .triggerTokens(triggerTokens)
                 .keepMessages(COMPACTION_KEEP_MESSAGES)
                 .flushBeforeCompact(enableLongTermMemory && spec.mode() == AgentModeEnum.CHAT)
                 .model(resolveCompactModel(spec))
                 .build();
+    }
+
+    private int resolvePrimaryContextWindow(HarnessRunSpec spec) {
+        if (spec == null || modelFactory == null) {
+            return ModelFactory.DEFAULT_CONTEXT_WINDOW;
+        }
+        ModelFactory.ResolvedModel resolved = modelFactory.resolveOptional(spec.primaryModelSlot())
+                .orElseGet(() -> modelFactory.resolve(spec.primaryModelSlot()));
+        if (resolved != null && resolved.getContextWindow() > 0) {
+            return resolved.getContextWindow();
+        }
+        return ModelFactory.DEFAULT_CONTEXT_WINDOW;
     }
 
     MemoryConfig buildMemoryConfig(HarnessRunSpec spec) {

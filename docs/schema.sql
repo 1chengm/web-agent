@@ -224,28 +224,32 @@ create index if not exists idx_conv_user_recent
     where deleted = false;
 
 -- ---------------------------------------------------------------------
--- 1.1 chat_turn —— 一轮生成（并发闸门 + 多模型用量 + 断线续传水位）
+-- 1.1 chat_turn —— 一轮生成（并发闸门 + 冷热分离遥测账本 + 断线续传水位）
 --     热事件流在 DurableRuntime 或 Redis Stream (turn:{id}:events, TTL 1h)
 -- ---------------------------------------------------------------------
 create table if not exists chat_turn (
-    id                bigserial   primary key,
-    conversation_id   bigint      not null references chat_conversation (id),
-    user_id           bigint      not null references users (id),
-    mode              text        not null default 'chat',    -- 与所属会话模式一致，便于按模式统计
+    id                    bigserial   primary key,
+    conversation_id       bigint      not null references chat_conversation (id),
+    user_id               bigint      not null references users (id),
+    mode                  text        not null default 'chat',    -- 与所属会话模式一致，便于按模式统计
     -- 状态预留 WAITING_INPUT，供后期 PPT 大纲确认 / DeepResearch Plan Mode HITL 使用
-    status            text        not null default 'RUNNING', -- RUNNING / WAITING_INPUT / DONE / STOPPED / ERROR
-    last_seq          int         not null default 0,         -- 已产出的最后一个事件序号（续传用）
-    model_id          text,                                   -- 主推理模型 ID
-    prompt_tokens     int         not null default 0,         -- 本轮汇总输入 token
-    completion_tokens int         not null default 0,         -- 本轮汇总输出 token
-    usage_detail      jsonb       not null default '{}',      -- 分模型槽位用量 {"chat":{...},"builder":{...}}
-    tool_call_count     int         not null default 0,
-    elapsed_ms          bigint,
-    error_code          text,
-    before_context_size int,                                  -- 本轮执行前 AgentState.context.size() 水位
-    after_context_size  int,                                  -- 本轮执行后 AgentState.context.size() 水位
-    created_at          timestamptz not null default now(),
-    finished_at         timestamptz
+    status                text        not null default 'RUNNING', -- RUNNING / WAITING_INPUT / DONE / STOPPED / ERROR
+    last_seq              int         not null default 0,         -- 已产出的最后一个事件序号（续传用）
+    model_id              text,                                   -- 主推理模型 ID
+    prompt_tokens         int         not null default 0,         -- 本轮汇总输入 token（含缓存读/写子集）
+    completion_tokens     int         not null default 0,         -- 本轮汇总输出 token（含思考子集）
+    cached_tokens         int         not null default 0,         -- 缓存读取 token（prompt_tokens 子集）
+    cache_creation_tokens int         not null default 0,         -- 缓存写入 token（prompt_tokens 子集）
+    reasoning_tokens      int         not null default 0,         -- 思考推理 token（completion_tokens 子集）
+    step_count            int         not null default 0,         -- 本轮模型推理步数
+    rewound               boolean     not null default false,     -- 是否已被 edit-last 回滚（每日账本保留，上下文锚点跳过）
+    telemetry             jsonb,                                  -- 强类型单轮遥测与上下文快照（TurnTelemetryDTO）
+    elapsed_ms            bigint,
+    error_code            text,
+    before_context_size   int,                                    -- 本轮执行前 AgentState.context.size() 水位（专供 edit-last 回滚切片）
+    after_context_size    int,                                    -- 本轮执行后 AgentState.context.size() 水位（专供 fork 精确切片）
+    created_at            timestamptz not null default now(),
+    finished_at           timestamptz
 );
 
 -- 同一会话只允许一个活跃轮次（RUNNING 或等待人工确认 WAITING_INPUT）
@@ -254,6 +258,7 @@ create unique index if not exists uk_turn_active
     where status in ('RUNNING', 'WAITING_INPUT');
 
 create index if not exists idx_turn_conv on chat_turn (conversation_id, id desc);
+create index if not exists idx_turn_user_time on chat_turn (user_id, created_at desc);
 
 -- ---------------------------------------------------------------------
 -- 1.2 chat_message —— UI 展示用（结构化 blocks），与 AgentState 刻意解耦
@@ -552,54 +557,18 @@ create table if not exists public.agentscope_skill_resources (
     foreign key (id) references public.agentscope_skills (id) on delete cascade
 );
 
--- =====================================================================
--- 4. M4 扩展表（MVP 暂不启用，保留设计供后续按需放开）
--- =====================================================================
---
--- -- 4.1 agent_tool_grant —— 动态工具白名单（M4 启用时按 AgentScope 实际注册工具名对齐）
--- create table if not exists agent_tool_grant (
---     id         bigserial primary key,
---     agent_id   text      not null,
---     tool_name  text      not null,
---     mode       text      not null default 'ALLOW',      -- ALLOW / DENY
---     config     jsonb,
---     enabled    boolean   not null default true,
---     created_at timestamptz not null default now(),
---     unique (agent_id, tool_name)
--- );
---
--- -- 4.2 usage_daily —— 成本看板定时聚合（M4 启用，聚合自 chat_turn.usage_detail）
--- create table if not exists usage_daily (
---     day               date   not null,
---     user_id           bigint not null,
---     agent_id          text   not null,
---     model_id          text   not null,
---     prompt_tokens     bigint not null default 0,
---     completion_tokens bigint not null default 0,
---     turn_count        int    not null default 0,
---     tool_call_count   int    not null default 0,
---     build_count       int    not null default 0,
---     primary key (day, user_id, agent_id, model_id)
--- );
-
 -- 说明：
 -- · 站点静态文件不进 PG，落宿主机 /data/sites/{user_id}/{site_id}/v{n}/ 与 MinIO 归档；
 -- · 沙箱源码工作区走 AgentScope 轻量快照（<1MB，排除 node_modules），不进业务表；
--- · MEMORY.md / memory/ 由 agentscope_store 承载，不在此重复建模。
+-- · MEMORY.md / memory/ 由 agentscope_store 承载，不在此重复建模；
+-- · 每日用量聚合直接基于 chat_turn + idx_turn_user_time 在数据库端 GROUP BY，不建冗余汇总表。
 --
 -- =====================================================================
--- 5. 已有环境幂等增量迁移 SQL（启动时 TurnPersistenceManager 亦会自动幂等执行）
+-- 4. 增量迁移脚本索引（均保持幂等，上线前按顺序手工执行）
+--    · docs/2026-12-23-chat-turn-telemetry-migration.sql（chat_turn 死列清理 + 遥测重构 + 历史步数回填）
 -- =====================================================================
--- ALTER TABLE chat_conversation ADD COLUMN IF NOT EXISTS fork_from_message_id bigint;
--- ALTER TABLE chat_message ADD COLUMN IF NOT EXISTS inherited boolean NOT NULL DEFAULT false;
--- ALTER TABLE chat_turn ADD COLUMN IF NOT EXISTS before_context_size int;
--- ALTER TABLE chat_turn ADD COLUMN IF NOT EXISTS after_context_size int;
--- -- 可选：确认旧数据不再依赖 seed_context 后手动回收列
--- -- ALTER TABLE chat_conversation DROP COLUMN IF EXISTS seed_context;
 --
--- =====================================================================
--- 6. v0.7.0 迁移脚本：web_app 全链路重命名为 task（幂等，上线前人工执行）
--- =====================================================================
+-- 历史 v0.7.0 迁移脚本：web_app 全链路重命名为 task（幂等，上线前人工执行）
 -- begin;
 --
 -- update chat_conversation

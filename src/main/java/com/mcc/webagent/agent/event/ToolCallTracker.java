@@ -1,20 +1,19 @@
 package com.mcc.webagent.agent.event;
 
 import com.mcc.webagent.common.enums.ToolCallStatusEnum;
+import com.mcc.webagent.common.util.ToolOutputParser;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 进行中工具调用的生命周期追踪器：
- * 负责记录工具耗时、合并前置中间件注入的结构化入参、按幂等规则去重 {@code tool_start} 触发时机，
+ * 负责记录工具真实执行耗时（以框架原生 {@code TOOL_RESULT_START} 为起点，不再误将 LLM 吐参时间算入工具耗时）、
+ * 合并前置中间件注入的结构化入参、按幂等规则去重 {@code tool_start} 触发时机、提取 {@code execute} 退出码，
  * 以及对工具流式输出进行限长缓冲和摘要/尾部日志裁剪。
- * <p>
- * 工具入参统一由 {@code ToolArgsCaptureMiddleware} 在工具执行前注入，本类不再重复缓冲和反序列化原始 JSON。
  *
  * @author mcc
  * @since 2026-12-01
@@ -27,7 +26,6 @@ final class ToolCallTracker {
     private static final int SUMMARY_MAX_CHARS = 240;
 
     private final Map<String, PendingCall> pendingCalls = new ConcurrentHashMap<>(16);
-    private final AtomicInteger startedCount = new AtomicInteger(0);
 
     /**
      * 首次触发 {@code tool_start} 所需的不可变快照。
@@ -49,6 +47,7 @@ final class ToolCallTracker {
             String tail,
             int outputChars,
             boolean offloaded,
+            Integer exitCode,
             long costMs) {
     }
 
@@ -56,8 +55,8 @@ final class ToolCallTracker {
         final String source;
         final String callId;
         final String name;
-        final long startMs;
         final StringBuilder outputBuffer = new StringBuilder();
+        long execStartMs = -1L;
         Map<String, Object> args;
         boolean startEmitted;
         int totalOutputChars;
@@ -66,16 +65,27 @@ final class ToolCallTracker {
             this.source = source;
             this.callId = callId;
             this.name = name;
-            this.startMs = System.currentTimeMillis();
         }
     }
 
     /**
-     * 登记工具开始计时占位（对应 {@code TOOL_CALL_START}，此时尚未拿到完整结构化入参）。
+     * 登记工具占位（对应 {@code TOOL_CALL_START}，此时 LLM 仍在生成参数，不启动执行计时）。
      */
     void markStarted(String source, String callId, String toolName) {
         String id = normalizeCallId(callId);
         pendingCalls.computeIfAbsent(id, k -> new PendingCall(source, k, safeName(toolName)));
+    }
+
+    /**
+     * 在框架原生 {@code TOOL_RESULT_START} 到达时精确打点工具真实执行起点。
+     */
+    void markExecStarted(String source, String callId, String toolName, long eventTimeMs) {
+        String id = normalizeCallId(callId);
+        PendingCall pending = pendingCalls.computeIfAbsent(
+                id, k -> new PendingCall(source, k, safeName(toolName)));
+        synchronized (pending) {
+            pending.execStartMs = eventTimeMs;
+        }
     }
 
     /**
@@ -92,11 +102,13 @@ final class ToolCallTracker {
         Map<String, Object> safeArgs = copyArgs(args);
         synchronized (pending) {
             pending.args = safeArgs;
+            if (pending.execStartMs < 0L) {
+                pending.execStartMs = System.currentTimeMillis();
+            }
             if (pending.startEmitted) {
                 return Optional.empty();
             }
             pending.startEmitted = true;
-            startedCount.incrementAndGet();
             return Optional.of(new StartedCall(pending.source, id, pending.name, safeArgs));
         }
     }
@@ -120,7 +132,6 @@ final class ToolCallTracker {
                 pending.args = copyArgs(fallbackArgs);
             }
             pending.startEmitted = true;
-            startedCount.incrementAndGet();
             return Optional.of(new StartedCall(pending.source, id, pending.name, pending.args));
         }
     }
@@ -144,13 +155,13 @@ final class ToolCallTracker {
     }
 
     /**
-     * 完结指定工具调用，移除进行中缓存并计算摘要、尾部日志与耗时。
+     * 完结指定工具调用，移除进行中缓存并计算摘要、尾部日志、退出码与耗时。
      */
-    CompletedCall complete(String source, String callId, String toolName, ToolCallStatusEnum status) {
+    CompletedCall complete(
+            String source, String callId, String toolName, ToolCallStatusEnum status, long eventTimeMs) {
         String id = normalizeCallId(callId);
         PendingCall pending = pendingCalls.remove(id);
         if (pending == null) {
-            startedCount.incrementAndGet();
             return new CompletedCall(
                     source,
                     id,
@@ -162,18 +173,19 @@ final class ToolCallTracker {
                     "",
                     0,
                     false,
+                    null,
                     0L);
         }
         synchronized (pending) {
             boolean needsStartEmit = !pending.startEmitted;
             if (needsStartEmit) {
                 pending.startEmitted = true;
-                startedCount.incrementAndGet();
             }
             Map<String, Object> resolvedArgs = pending.args != null ? pending.args : Collections.emptyMap();
             String rawOutput = pending.outputBuffer.toString();
             int outputChars = Math.max(pending.totalOutputChars, rawOutput.length());
-            long costMs = Math.max(0L, System.currentTimeMillis() - pending.startMs);
+            long costMs = pending.execStartMs > 0L ? Math.max(0L, eventTimeMs - pending.execStartMs) : 0L;
+            Integer exitCode = ToolOutputParser.extractExecuteExitCode(pending.name, rawOutput);
             return new CompletedCall(
                     pending.source,
                     id,
@@ -185,12 +197,9 @@ final class ToolCallTracker {
                     buildTail(rawOutput),
                     outputChars,
                     outputChars > TAIL_MAX_CHARS,
+                    exitCode,
                     costMs);
         }
-    }
-
-    int startedCount() {
-        return startedCount.get();
     }
 
     static String normalizeCallId(String callId) {

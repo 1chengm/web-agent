@@ -2,6 +2,7 @@ package com.mcc.webagent.agent.middleware;
 
 import com.mcc.webagent.agent.event.AgentEventMapper;
 import com.mcc.webagent.common.enums.EventSourceEnum;
+import com.mcc.webagent.common.util.ToolOutputParser;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
@@ -20,8 +21,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * Task 沙箱死循环硬熔断中间件（无状态，单轮状态隔离在 {@link RuntimeContext} 中，支持长驻 {@code HarnessAgent} 高并发复用）：
@@ -37,8 +36,6 @@ public class TaskCircuitBreakerMiddleware implements MiddlewareBase {
 
     private static final int MAX_CONSECUTIVE_IDENTICAL_ERRORS = 5;
     private static final int FINGERPRINT_MAX_LEN = 160;
-    private static final String EXECUTE_TOOL_NAME = "execute";
-    private static final Pattern EXIT_CODE_PATTERN = Pattern.compile("^Exit code:\\s*(-?\\d+)", Pattern.CASE_INSENSITIVE);
     private static final List<String> SANDBOX_FAILURE_MARKERS = List.of(
             "http 502",
             "bad gateway",
@@ -87,7 +84,7 @@ public class TaskCircuitBreakerMiddleware implements MiddlewareBase {
         String resultText = buf != null ? buf.toString() : "";
         boolean isFailure = tre.getState() == ToolResultState.ERROR
                 || (tre.getState() == ToolResultState.SUCCESS
-                        && EXECUTE_TOOL_NAME.equalsIgnoreCase(tre.getToolCallName())
+                        && ToolOutputParser.EXECUTE_TOOL_NAME.equalsIgnoreCase(tre.getToolCallName())
                         && isExecuteTextFailure(resultText));
 
         if (!isFailure && tre.getState() == ToolResultState.SUCCESS) {
@@ -114,18 +111,11 @@ public class TaskCircuitBreakerMiddleware implements MiddlewareBase {
         if (text == null || text.isBlank()) {
             return false;
         }
-        String trimmed = text.trim();
-        Matcher matcher = EXIT_CODE_PATTERN.matcher(trimmed);
-        if (matcher.find()) {
-            try {
-                if (Integer.parseInt(matcher.group(1)) != 0) {
-                    return true;
-                }
-            } catch (NumberFormatException ignored) {
-                return true;
-            }
+        Integer exitCode = ToolOutputParser.extractExecuteExitCode(ToolOutputParser.EXECUTE_TOOL_NAME, text);
+        if (exitCode != null && exitCode != 0) {
+            return true;
         }
-        String lower = trimmed.toLowerCase(Locale.ROOT);
+        String lower = text.trim().toLowerCase(Locale.ROOT);
         for (String marker : SANDBOX_FAILURE_MARKERS) {
             if (lower.contains(marker)) {
                 return true;

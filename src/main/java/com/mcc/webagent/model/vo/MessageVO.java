@@ -59,4 +59,9 @@ public class MessageVO {
      * 创建时间。
      */
     private OffsetDateTime createdAt;
+
+    /**
+     * 助手回复对应轮次的 Token 与耗时统计（用户消息或无消耗历史消息为 {@code null}）。
+     */
+    private TurnUsageVO usage;
 }

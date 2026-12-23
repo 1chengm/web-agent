@@ -12,6 +12,7 @@ import type { ChatMessage } from '@/types/message';
 import type { LatestArtifactDto, SiteInfo } from '@/types/site';
 import type { AgentMode } from '@/types/sse';
 import { normalizeMessageBlocks } from '@/utils/blocks';
+import { normalizeSessionTelemetry, normalizeUsagePayload } from '@/utils/telemetry';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -139,7 +140,7 @@ function normalizeMessage(raw: unknown, conversationIdFallback: number): ChatMes
         ? obj.finishReason
         : null,
     inherited: Boolean(obj.inherited),
-    usage: isRecord(obj.usage) ? (obj.usage as unknown as ChatMessage['usage']) : null,
+    usage: normalizeUsagePayload(obj.usage),
     createdAt:
       typeof obj.createdAt === 'string' ? obj.createdAt : new Date().toISOString(),
   };
@@ -199,7 +200,8 @@ export async function getConversationDetail(
   const workspaceFiles = rawWorkspaceFiles
     .map(normalizeWorkspaceFile)
     .filter((f): f is WorkspaceFileArtifact => f !== null);
-  return { conversation, latestArtifact, site, activeTurn, workspaceFiles };
+  const telemetry = normalizeSessionTelemetry(obj.telemetry);
+  return { conversation, latestArtifact, site, activeTurn, workspaceFiles, telemetry };
 }
 
 export async function getConversationMessages(

@@ -23,13 +23,23 @@ public class ConversationDetailVO {
     private SiteVO site;
     private ActiveTurnVO activeTurn;
     private List<WorkspaceFileArtifactVO> workspaceFiles;
+    private SessionTelemetryVO telemetry;
 
     public ConversationDetailVO(ConversationVO conversation, LatestArtifactVO latestArtifact, SiteVO site) {
-        this(conversation, latestArtifact, site, null, Collections.emptyList());
+        this(conversation, latestArtifact, site, null, Collections.emptyList(), null);
     }
 
     public ConversationDetailVO(
             ConversationVO conversation, LatestArtifactVO latestArtifact, SiteVO site, ActiveTurnVO activeTurn) {
-        this(conversation, latestArtifact, site, activeTurn, Collections.emptyList());
+        this(conversation, latestArtifact, site, activeTurn, Collections.emptyList(), null);
+    }
+
+    public ConversationDetailVO(
+            ConversationVO conversation,
+            LatestArtifactVO latestArtifact,
+            SiteVO site,
+            ActiveTurnVO activeTurn,
+            List<WorkspaceFileArtifactVO> workspaceFiles) {
+        this(conversation, latestArtifact, site, activeTurn, workspaceFiles, null);
     }
 }

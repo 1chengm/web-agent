@@ -109,6 +109,8 @@ public class WebAgentProperties {
         private String model = "";
         private String baseUrl = "";
         private String apiKey = "";
+        /** 模型上下文窗口上限（token 数，<= 0 时回退模型内置窗口或默认 1_000_000）。 */
+        private int contextWindow = 0;
     }
 
     /**

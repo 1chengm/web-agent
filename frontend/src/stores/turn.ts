@@ -399,7 +399,9 @@ export const useTurnStore = defineStore('turn', () => {
               ? 'ERROR'
               : 'DONE';
         clearPersistedActiveTurn(activeTurnId.value);
+        const completedUsage = streamingUsage.value;
         finalizePartialMessage(frame.data.messageId || Date.now(), reason);
+        useConversationStore().mergeCompletedTurnTelemetry(completedUsage);
         activeTurnId.value = null;
         liveStatus.value = null;
         streamingBlocks.value = [];
@@ -627,6 +629,7 @@ export const useTurnStore = defineStore('turn', () => {
           if (streamingBlocks.value.length > 0) {
             finalizePartialMessage(nextOptimisticMessageId(), 'interrupted');
           }
+          useConversationStore().mergeCompletedTurnTelemetry(streamingUsage.value);
           activeTurnId.value = null;
           liveStatus.value = null;
           streamingBlocks.value = [];

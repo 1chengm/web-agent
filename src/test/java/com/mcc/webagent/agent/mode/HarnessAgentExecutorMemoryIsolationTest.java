@@ -197,4 +197,36 @@ class HarnessAgentExecutorMemoryIsolationTest {
         assertEquals(MemoryConfig.FlushTrigger.never(), taskMemory.flushTrigger());
         assertTrue(taskMemory.model() instanceof NonThinkingModelDecorator);
     }
+
+    @Test
+    void shouldDeriveDynamic70PercentCompactionThresholdFromPrimaryModelContextWindow() {
+        WebAgentProperties props = new WebAgentProperties();
+        ModelFactory modelFactory = Mockito.mock(ModelFactory.class);
+        Model smallModel = Mockito.mock(Model.class);
+        Model compactModel = Mockito.mock(Model.class);
+
+        when(modelFactory.resolveOptional(ModelSlotEnum.CHAT))
+                .thenReturn(Optional.of(new ModelFactory.ResolvedModel(
+                        ModelSlotEnum.CHAT, "chat", "deepseek-v4-128k", smallModel, 128_000)));
+        when(modelFactory.resolveOptional(ModelSlotEnum.TASK))
+                .thenReturn(Optional.of(new ModelFactory.ResolvedModel(
+                        ModelSlotEnum.TASK, "task", "claude-200k", smallModel, 200_000)));
+        when(modelFactory.resolveFirstAvailable("compact", "memory", "chat"))
+                .thenReturn(Optional.of(new ModelFactory.ResolvedModel(
+                        ModelSlotEnum.COMPACT, "compact", "qwen3.8-flash", compactModel, 1_000_000)));
+
+        DistributedStore distributedStore = Mockito.mock(DistributedStore.class);
+        BaseStore baseStore = Mockito.mock(BaseStore.class);
+        HarnessAgentExecutor executor = new HarnessAgentExecutor(
+                props, modelFactory, distributedStore, new SharedUserMemoryStore(baseStore), null, new WebFetchAgentTool());
+
+        HarnessRunSpec chatSpec = HarnessRunSpec.simple(AgentModeEnum.CHAT, ModelSlotEnum.CHAT, "sys", 12, "hi");
+        HarnessRunSpec taskSpec = HarnessRunSpec.simple(AgentModeEnum.TASK, ModelSlotEnum.TASK, "sys", 80, "run");
+
+        CompactionConfig chatCompaction = executor.buildCompactionConfig(chatSpec, true);
+        assertEquals(89_600, chatCompaction.getTriggerTokens());
+
+        CompactionConfig taskCompaction = executor.buildCompactionConfig(taskSpec, true);
+        assertEquals(140_000, taskCompaction.getTriggerTokens());
+    }
 }

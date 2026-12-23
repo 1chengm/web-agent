@@ -1,5 +1,5 @@
 import type { ChannelChatScope, ChannelType } from './channel';
-import type { AgentMode } from './sse';
+import type { AgentMode, ContextUsage } from './sse';
 import type { LatestArtifactDto, SiteInfo } from './site';
 
 export interface Conversation {
@@ -55,12 +55,53 @@ export interface ActiveTurnSummary {
   status: string;
 }
 
+export interface SessionTelemetry {
+  turns: number;
+  steps: number;
+  llmMs: number;
+  toolMs: number;
+  ttftMs: number;
+  ttftSteps: number;
+  decodeMs: number;
+  decodeTokens: number;
+  totalTokens: number;
+  uncachedInputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  context: ContextUsage | null;
+}
+
+export interface UsageBucket {
+  totalTokens: number;
+  uncachedInputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  turnCount: number;
+  stepCount: number;
+}
+
+export interface DailyUsagePoint extends UsageBucket {
+  date: string;
+}
+
+export interface UserDailyUsage {
+  days: number;
+  today: UsageBucket;
+  summary: UsageBucket;
+  daily: DailyUsagePoint[];
+}
+
 export interface ConversationDetailResponse {
   conversation: Conversation;
   latestArtifact: LatestArtifactDto | null;
   site: SiteInfo | null;
   activeTurn: ActiveTurnSummary | null;
   workspaceFiles: WorkspaceFileArtifact[];
+  telemetry: SessionTelemetry | null;
 }
 
 export interface PagedResult<T> {

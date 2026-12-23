@@ -132,6 +132,7 @@ class TurnServiceEditLastTest {
 
         assertThat(vo.getTurnId()).isEqualTo(6L);
         assertThat(vo.getStatus()).isEqualTo("RUNNING");
+        verify(persistenceManager).markTurnsRewoundFrom(10L, 5L);
         verify(agentStateManager).rewindStateBeforeLastTurn("1", "chat-10", 4, remaining);
         verify(harnessAgentExecutor).evictStateCache(AgentModeEnum.CHAT, "1", "chat-10");
         verify(persistenceManager).rewindMessagesFrom(conv, 50L);

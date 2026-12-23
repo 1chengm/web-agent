@@ -31,6 +31,7 @@ import {
   getSelectionKey,
   type VisualSelectionTarget,
 } from '@/types/selection';
+import SessionStatsDock from './SessionStatsDock.vue';
 
 const router = useRouter();
 const conversationStore = useConversationStore();
@@ -672,9 +673,7 @@ function handleEnter(event: KeyboardEvent): void {
         </div>
       </form>
 
-      <p class="text-center text-[11px]" style="color: var(--wa-text-muted)">
-        内容由 AI 生成，请仔细甄别 · Enter 发送，Shift+Enter 换行
-      </p>
+      <SessionStatsDock />
     </div>
   </div>
 </template>
