@@ -10,6 +10,7 @@ import type {
   User,
 } from '@/types/auth';
 import { useConversationStore } from './conversation';
+import { useModelStore } from './model';
 import { usePptStore } from './ppt';
 import { useSelectionStore } from './selection';
 import { useSiteStore } from './site';
@@ -41,6 +42,7 @@ export const useAuthStore = defineStore('auth', () => {
     useSiteStore().resetCanvas();
     usePptStore().resetCanvas();
     useSelectionStore().reset();
+    useModelStore().resetState();
   }
 
   function applyAuthSession(auth: AuthResponse): User {

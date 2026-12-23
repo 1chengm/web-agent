@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   AlertCircle,
   ArrowUp,
   Atom,
+  ChevronRight,
   Compass,
   Crosshair,
   FileText,
@@ -19,6 +20,8 @@ import {
 import { useRouter } from 'vue-router';
 import { uploadArtifactAttachment } from '@/api/ppt';
 import { listAvailableSkills } from '@/api/skill';
+import type { ProfileTab } from '@/components/ProfileDialog.vue';
+import { useAuthStore } from '@/stores/auth';
 import { type DraftMode, useConversationStore } from '@/stores/conversation';
 import { usePptStore } from '@/stores/ppt';
 import { useSelectionStore } from '@/stores/selection';
@@ -31,14 +34,115 @@ import {
   getSelectionKey,
   type VisualSelectionTarget,
 } from '@/types/selection';
+import ModelSelectorPopover from './ModelSelectorPopover.vue';
 import SessionStatsDock from './SessionStatsDock.vue';
 
+const emit = defineEmits<{
+  (e: 'open-settings', tab: ProfileTab): void;
+}>();
+
 const router = useRouter();
+const authStore = useAuthStore();
 const conversationStore = useConversationStore();
 const turnStore = useTurnStore();
 const selectionStore = useSelectionStore();
 const siteStore = useSiteStore();
 const pptStore = usePptStore();
+
+const isAdmin = computed(() =>
+  (authStore.user?.roles ?? []).some((r) => r.toUpperCase() === 'ADMIN'),
+);
+
+const skillsTriggerRef = ref<HTMLButtonElement | null>(null);
+const skillsPopoverRef = ref<HTMLElement | null>(null);
+const skillsPopoverOpen = ref(false);
+const skillsFallbackStyle = ref<Record<string, string>>({});
+
+const supportsNativePopover =
+  typeof HTMLElement !== 'undefined' &&
+  typeof HTMLElement.prototype.showPopover === 'function';
+
+function supportsAnchorPositioning(): boolean {
+  return (
+    typeof CSS !== 'undefined' &&
+    typeof CSS.supports === 'function' &&
+    CSS.supports('position-area', 'block-start')
+  );
+}
+
+function computeSkillsFallbackCoords(): Record<string, string> {
+  const trigger = skillsTriggerRef.value;
+  if (!trigger || typeof window === 'undefined') return {};
+  const rect = trigger.getBoundingClientRect();
+  const widthPx = 288;
+  const margin = 12;
+  const left = Math.min(
+    Math.max(margin, rect.left),
+    Math.max(margin, window.innerWidth - widthPx - margin),
+  );
+  const bottom = Math.max(margin, window.innerHeight - rect.top + 8);
+  return { left: `${Math.round(left)}px`, bottom: `${Math.round(bottom)}px` };
+}
+
+function toggleSkillsPopover(): void {
+  const el = skillsPopoverRef.value;
+  if (skillsPopoverOpen.value) {
+    if (supportsNativePopover && el && typeof el.hidePopover === 'function') {
+      try {
+        if (el.matches(':popover-open')) el.hidePopover();
+      } catch {
+        // ignore
+      }
+    }
+    skillsPopoverOpen.value = false;
+    return;
+  }
+  skillsFallbackStyle.value = supportsAnchorPositioning() ? {} : computeSkillsFallbackCoords();
+  if (supportsNativePopover && el && typeof el.showPopover === 'function') {
+    try {
+      if (!el.matches(':popover-open')) el.showPopover();
+      skillsPopoverOpen.value = true;
+      return;
+    } catch {
+      // fallback
+    }
+  }
+  skillsPopoverOpen.value = true;
+}
+
+function handleSkillsPopoverToggle(event: Event): void {
+  const evt = event as ToggleEvent;
+  skillsPopoverOpen.value = evt.newState === 'open';
+}
+
+function handleOpenSkillsSettings(): void {
+  if (skillsPopoverOpen.value) toggleSkillsPopover();
+  emit('open-settings', 'skills');
+}
+
+function handleDocClickSkills(event: MouseEvent): void {
+  if (supportsNativePopover || !skillsPopoverOpen.value) return;
+  const target = event.target as Node | null;
+  if (
+    target &&
+    !skillsTriggerRef.value?.contains(target) &&
+    !skillsPopoverRef.value?.contains(target)
+  ) {
+    skillsPopoverOpen.value = false;
+  }
+}
+
+onMounted(() => {
+  if (typeof document !== 'undefined') {
+    document.addEventListener('click', handleDocClickSkills);
+  }
+});
+
+onBeforeUnmount(() => {
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('click', handleDocClickSkills);
+  }
+});
 
 const inputText = ref('');
 const isComposing = ref(false);
@@ -316,27 +420,39 @@ function handleEnter(event: KeyboardEvent): void {
 <template>
   <div class="min-w-0 w-full max-w-full px-3 pt-1 pb-2.5 sm:px-6 sm:pb-3 wa-canvas-bg">
     <div class="mx-auto w-full min-w-0 max-w-3xl space-y-2.5">
-      <!-- Error / 409 Banner (preserves draft inputText) -->
+      <!-- Error / 402 / 409 Banner (preserves draft inputText) -->
       <div
         v-if="turnStore.errorMessage || uploadError"
         role="alert"
         data-testid="turn-error-banner"
-        class="flex items-center justify-between gap-2 rounded-2xl border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs text-red-600 dark:text-red-300 wa-enter"
+        class="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs text-red-600 dark:text-red-300 wa-enter"
       >
         <span class="flex items-center gap-1.5">
           <AlertCircle class="h-3.5 w-3.5 shrink-0 text-red-500" aria-hidden="true" />
           <span>{{ uploadError || turnStore.errorMessage }}</span>
         </span>
-        <button
-          type="button"
-          class="rounded-md px-1.5 py-0.5 font-medium text-red-500 hover:bg-red-500/10"
-          @click="
-            uploadError = null;
-            turnStore.errorMessage = null;
-          "
-        >
-          关闭
-        </button>
+        <div class="flex items-center gap-2">
+          <button
+            v-if="!uploadError && turnStore.errorStatus === 402"
+            type="button"
+            data-testid="quota-exhausted-configure-btn"
+            class="rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-red-700"
+            @click="emit('open-settings', 'models')"
+          >
+            配置自有模型 API
+          </button>
+          <button
+            type="button"
+            class="rounded-md px-1.5 py-0.5 font-medium text-red-500 hover:bg-red-500/10"
+            @click="
+              uploadError = null;
+              turnStore.errorMessage = null;
+              turnStore.errorStatus = null;
+            "
+          >
+            关闭
+          </button>
+        </div>
       </div>
 
       <!-- Capability Pills Row Above Composer (New Draft Only) -->
@@ -616,20 +732,82 @@ function handleEnter(event: KeyboardEvent): void {
               <span>PPT 生成</span>
             </span>
 
-            <span
+            <div
               v-if="conversationStore.currentMode === 'task' && availableSkills.length > 0"
-              data-testid="available-skills-pill"
-              :title="availableSkills.map((s) => `${s.name}: ${s.description}`).join('\n')"
-              class="hidden items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] sm:inline-flex wa-surface"
-              style="border-color: var(--wa-border); color: var(--wa-text-muted)"
+              class="relative hidden sm:inline-flex"
             >
-              <Sparkles class="h-3 w-3 text-emerald-500" aria-hidden="true" />
-              <span>已挂载 {{ availableSkills.length }} 项技能</span>
-            </span>
+              <button
+                ref="skillsTriggerRef"
+                type="button"
+                data-testid="available-skills-pill"
+                :aria-expanded="skillsPopoverOpen"
+                class="wa-skills-anchor inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] transition hover:opacity-85 wa-surface"
+                style="border-color: var(--wa-border); color: var(--wa-text-muted)"
+                @click="toggleSkillsPopover"
+              >
+                <Sparkles class="h-3 w-3 text-emerald-500" aria-hidden="true" />
+                <span>已挂载 {{ availableSkills.length }} 项技能</span>
+              </button>
+
+              <div
+                ref="skillsPopoverRef"
+                popover="auto"
+                data-testid="available-skills-popover"
+                class="wa-skills-popover w-72 rounded-2xl border p-2.5 shadow-xl wa-elevated"
+                :class="!supportsNativePopover && !skillsPopoverOpen ? 'hidden' : ''"
+                :style="skillsFallbackStyle"
+                @toggle="handleSkillsPopoverToggle"
+              >
+                <div class="mb-1.5 flex items-center justify-between px-1">
+                  <span class="text-[11px] font-semibold" style="color: var(--wa-text-primary)">
+                    已挂载技能（{{ availableSkills.length }}）
+                  </span>
+                </div>
+                <ul class="max-h-60 space-y-1 overflow-y-auto pr-0.5">
+                  <li
+                    v-for="skill in availableSkills"
+                    :key="skill.name"
+                    class="rounded-xl px-2 py-1.5 transition hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+                  >
+                    <div class="flex items-center gap-1.5">
+                      <Sparkles class="h-3 w-3 shrink-0 text-emerald-500" aria-hidden="true" />
+                      <span class="truncate text-xs font-medium" style="color: var(--wa-text-primary)">
+                        {{ skill.name }}
+                      </span>
+                    </div>
+                    <p
+                      v-if="skill.description"
+                      class="mt-0.5 truncate pl-4.5 text-[11px]"
+                      style="color: var(--wa-text-muted)"
+                    >
+                      {{ skill.description }}
+                    </p>
+                  </li>
+                </ul>
+                <div
+                  v-if="isAdmin"
+                  class="mt-1.5 border-t pt-1.5"
+                  style="border-color: var(--wa-border)"
+                >
+                  <button
+                    type="button"
+                    data-testid="skills-popover-manage-btn"
+                    class="flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-xs font-medium transition hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+                    style="color: var(--wa-brand-text)"
+                    @click="handleOpenSkillsSettings"
+                  >
+                    <span>前往技能仓库管理</span>
+                    <ChevronRight class="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
 
-          <!-- Right: Attachment Paperclip + Circular Send / Stop Button -->
-          <div class="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <!-- Right: Model Selector (DSH style) + Attachment Paperclip + Circular Send / Stop Button -->
+          <div class="flex shrink-0 items-center gap-1 sm:gap-1.5">
+            <ModelSelectorPopover @manage-providers="emit('open-settings', 'models')" />
+
             <button
               v-if="showFileUpload"
               type="button"
@@ -677,3 +855,32 @@ function handleEnter(event: KeyboardEvent): void {
     </div>
   </div>
 </template>
+
+<style scoped>
+.wa-skills-anchor {
+  anchor-name: --composer-skills-pill;
+}
+
+.wa-skills-popover {
+  border-color: var(--wa-border);
+  position: fixed;
+  z-index: 60;
+}
+
+@supports (position-area: block-start) {
+  .wa-skills-popover[popover] {
+    position-anchor: --composer-skills-pill;
+    position-area: block-start span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+    inset: auto;
+    margin: 0 0 8px 0;
+  }
+}
+
+@supports not (position-area: block-start) {
+  .wa-skills-popover[popover] {
+    inset: auto;
+    margin: 0;
+  }
+}
+</style>

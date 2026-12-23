@@ -17,6 +17,7 @@ export interface StartTurnOptions {
   selections?: VisualSelectionTarget[];
   enableThinking?: boolean;
   enableWebSearch?: boolean;
+  modelRef?: string;
 }
 
 export async function startTurn(
@@ -37,6 +38,9 @@ export async function startTurn(
   const enableWebSearch = Array.isArray(attachmentIdsOrOptions)
     ? undefined
     : attachmentIdsOrOptions?.enableWebSearch;
+  const modelRef = Array.isArray(attachmentIdsOrOptions)
+    ? undefined
+    : attachmentIdsOrOptions?.modelRef;
 
   if (attachmentIds && attachmentIds.length > 0) {
     body.attachmentIds = attachmentIds;
@@ -49,6 +53,9 @@ export async function startTurn(
   }
   if (typeof enableWebSearch === 'boolean') {
     body.enableWebSearch = enableWebSearch;
+  }
+  if (typeof modelRef === 'string' && modelRef.trim().length > 0) {
+    body.modelRef = modelRef.trim();
   }
   const raw = await apiRequest<Record<string, unknown>>('/api/chat/turns', {
     method: 'POST',
@@ -63,7 +70,7 @@ export async function editLastTurn(
   conversationId: number,
   content: string,
   messageId?: number,
-  options?: { enableThinking?: boolean; enableWebSearch?: boolean },
+  options?: { enableThinking?: boolean; enableWebSearch?: boolean; modelRef?: string },
 ): Promise<StartTurnResponse> {
   const body: Record<string, unknown> = { conversationId, content };
   if (messageId != null && messageId > 0) {
@@ -74,6 +81,9 @@ export async function editLastTurn(
   }
   if (typeof options?.enableWebSearch === 'boolean') {
     body.enableWebSearch = options.enableWebSearch;
+  }
+  if (typeof options?.modelRef === 'string' && options.modelRef.trim().length > 0) {
+    body.modelRef = options.modelRef.trim();
   }
   const raw = await apiRequest<Record<string, unknown>>('/api/chat/turns/edit-last', {
     method: 'POST',

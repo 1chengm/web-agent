@@ -6,9 +6,8 @@ import ArtifactCanvas from '@/components/ArtifactCanvas.vue';
 import ChatStream from '@/components/ChatStream.vue';
 import Composer from '@/components/Composer.vue';
 import IcpFooter from '@/components/IcpFooter.vue';
-import ProfileDialog from '@/components/ProfileDialog.vue';
+import ProfileDialog, { type ProfileTab } from '@/components/ProfileDialog.vue';
 import Sidebar from '@/components/Sidebar.vue';
-import SkillManagerModal from '@/components/SkillManagerModal.vue';
 import ThemeToggle from '@/components/ThemeToggle.vue';
 import {
   MAX_CHAT_RATIO,
@@ -47,9 +46,14 @@ function isMobileViewport(): boolean {
 
 const sidebarOpen = ref(!isMobileViewport());
 const profileOpen = ref(false);
-const skillManagerOpen = ref(false);
-const profileInitialTab = ref<'profile' | 'security' | 'memory'>('profile');
+const profileInitialTab = ref<ProfileTab>('profile');
 const profileNotice = ref<string | null>(null);
+
+function openSettings(tab: ProfileTab = 'profile', notice: string | null = null): void {
+  profileInitialTab.value = tab;
+  profileNotice.value = notice;
+  profileOpen.value = true;
+}
 const composerRef = ref<InstanceType<typeof Composer> | null>(null);
 const mainSplitRef = ref<HTMLElement | null>(null);
 
@@ -354,12 +358,7 @@ function handleUsePrompt(prompt: string): void {
       @deleted-conversation="handleDeletedConversation"
       @logout="handleLogout"
       @collapse="sidebarOpen = false"
-      @open-profile="
-        profileInitialTab = 'profile';
-        profileNotice = null;
-        profileOpen = true;
-      "
-      @open-skill-manager="skillManagerOpen = true"
+      @open-profile="openSettings('profile', null)"
     />
 
     <ProfileDialog
@@ -372,8 +371,6 @@ function handleUsePrompt(prompt: string): void {
       "
       @logout="handleLogout"
     />
-
-    <SkillManagerModal v-if="skillManagerOpen" :open="skillManagerOpen" @close="skillManagerOpen = false" />
 
     <!-- Main Workspace Area -->
     <div class="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -469,7 +466,7 @@ function handleUsePrompt(prompt: string): void {
             :class="isEmptyCenteredLayout ? 'justify-center pb-8' : ''"
           >
             <ChatStream :centered-empty="isEmptyCenteredLayout" @use-prompt="handleUsePrompt" />
-            <Composer ref="composerRef" />
+            <Composer ref="composerRef" @open-settings="openSettings" />
           </div>
           <IcpFooter v-if="isEmptyCenteredLayout" compact class="shrink-0 pb-2" />
         </div>

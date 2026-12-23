@@ -66,7 +66,12 @@ export function normalizeUser(raw: unknown): User | null {
     ? candidate.roles.filter((r): r is string => typeof r === 'string')
     : [];
 
-  return {
+  const defaultModelRef =
+    typeof candidate.defaultModelRef === 'string' && candidate.defaultModelRef.trim().length > 0
+      ? candidate.defaultModelRef.trim()
+      : undefined;
+
+  const user: User = {
     id,
     email,
     emailVerified: Boolean(candidate.emailVerified),
@@ -78,6 +83,10 @@ export function normalizeUser(raw: unknown): User | null {
     roles,
     oauthBindings: normalizeOAuthBindings(candidate.oauthBindings),
   };
+  if (defaultModelRef !== undefined) {
+    user.defaultModelRef = defaultModelRef;
+  }
+  return user;
 }
 
 function parseAuthResponse(raw: Record<string, unknown>, context: string): AuthResponse {

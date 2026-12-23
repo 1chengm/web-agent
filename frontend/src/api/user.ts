@@ -8,6 +8,7 @@ import type {
   User,
 } from '@/types/auth';
 import type { UserDailyUsage } from '@/types/conversation';
+import type { UserPage, UserSummary } from '@/types/quota';
 import { normalizeUserDailyUsage } from '@/utils/telemetry';
 
 export interface UpdateUserRequest {
@@ -144,4 +145,38 @@ export async function fetchUserDailyUsage(days = 14): Promise<UserDailyUsage> {
     method: 'GET',
   });
   return normalizeUserDailyUsage(raw);
+}
+
+/** 更新当前登录用户的默认模型偏好（platform 或 provider:{id}:{modelId}）。 */
+export async function updateModelPreference(modelRef: string): Promise<User> {
+  const raw = await apiRequest<Record<string, unknown>>('/api/users/model-preference', {
+    method: 'POST',
+    body: { modelRef },
+  });
+  return requireNormalizedUser(raw, 'model preference');
+}
+
+/** 通用用户管理分页列表（受 AdminRoleInterceptor 守卫）。 */
+export async function listUsers(params: {
+  q?: string;
+  tier?: number | null;
+  status?: number | null;
+  page?: number;
+  size?: number;
+}): Promise<UserPage> {
+  const qs = new URLSearchParams();
+  if (params.q && params.q.trim()) qs.set('q', params.q.trim());
+  if (params.tier !== undefined && params.tier !== null) qs.set('tier', String(params.tier));
+  if (params.status !== undefined && params.status !== null) qs.set('status', String(params.status));
+  qs.set('page', String(params.page ?? 1));
+  qs.set('size', String(params.size ?? 20));
+  return apiRequest<UserPage>(`/api/users?${qs.toString()}`, { method: 'GET' });
+}
+
+/** 启用或禁用目标用户账号（受 AdminRoleInterceptor 守卫）。 */
+export async function updateUserStatus(userId: number, status: 0 | 1): Promise<UserSummary> {
+  return apiRequest<UserSummary>('/api/users/status', {
+    method: 'POST',
+    body: { userId, status },
+  });
 }

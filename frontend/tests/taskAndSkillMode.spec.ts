@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
-import SkillManagerModal from '@/components/SkillManagerModal.vue';
+import SkillManagerPanel from '@/components/SkillManagerPanel.vue';
 import ArtifactCanvas from '@/components/ArtifactCanvas.vue';
 import FileArtifactCanvas from '@/components/FileArtifactCanvas.vue';
 import Sidebar from '@/components/Sidebar.vue';
@@ -234,7 +234,7 @@ describe('v0.7.0 Task Mode, FileArtifactCanvas & SkillManagerModal', () => {
     expect(wrapper.find('[data-testid="file-artifact-canvas"]').exists()).toBe(true);
   });
 
-  it('Sidebar exposes Skill Manager entry button ONLY to ADMIN role users', () => {
+  it('Sidebar no longer exposes stray skill-manager icon (moved into unified settings modal)', () => {
     const authStore = useAuthStore();
     authStore.user = makeTestUser({ id: 7, nickname: 'normal', roles: ['USER'] });
     authStore.hydrated = true;
@@ -244,10 +244,10 @@ describe('v0.7.0 Task Mode, FileArtifactCanvas & SkillManagerModal', () => {
 
     authStore.user = makeTestUser({ id: 1, nickname: 'root', roles: ['USER', 'ADMIN'] });
     const adminWrapper = mount(Sidebar);
-    expect(adminWrapper.find('[data-testid="skill-manager-entry-btn"]').exists()).toBe(true);
+    expect(adminWrapper.find('[data-testid="skill-manager-entry-btn"]').exists()).toBe(false);
   });
 
-  it('SkillManagerModal lists skills, toggles enabled, and renders 1-step Git import findings via /api/skills/**', async () => {
+  it('SkillManagerPanel lists skills, toggles enabled, and renders 1-step Git import findings via /api/skills/**', async () => {
     fetchMock.mockImplementation((input, init) => {
       const url = String(input);
       if (url.endsWith('/api/skills') && (!init?.method || init.method === 'GET')) {
@@ -315,7 +315,7 @@ describe('v0.7.0 Task Mode, FileArtifactCanvas & SkillManagerModal', () => {
       return Promise.resolve(jsonRes(404, {}));
     });
 
-    const wrapper = mount(SkillManagerModal, { props: { open: true } });
+    const wrapper = mount(SkillManagerPanel, { props: { active: true } });
     await flushPromises();
 
     expect(wrapper.find('[data-testid="skill-row-csv-chart"]').exists()).toBe(true);

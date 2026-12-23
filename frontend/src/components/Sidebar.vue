@@ -12,7 +12,6 @@ import {
   PanelLeftClose,
   Presentation,
   Search,
-  Sparkles,
   Trash2,
   X,
 } from 'lucide-vue-next';
@@ -30,7 +29,6 @@ const emit = defineEmits<{
   (e: 'logout'): void;
   (e: 'collapse'): void;
   (e: 'open-profile'): void;
-  (e: 'open-skill-manager'): void;
 }>();
 
 const authStore = useAuthStore();
@@ -81,9 +79,6 @@ let backdropPressedOutside = false;
 
 const userDisplayName = computed(() => getUserDisplayName(authStore.user));
 const userInitial = computed(() => getUserInitial(authStore.user));
-const isAdmin = computed(() =>
-  (authStore.user?.roles ?? []).some((r) => r.toUpperCase() === 'ADMIN'),
-);
 
 const isDeleting = computed(
   () =>
@@ -811,18 +806,6 @@ function channelBadgeMeta(conv: Conversation): { label: string; className: strin
               {{ authStore.user.email }}
             </p>
           </div>
-        </button>
-
-        <button
-          v-if="isAdmin"
-          type="button"
-          data-testid="skill-manager-entry-btn"
-          aria-label="技能仓库管理"
-          title="技能仓库管理"
-          class="inline-flex min-h-8 min-w-8 items-center justify-center rounded-lg px-2 py-1 text-xs font-medium text-emerald-600 transition hover:bg-emerald-500/12 dark:text-emerald-400"
-          @click="emit('open-skill-manager')"
-        >
-          <Sparkles class="h-3.5 w-3.5" aria-hidden="true" />
         </button>
 
         <button

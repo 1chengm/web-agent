@@ -1,18 +1,28 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { AlertCircle, BarChart3, Loader2, RefreshCw } from 'lucide-vue-next';
+import { AlertCircle, BarChart3, Loader2, ReceiptText, RefreshCw } from 'lucide-vue-next';
 import { ApiError } from '@/api/client';
+import * as quotaApi from '@/api/quota';
 import * as userApi from '@/api/user';
 import type { DailyUsagePoint, UserDailyUsage } from '@/types/conversation';
+import type { QuotaLedgerItem } from '@/types/quota';
 import {
   computeCacheHitPercent,
   formatCompactTokens,
   formatExactTokens,
 } from '@/utils/telemetry';
 
-const props = defineProps<{
-  active: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    active: boolean;
+    initialView?: 'daily' | 'ledger';
+  }>(),
+  {
+    initialView: 'daily',
+  },
+);
+
+const viewMode = ref<'daily' | 'ledger'>(props.initialView);
 
 const DAY_OPTIONS = [7, 14, 30] as const;
 type DayOption = (typeof DAY_OPTIONS)[number];
@@ -22,6 +32,65 @@ const loading = ref(false);
 const loadedOnce = ref(false);
 const errorMessage = ref<string | null>(null);
 const usageData = ref<UserDailyUsage | null>(null);
+
+// Quota ledger state
+const ledgerItems = ref<QuotaLedgerItem[]>([]);
+const ledgerTotal = ref(0);
+const ledgerPage = ref(1);
+const ledgerLoading = ref(false);
+const ledgerLoadedOnce = ref(false);
+const ledgerError = ref<string | null>(null);
+const ledgerTotalPages = computed(() => Math.max(1, Math.ceil(ledgerTotal.value / 20)));
+
+async function loadLedger(targetPage = ledgerPage.value): Promise<void> {
+  ledgerLoading.value = true;
+  ledgerError.value = null;
+  try {
+    const res = await quotaApi.fetchMyQuotaLedger(targetPage, 20);
+    ledgerItems.value = res.items ?? [];
+    ledgerTotal.value = res.total ?? 0;
+    ledgerPage.value = res.page ?? targetPage;
+    ledgerLoadedOnce.value = true;
+  } catch (err) {
+    ledgerError.value =
+      err instanceof ApiError || err instanceof Error ? err.message : '加载配额变动流水失败';
+  } finally {
+    ledgerLoading.value = false;
+  }
+}
+
+function formatActionLabel(action: string): string {
+  switch (action) {
+    case 'GRANT':
+      return '发放';
+    case 'FREEZE':
+      return '预冻结';
+    case 'SETTLE':
+      return '结算扣减';
+    case 'RELEASE':
+      return '释放解冻';
+    case 'ADJUST':
+      return '手动调整';
+    default:
+      return action;
+  }
+}
+
+function formatLedgerTime(iso?: string | null): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleString('zh-CN', { hour12: false });
+}
+
+watch(
+  () => props.initialView,
+  (nextView) => {
+    if (nextView) {
+      viewMode.value = nextView;
+    }
+  },
+);
 
 async function loadDailyUsage(days: DayOption = selectedDays.value): Promise<void> {
   loading.value = true;
@@ -48,10 +117,13 @@ function selectRange(days: DayOption): void {
 }
 
 watch(
-  () => props.active,
-  (isActive) => {
-    if (isActive && !loadedOnce.value && !loading.value) {
+  () => [props.active, viewMode.value] as const,
+  ([isActive, mode]) => {
+    if (!isActive) return;
+    if (mode === 'daily' && !loadedOnce.value && !loading.value) {
       void loadDailyUsage(selectedDays.value);
+    } else if (mode === 'ledger' && !ledgerLoadedOnce.value && !ledgerLoading.value) {
+      void loadLedger(1);
     }
   },
   { immediate: true },
@@ -118,20 +190,45 @@ function buildDayTooltip(point: DailyUsagePoint): string {
 <template>
   <div
     data-testid="user-usage-panel"
-    class="wa-tabular-nums space-y-4 overflow-y-auto px-5 py-5"
+    class="wa-tabular-nums space-y-4"
   >
-    <!-- Header Controls -->
+    <!-- Sub-view Switcher: Daily Trend vs Quota Ledger -->
     <div class="flex flex-wrap items-center justify-between gap-2">
-      <div>
-        <h3 class="text-sm font-semibold" style="color: var(--wa-text-primary)">
-          每日 Token 用量统计
-        </h3>
-        <p class="mt-0.5 text-[11.5px]" style="color: var(--wa-text-muted)">
-          基于对话账本按日聚合（Asia/Shanghai），不含费用估算
-        </p>
+      <div
+        role="tablist"
+        aria-label="用量统计视图"
+        class="inline-flex items-center gap-1 rounded-xl border p-0.5 wa-subtle"
+        style="border-color: var(--wa-border)"
+      >
+        <button
+          type="button"
+          role="tab"
+          data-testid="usage-view-daily"
+          :aria-selected="viewMode === 'daily'"
+          class="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition"
+          :class="viewMode === 'daily' ? 'shadow-2xs wa-surface' : 'hover:opacity-80'"
+          :style="viewMode === 'daily' ? 'color: var(--wa-text-primary)' : 'color: var(--wa-text-secondary)'"
+          @click="viewMode = 'daily'"
+        >
+          <BarChart3 class="h-3.5 w-3.5" aria-hidden="true" />
+          <span>每日用量趋势</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          data-testid="usage-view-ledger"
+          :aria-selected="viewMode === 'ledger'"
+          class="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition"
+          :class="viewMode === 'ledger' ? 'shadow-2xs wa-surface' : 'hover:opacity-80'"
+          :style="viewMode === 'ledger' ? 'color: var(--wa-text-primary)' : 'color: var(--wa-text-secondary)'"
+          @click="viewMode = 'ledger'"
+        >
+          <ReceiptText class="h-3.5 w-3.5" aria-hidden="true" />
+          <span>配额变动流水</span>
+        </button>
       </div>
 
-      <div class="flex items-center gap-1.5">
+      <div v-if="viewMode === 'daily'" class="flex items-center gap-1.5">
         <div
           role="group"
           aria-label="统计周期"
@@ -169,7 +266,123 @@ function buildDayTooltip(point: DailyUsagePoint): string {
           <RefreshCw class="h-3.5 w-3.5" :class="loading ? 'animate-spin' : ''" aria-hidden="true" />
         </button>
       </div>
+
+      <button
+        v-else
+        type="button"
+        data-testid="ledger-refresh-btn"
+        :disabled="ledgerLoading"
+        aria-label="刷新配额流水"
+        class="inline-flex h-7.5 w-7.5 items-center justify-center rounded-lg border transition hover:opacity-85 disabled:opacity-50 wa-surface"
+        style="border-color: var(--wa-border); color: var(--wa-text-secondary)"
+        @click="loadLedger(ledgerPage)"
+      >
+        <RefreshCw class="h-3.5 w-3.5" :class="ledgerLoading ? 'animate-spin' : ''" aria-hidden="true" />
+      </button>
     </div>
+
+    <!-- Quota Ledger View -->
+    <template v-if="viewMode === 'ledger'">
+      <div
+        v-if="ledgerError"
+        role="alert"
+        class="flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-300"
+      >
+        <AlertCircle class="h-4 w-4 shrink-0" aria-hidden="true" />
+        <span>{{ ledgerError }}</span>
+      </div>
+
+      <div
+        v-if="ledgerLoading && !ledgerLoadedOnce"
+        class="flex items-center justify-center gap-2 py-10 text-xs"
+        style="color: var(--wa-text-muted)"
+      >
+        <Loader2 class="h-4 w-4 animate-spin" aria-hidden="true" />
+        <span>正在加载配额变动流水…</span>
+      </div>
+
+      <div
+        v-else-if="ledgerItems.length === 0"
+        data-testid="usage-ledger-empty"
+        class="flex flex-col items-center justify-center rounded-xl border border-dashed px-4 py-10 text-center"
+        style="border-color: var(--wa-border); color: var(--wa-text-muted)"
+      >
+        <ReceiptText class="mb-2 h-7 w-7 opacity-40" aria-hidden="true" />
+        <p class="text-xs font-medium" style="color: var(--wa-text-secondary)">暂无配额变动记录</p>
+      </div>
+
+      <template v-else>
+        <div
+          data-testid="usage-ledger-table"
+          class="overflow-hidden rounded-xl border wa-surface"
+          style="border-color: var(--wa-border)"
+        >
+          <table class="w-full border-collapse text-left text-[11.5px]">
+            <thead>
+              <tr class="border-b text-[11px]" style="border-color: var(--wa-border); color: var(--wa-text-muted)">
+                <th class="px-3 py-2 font-medium">动作</th>
+                <th class="px-2 py-2 text-right font-medium">数额</th>
+                <th class="px-2 py-2 text-right font-medium">变动后可用</th>
+                <th class="px-2 py-2 font-medium">备注</th>
+                <th class="px-3 py-2 text-right font-medium">时间</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="item in ledgerItems"
+                :key="item.id"
+                class="border-b last:border-b-0"
+                style="border-color: var(--wa-border)"
+              >
+                <td class="px-3 py-2 font-medium" style="color: var(--wa-text-primary)">
+                  {{ formatActionLabel(item.actionType) }}
+                </td>
+                <td class="px-2 py-2 text-right font-mono" style="color: var(--wa-text-primary)">
+                  {{ formatExactTokens(item.amount) }}
+                </td>
+                <td class="px-2 py-2 text-right font-mono" style="color: var(--wa-text-secondary)">
+                  {{ formatCompactTokens(item.availableAfter) }}
+                </td>
+                <td class="max-w-[180px] truncate px-2 py-2" style="color: var(--wa-text-muted)">
+                  {{ item.remark || item.bizNo }}
+                </td>
+                <td class="px-3 py-2 text-right whitespace-nowrap" style="color: var(--wa-text-muted)">
+                  {{ formatLedgerTime(item.createdAt) }}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div v-if="ledgerTotalPages > 1" class="flex items-center justify-between text-xs" style="color: var(--wa-text-muted)">
+          <span>共 {{ ledgerTotal }} 条记录</span>
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              :disabled="ledgerPage <= 1 || ledgerLoading"
+              class="rounded-lg border px-2.5 py-1 disabled:opacity-40 wa-surface"
+              style="border-color: var(--wa-border)"
+              @click="loadLedger(ledgerPage - 1)"
+            >
+              上一页
+            </button>
+            <span>{{ ledgerPage }} / {{ ledgerTotalPages }}</span>
+            <button
+              type="button"
+              :disabled="ledgerPage >= ledgerTotalPages || ledgerLoading"
+              class="rounded-lg border px-2.5 py-1 disabled:opacity-40 wa-surface"
+              style="border-color: var(--wa-border)"
+              @click="loadLedger(ledgerPage + 1)"
+            >
+              下一页
+            </button>
+          </div>
+        </div>
+      </template>
+    </template>
+
+    <!-- Daily Trend View -->
+    <template v-else>
 
     <!-- Error Banner -->
     <div
@@ -399,6 +612,7 @@ function buildDayTooltip(point: DailyUsagePoint): string {
           </table>
         </div>
       </template>
+    </template>
     </template>
   </div>
 </template>

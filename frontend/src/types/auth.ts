@@ -14,6 +14,7 @@ export interface User {
   phoneVerified?: boolean;
   nickname: string;
   avatarUrl?: string | null;
+  defaultModelRef?: string | null;
   hasPassword: boolean;
   roles: string[];
   oauthBindings: OAuthBinding[];

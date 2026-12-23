@@ -20,6 +20,7 @@ import { parseSiteIdFromUrl, parseVersionFromUrl } from '@/utils/blocks';
 import { useAuthStore } from './auth';
 import { useConversationStore } from './conversation';
 import { useFileArtifactStore } from './fileArtifact';
+import { PLATFORM_MODEL_REF, useModelStore } from './model';
 import { usePptStore } from './ppt';
 import { useSiteStore } from './site';
 
@@ -42,6 +43,7 @@ export const useTurnStore = defineStore('turn', () => {
   const streamingBlocks = ref<MessageBlock[]>([]);
   const streamingUsage = ref<UsagePayload | null>(null);
   const errorMessage = ref<string | null>(null);
+  const errorStatus = ref<number | null>(null);
 
   const THINKING_STORAGE_KEY = 'wa:enable-thinking';
   const WEB_SEARCH_STORAGE_KEY = 'wa:enable-web-search';
@@ -181,6 +183,7 @@ export const useTurnStore = defineStore('turn', () => {
     streamingBlocks.value = [];
     streamingUsage.value = null;
     errorMessage.value = null;
+    errorStatus.value = null;
   }
 
   function finalizePartialMessage(
@@ -406,6 +409,7 @@ export const useTurnStore = defineStore('turn', () => {
         liveStatus.value = null;
         streamingBlocks.value = [];
         streamingUsage.value = null;
+        void useModelStore().loadQuota(true);
         break;
       }
     }
@@ -438,17 +442,22 @@ export const useTurnStore = defineStore('turn', () => {
     const capturedEpoch = streamEpoch;
     turnStatus.value = 'SUBMITTING';
     errorMessage.value = null;
+    errorStatus.value = null;
     streamingBlocks.value = [];
     streamingUsage.value = null;
     liveStatus.value = null;
     lastSeq.value = 0;
 
     try {
+      const selectedModelRef = useModelStore().selectedModelRef;
       const res = await turnApi.startTurn(conversationId, content, {
         attachmentIds,
         selections,
         enableThinking: reqThinking,
         enableWebSearch: reqWebSearch,
+        ...(selectedModelRef && selectedModelRef !== PLATFORM_MODEL_REF
+          ? { modelRef: selectedModelRef }
+          : {}),
       });
       if (streamEpoch !== capturedEpoch) return false;
       const userBlocks: MessageBlock[] = [];
@@ -487,6 +496,7 @@ export const useTurnStore = defineStore('turn', () => {
     } catch (err) {
       if (streamEpoch !== capturedEpoch) return false;
       turnStatus.value = 'ERROR';
+      errorStatus.value = err instanceof ApiError ? err.status : null;
       if (err instanceof ApiError && err.status === 409) {
         errorMessage.value =
           err.message || '当前会话已有正在运行的任务，请等待完成或先停止当前任务。';
@@ -509,6 +519,7 @@ export const useTurnStore = defineStore('turn', () => {
     const capturedEpoch = streamEpoch;
     turnStatus.value = 'SUBMITTING';
     errorMessage.value = null;
+    errorStatus.value = null;
     streamingBlocks.value = [];
     streamingUsage.value = null;
     liveStatus.value = null;
@@ -525,9 +536,13 @@ export const useTurnStore = defineStore('turn', () => {
         .filter((b) => b.type === 'attachment' || b.type === 'selection')
         .map((b) => ({ ...b }));
 
+      const selectedModelRef = useModelStore().selectedModelRef;
       const res = await turnApi.editLastTurn(conversationId, content, serverMessageId, {
         enableThinking: enableThinking.value,
         enableWebSearch: enableWebSearch.value,
+        ...(selectedModelRef && selectedModelRef !== PLATFORM_MODEL_REF
+          ? { modelRef: selectedModelRef }
+          : {}),
       });
       if (streamEpoch !== capturedEpoch) return false;
 
@@ -564,6 +579,7 @@ export const useTurnStore = defineStore('turn', () => {
     } catch (err) {
       if (streamEpoch !== capturedEpoch) return false;
       turnStatus.value = 'ERROR';
+      errorStatus.value = err instanceof ApiError ? err.status : null;
       if (err instanceof ApiError && err.status === 409) {
         errorMessage.value =
           err.message || '当前会话已有正在运行的任务，请等待完成或先停止当前任务。';
@@ -655,6 +671,7 @@ export const useTurnStore = defineStore('turn', () => {
     streamingBlocks,
     streamingUsage,
     errorMessage,
+    errorStatus,
     enableThinking,
     enableWebSearch,
     setEnableThinking,

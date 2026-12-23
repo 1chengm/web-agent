@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   BarChart3,
   Bot,
@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Copy,
+  Cpu,
   Eye,
   EyeOff,
   KeyRound,
@@ -18,20 +19,27 @@ import {
   Mail,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   Trash2,
   Unlink,
   UserRound,
+  Users,
   X,
 } from 'lucide-vue-next';
 import * as channelApi from '@/api/channel';
 import * as userApi from '@/api/user';
 import type { DailyMemoryItem } from '@/api/user';
 import { ApiError } from '@/api/client';
+import AccountQuotaCard from '@/components/AccountQuotaCard.vue';
 import GitHubIcon from '@/components/GitHubIcon.vue';
+import ModelProviderPanel from '@/components/ModelProviderPanel.vue';
 import QqIcon from '@/components/QqIcon.vue';
+import SkillManagerPanel from '@/components/SkillManagerPanel.vue';
+import UserManagementPanel from '@/components/UserManagementPanel.vue';
 import UserUsagePanel from '@/components/UserUsagePanel.vue';
 import { useEmailCountdown } from '@/composables/useEmailCountdown';
 import { useAuthStore } from '@/stores/auth';
+import { useModelStore } from '@/stores/model';
 import type { ChannelBindCodeResponse, ChannelBindingItem } from '@/types/channel';
 import {
   getUserDisplayName,
@@ -42,7 +50,14 @@ import {
 } from '@/utils/auth';
 import { buildCopyAnnouncement, copyTextToClipboard } from '@/utils/clipboard';
 
-export type ProfileTab = 'profile' | 'security' | 'memory' | 'usage';
+export type ProfileTab =
+  | 'profile'
+  | 'security'
+  | 'models'
+  | 'memory'
+  | 'usage'
+  | 'skills'
+  | 'users';
 
 const props = withDefaults(
   defineProps<{
@@ -62,8 +77,43 @@ const emit = defineEmits<{
 }>();
 
 const authStore = useAuthStore();
+const modelStore = useModelStore();
 
 const activeTab = ref<ProfileTab>('profile');
+const usageInitialView = ref<'daily' | 'ledger'>('daily');
+
+const isAdmin = computed(() =>
+  (authStore.user?.roles ?? []).some((r) => r.toUpperCase() === 'ADMIN'),
+);
+
+const TAB_META: Record<ProfileTab, { title: string; subtitle: string }> = {
+  profile: { title: '账号与配额', subtitle: '管理个人资料、平台 Token 配额余额与账号登录态' },
+  security: { title: '账号安全', subtitle: '绑定/换绑邮箱、设置密码、管理第三方 OAuth 与 IM 机器人' },
+  models: { title: '模型供应商', subtitle: '接入自有 OpenAI / Anthropic 兼容 API，切换模型并免扣平台配额' },
+  memory: { title: '长期记忆', subtitle: '管理跨对话、Task 与 PPT 模式共享的个人核心记忆' },
+  usage: { title: '用量统计', subtitle: '查看每日 Token 消耗趋势与配额变动流水账本' },
+  skills: { title: '技能仓库', subtitle: '统一管理平台 Agent Skills、安全扫描与 Git 一键导入' },
+  users: { title: '用户管理', subtitle: '检索平台用户、分配配额等级、手动调额与控制账号启停' },
+};
+
+const currentMeta = computed(() => TAB_META[activeTab.value] ?? TAB_META.profile);
+
+function handleOpenLedgerFromQuota(): void {
+  usageInitialView.value = 'ledger';
+  activeTab.value = 'usage';
+}
+
+function handleKeydown(event: KeyboardEvent): void {
+  if (props.open && event.key === 'Escape') {
+    emit('close');
+  }
+}
+
+onMounted(() => {
+  if (typeof window !== 'undefined') {
+    window.addEventListener('keydown', handleKeydown);
+  }
+});
 
 // Tab 1: Basic Profile state
 const nickname = ref('');
@@ -202,6 +252,9 @@ function clearBindCodeCopyState(): void {
 
 onBeforeUnmount(() => {
   clearBindCodeCopyState();
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('keydown', handleKeydown);
+  }
 });
 
 watch(
@@ -215,8 +268,15 @@ watch(
       memorySuccess.value = null;
       clearConfirmOpen.value = false;
       memoryLoaded.value = false;
+      usageInitialView.value = 'daily';
       resetSecurityState();
-      activeTab.value = props.initialTab ?? 'profile';
+      const targetTab = props.initialTab ?? 'profile';
+      if ((targetTab === 'skills' || targetTab === 'users') && !isAdmin.value) {
+        activeTab.value = 'profile';
+      } else {
+        activeTab.value = targetTab;
+      }
+      void modelStore.loadQuota(true);
     } else {
       emailCountdown.stop();
       bindCodeCountdown.stop();
@@ -601,101 +661,192 @@ function formatUpdatedAt(iso?: string | null): string {
       <div class="absolute inset-0 bg-slate-950/45 backdrop-blur-[2px]" aria-hidden="true" @click="emit('close')" />
 
       <div
-        class="relative flex max-h-[86vh] w-full flex-col overflow-hidden rounded-2xl border shadow-2xl transition-[max-width] duration-150 wa-surface"
-        :class="activeTab === 'profile' ? 'max-w-md' : 'max-w-xl'"
-        style="border-color: var(--wa-border)"
+        data-testid="settings-modal-shell"
+        class="relative flex h-[min(90vh,42rem)] w-[min(95vw,56rem)] flex-col overflow-hidden rounded-2xl border shadow-2xl md:flex-row wa-surface"
+        style="border-color: var(--wa-border); overscroll-behavior: contain"
       >
-        <header class="flex shrink-0 items-center justify-between border-b px-5 py-3.5" style="border-color: var(--wa-border)">
-          <div class="flex items-center gap-3">
-            <h2 id="profile-dialog-title" class="visually-hidden">个人主页、账号安全、长期记忆与用量统计</h2>
-            <div role="tablist" aria-label="个人主页标签页" class="inline-flex flex-wrap items-center gap-1 rounded-xl p-0.5 wa-subtle">
-              <button
-                type="button"
-                role="tab"
-                data-testid="profile-tab-basic"
-                :aria-selected="activeTab === 'profile'"
-                class="inline-flex min-h-7.5 items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition"
-                :class="activeTab === 'profile' ? 'shadow-2xs wa-surface' : 'hover:opacity-80'"
-                :style="
-                  activeTab === 'profile'
-                    ? 'color: var(--wa-text-primary)'
-                    : 'color: var(--wa-text-secondary)'
-                "
-                @click="activeTab = 'profile'"
-              >
-                <UserRound class="h-3.5 w-3.5" aria-hidden="true" />
-                <span>个人主页</span>
-              </button>
-
-              <button
-                type="button"
-                role="tab"
-                data-testid="profile-tab-security"
-                :aria-selected="activeTab === 'security'"
-                class="inline-flex min-h-7.5 items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition"
-                :class="activeTab === 'security' ? 'shadow-2xs wa-surface' : 'hover:opacity-80'"
-                :style="
-                  activeTab === 'security'
-                    ? 'color: var(--wa-text-primary)'
-                    : 'color: var(--wa-text-secondary)'
-                "
-                @click="activeTab = 'security'"
-              >
-                <ShieldCheck class="h-3.5 w-3.5" aria-hidden="true" />
-                <span>账号安全</span>
-              </button>
-
-              <button
-                type="button"
-                role="tab"
-                data-testid="profile-tab-memory"
-                :aria-selected="activeTab === 'memory'"
-                class="inline-flex min-h-7.5 items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition"
-                :class="activeTab === 'memory' ? 'shadow-2xs wa-surface' : 'hover:opacity-80'"
-                :style="
-                  activeTab === 'memory'
-                    ? 'color: var(--wa-text-primary)'
-                    : 'color: var(--wa-text-secondary)'
-                "
-                @click="activeTab = 'memory'"
-              >
-                <Brain class="h-3.5 w-3.5" aria-hidden="true" />
-                <span>长期记忆</span>
-              </button>
-
-              <button
-                type="button"
-                role="tab"
-                data-testid="profile-tab-usage"
-                :aria-selected="activeTab === 'usage'"
-                class="inline-flex min-h-7.5 items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition"
-                :class="activeTab === 'usage' ? 'shadow-2xs wa-surface' : 'hover:opacity-80'"
-                :style="
-                  activeTab === 'usage'
-                    ? 'color: var(--wa-text-primary)'
-                    : 'color: var(--wa-text-secondary)'
-                "
-                @click="activeTab = 'usage'"
-              >
-                <BarChart3 class="h-3.5 w-3.5" aria-hidden="true" />
-                <span>用量统计</span>
-              </button>
-            </div>
+        <!-- Left Grouped Settings Navigation (Fixed Sidebar on Desktop, Scrollable Strip on Mobile) -->
+        <aside
+          class="flex shrink-0 flex-col border-b md:w-52 md:border-r md:border-b-0 wa-sidebar-bg"
+          style="border-color: var(--wa-border)"
+        >
+          <div class="flex items-center justify-between px-4 py-3.5 md:px-4 md:pt-4 md:pb-2.5">
+            <h2
+              id="profile-dialog-title"
+              class="text-[15px] font-semibold tracking-tight"
+              style="color: var(--wa-text-primary)"
+            >
+              设置
+            </h2>
+            <button
+              type="button"
+              aria-label="关闭设置"
+              class="inline-flex min-h-8 min-w-8 items-center justify-center rounded-lg p-1.5 transition hover:opacity-80 md:hidden"
+              style="color: var(--wa-text-muted)"
+              @click="emit('close')"
+            >
+              <X class="h-4 w-4" aria-hidden="true" />
+            </button>
           </div>
 
-          <button
-            type="button"
-            aria-label="关闭个人主页"
-            class="inline-flex min-h-8 min-w-8 items-center justify-center rounded-lg p-1.5 transition hover:opacity-80"
-            style="color: var(--wa-text-muted)"
-            @click="emit('close')"
+          <nav
+            role="tablist"
+            aria-label="设置导航"
+            class="flex gap-1 overflow-x-auto px-3 pb-2.5 md:flex-1 md:flex-col md:overflow-x-visible md:overflow-y-auto md:px-2.5 md:pb-4"
           >
-            <X class="h-4 w-4" aria-hidden="true" />
-          </button>
-        </header>
+            <!-- Group 1: Account -->
+            <p
+              class="hidden px-2.5 pt-1 pb-1 text-[10.5px] font-semibold uppercase tracking-wider md:block"
+              style="color: var(--wa-text-muted)"
+            >
+              账号
+            </p>
+            <button
+              type="button"
+              role="tab"
+              data-testid="profile-tab-basic"
+              :aria-selected="activeTab === 'profile'"
+              class="inline-flex min-h-8.5 shrink-0 items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium transition"
+              :class="activeTab === 'profile' ? 'shadow-2xs wa-surface' : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'"
+              :style="activeTab === 'profile' ? 'color: var(--wa-text-primary)' : 'color: var(--wa-text-secondary)'"
+              @click="activeTab = 'profile'"
+            >
+              <UserRound class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>账号与配额</span>
+            </button>
 
-        <!-- Tab 1: Basic Profile (Click Avatar to Upload, Nickname Edit, Logout) -->
-        <div v-if="activeTab === 'profile'" class="space-y-5 overflow-y-auto px-5 py-5">
+            <button
+              type="button"
+              role="tab"
+              data-testid="profile-tab-security"
+              :aria-selected="activeTab === 'security'"
+              class="inline-flex min-h-8.5 shrink-0 items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium transition"
+              :class="activeTab === 'security' ? 'shadow-2xs wa-surface' : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'"
+              :style="activeTab === 'security' ? 'color: var(--wa-text-primary)' : 'color: var(--wa-text-secondary)'"
+              @click="activeTab = 'security'"
+            >
+              <ShieldCheck class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>账号安全</span>
+            </button>
+
+            <!-- Group 2: Agent & Models -->
+            <p
+              class="hidden px-2.5 pt-3 pb-1 text-[10.5px] font-semibold uppercase tracking-wider md:block"
+              style="color: var(--wa-text-muted)"
+            >
+              智能体与模型
+            </p>
+            <button
+              type="button"
+              role="tab"
+              data-testid="profile-tab-models"
+              :aria-selected="activeTab === 'models'"
+              class="inline-flex min-h-8.5 shrink-0 items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium transition"
+              :class="activeTab === 'models' ? 'shadow-2xs wa-surface' : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'"
+              :style="activeTab === 'models' ? 'color: var(--wa-text-primary)' : 'color: var(--wa-text-secondary)'"
+              @click="activeTab = 'models'"
+            >
+              <Cpu class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>模型供应商</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              data-testid="profile-tab-memory"
+              :aria-selected="activeTab === 'memory'"
+              class="inline-flex min-h-8.5 shrink-0 items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium transition"
+              :class="activeTab === 'memory' ? 'shadow-2xs wa-surface' : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'"
+              :style="activeTab === 'memory' ? 'color: var(--wa-text-primary)' : 'color: var(--wa-text-secondary)'"
+              @click="activeTab = 'memory'"
+            >
+              <Brain class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>长期记忆</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              data-testid="profile-tab-usage"
+              :aria-selected="activeTab === 'usage'"
+              class="inline-flex min-h-8.5 shrink-0 items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium transition"
+              :class="activeTab === 'usage' ? 'shadow-2xs wa-surface' : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'"
+              :style="activeTab === 'usage' ? 'color: var(--wa-text-primary)' : 'color: var(--wa-text-secondary)'"
+              @click="
+                usageInitialView = 'daily';
+                activeTab = 'usage';
+              "
+            >
+              <BarChart3 class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>用量统计</span>
+            </button>
+
+            <!-- Group 3: Platform Management (Admin Role Guarded) -->
+            <template v-if="isAdmin">
+              <p
+                class="hidden px-2.5 pt-3 pb-1 text-[10.5px] font-semibold uppercase tracking-wider md:block"
+                style="color: var(--wa-text-muted)"
+              >
+                平台管理
+              </p>
+              <button
+                type="button"
+                role="tab"
+                data-testid="profile-tab-skills"
+                :aria-selected="activeTab === 'skills'"
+                class="inline-flex min-h-8.5 shrink-0 items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium transition"
+                :class="activeTab === 'skills' ? 'shadow-2xs wa-surface' : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'"
+                :style="activeTab === 'skills' ? 'color: var(--wa-text-primary)' : 'color: var(--wa-text-secondary)'"
+                @click="activeTab = 'skills'"
+              >
+                <Sparkles class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>技能仓库</span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                data-testid="profile-tab-users"
+                :aria-selected="activeTab === 'users'"
+                class="inline-flex min-h-8.5 shrink-0 items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium transition"
+                :class="activeTab === 'users' ? 'shadow-2xs wa-surface' : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'"
+                :style="activeTab === 'users' ? 'color: var(--wa-text-primary)' : 'color: var(--wa-text-secondary)'"
+                @click="activeTab = 'users'"
+              >
+                <Users class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>用户管理</span>
+              </button>
+            </template>
+          </nav>
+        </aside>
+
+        <!-- Right Fixed-Frame Content Area -->
+        <div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          <header
+            class="flex shrink-0 items-center justify-between gap-3 border-b px-5 py-3.5"
+            style="border-color: var(--wa-border)"
+          >
+            <div class="min-w-0">
+              <h3 class="truncate text-sm font-semibold" style="color: var(--wa-text-primary)">
+                {{ currentMeta.title }}
+              </h3>
+              <p class="mt-0.5 truncate text-[11.5px]" style="color: var(--wa-text-muted)">
+                {{ currentMeta.subtitle }}
+              </p>
+            </div>
+            <button
+              type="button"
+              aria-label="关闭个人主页"
+              class="hidden min-h-8 min-w-8 shrink-0 items-center justify-center rounded-lg p-1.5 transition hover:bg-black/[0.05] dark:hover:bg-white/[0.06] md:inline-flex"
+              style="color: var(--wa-text-muted)"
+              @click="emit('close')"
+            >
+              <X class="h-4 w-4" aria-hidden="true" />
+            </button>
+          </header>
+
+        <!-- Tab 1: Basic Profile & Quota Card -->
+        <div v-if="activeTab === 'profile'" class="flex-1 space-y-5 overflow-y-auto px-5 py-5">
           <div class="flex items-center gap-4">
             <button
               type="button"
@@ -798,6 +949,15 @@ function formatUpdatedAt(iso?: string | null): string {
             {{ successMessage }}
           </p>
 
+          <!-- Account Quota Balance Card (DeepSeek Harness style) -->
+          <AccountQuotaCard
+            :quota="modelStore.quota"
+            :loading="modelStore.loadingQuota"
+            @refresh="modelStore.loadQuota(true)"
+            @open-ledger="handleOpenLedgerFromQuota"
+            @open-models="activeTab = 'models'"
+          />
+
           <!-- Account actions -->
           <div class="border-t pt-4" style="border-color: var(--wa-border)">
             <button
@@ -817,7 +977,7 @@ function formatUpdatedAt(iso?: string | null): string {
         <div
           v-else-if="activeTab === 'security'"
           data-testid="profile-security-panel"
-          class="space-y-4 overflow-y-auto px-5 py-4"
+          class="flex-1 space-y-4 overflow-y-auto px-5 py-4"
         >
           <!-- Section 1: Email Bind / Rebind -->
           <section
@@ -1398,8 +1558,13 @@ function formatUpdatedAt(iso?: string | null): string {
           </section>
         </div>
 
-        <!-- Tab 3: User-Level Long-Term Memory (MEMORY.md + Daily Archive) -->
-        <div v-else class="flex min-h-0 flex-1 flex-col space-y-4 overflow-y-auto px-5 py-4">
+        <!-- Tab 3: Custom Model Providers (BYOK) -->
+        <div v-else-if="activeTab === 'models'" class="flex-1 overflow-y-auto px-5 py-4">
+          <ModelProviderPanel :active="open && activeTab === 'models'" />
+        </div>
+
+        <!-- Tab 4: User-Level Long-Term Memory (MEMORY.md + Daily Archive) -->
+        <div v-else-if="activeTab === 'memory'" class="flex min-h-0 flex-1 flex-col space-y-4 overflow-y-auto px-5 py-4">
           <div class="space-y-1">
             <div class="flex items-center justify-between gap-2">
               <p class="text-xs font-semibold" style="color: var(--wa-text-primary)">
@@ -1566,11 +1731,25 @@ function formatUpdatedAt(iso?: string | null): string {
           </template>
         </div>
 
-        <!-- Tab 4: Daily Usage Statistics (Pure Token Ledger) -->
-        <UserUsagePanel
-          v-if="activeTab === 'usage'"
-          :active="open && activeTab === 'usage'"
+        <!-- Tab 5: Daily Usage Statistics & Quota Ledger -->
+        <div v-else-if="activeTab === 'usage'" class="flex-1 overflow-y-auto px-5 py-4">
+          <UserUsagePanel
+            :active="open && activeTab === 'usage'"
+            :initial-view="usageInitialView"
+          />
+        </div>
+
+        <!-- Tab 6: Unified Skill Repository Panel (Admin Only) -->
+        <SkillManagerPanel
+          v-else-if="activeTab === 'skills' && isAdmin"
+          :active="open && activeTab === 'skills'"
         />
+
+        <!-- Tab 7: Generic User Management Panel (Admin Only) -->
+        <div v-else-if="activeTab === 'users' && isAdmin" class="flex-1 overflow-y-auto px-5 py-4">
+          <UserManagementPanel :active="open && activeTab === 'users'" />
+        </div>
+        </div>
       </div>
     </div>
   </Teleport>
