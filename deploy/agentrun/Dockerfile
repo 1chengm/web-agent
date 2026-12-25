@@ -36,7 +36,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       matplotlib seaborn pypdf "pymupdf<2" reportlab markdown python-pptx beautifulsoup4 lxml \
  # 暴露内置 Chrome 至 PATH，便于脚本与工具直接探测
  && ([ -x /usr/local/chrome/chrome ] && ln -sf /usr/local/chrome/chrome /usr/local/bin/chromium || true) \
- # 全局安装 agent-browser 至 /usr/local/bin，使 root 与 user 均直接可用（复用常驻 Chrome CDP 9222）
- && npm_config_prefix=/usr/local npm install -g agent-browser \
+ # 全局安装 agent-browser 与 esbuild（供 PTC run_code 毫秒级剥离 TypeScript）至 /usr/local/bin
+ && npm_config_prefix=/usr/local npm install -g agent-browser esbuild \
  && npm cache clean --force \
+ && mkdir -p /usr/local/lib/epsilon-ptc \
  && agent-browser --version
+
+COPY html2pdf.mjs /usr/local/lib/epsilon-ptc/html2pdf.mjs
+COPY ptc-runner.mjs /usr/local/lib/epsilon-ptc/runner.mjs
+RUN chmod 0755 /usr/local/lib/epsilon-ptc/html2pdf.mjs /usr/local/lib/epsilon-ptc/runner.mjs \
+ && ln -sf /usr/local/lib/epsilon-ptc/html2pdf.mjs /usr/local/bin/html2pdf

@@ -556,6 +556,23 @@ export function describeToolCall(block: ToolCallBlock): ToolDisplayInfo {
     };
   }
 
+  if (lower === 'run_code') {
+    const code = readStringArg(args, ['code']);
+    const firstLine = code
+      ? code
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .find((l) => l.length > 0 && !l.startsWith('//'))
+      : '';
+    return {
+      label: '运行编排脚本',
+      target: firstLine ? truncateText(firstLine, 56) : undefined,
+      files: [],
+      icon: 'terminal',
+      isSubAgentActivator: false,
+    };
+  }
+
   if (
     lower === 'execute' ||
     lower === 'execute_shell_command' ||

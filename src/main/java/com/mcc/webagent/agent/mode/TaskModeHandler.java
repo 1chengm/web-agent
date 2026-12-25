@@ -3,11 +3,13 @@ package com.mcc.webagent.agent.mode;
 import com.mcc.webagent.agent.context.TurnExecutionContext;
 import com.mcc.webagent.agent.context.TurnExecutionHandle;
 import com.mcc.webagent.agent.middleware.SandboxUploadStagingMiddleware;
+import com.mcc.webagent.agent.middleware.TaskBudgetGuardMiddleware;
 import com.mcc.webagent.agent.middleware.TaskCircuitBreakerMiddleware;
 import com.mcc.webagent.agent.sandbox.SandboxSlotQuota;
 import com.mcc.webagent.agent.tool.BatchWriteFilesTool;
 import com.mcc.webagent.agent.tool.InitWebAppTool;
 import com.mcc.webagent.agent.tool.PublishWorkspaceFilesTool;
+import com.mcc.webagent.agent.tool.RunCodeTool;
 import com.mcc.webagent.agent.tool.StageWebPreviewTool;
 import com.mcc.webagent.agent.tool.WebFetchAgentTool;
 import com.mcc.webagent.common.constant.AgentPromptConstant;
@@ -46,8 +48,11 @@ public class TaskModeHandler implements AgentModeHandler {
     static final String PROFILE_GROUP = "group";
     static final String DENIED_NATIVE_TOOL = "write_file";
 
-    private static final int EVICTION_MAX_RESULT_CHARS = 12_000;
-    private static final int EVICTION_PREVIEW_CHARS = 4_000;
+    /**
+     * 单条工具输出溢写落盘阈值（1M 上下文基准，2× 覆盖 {@code web_fetch} 24K 上限且防 100KB+ 日志污染上下文）。
+     */
+    static final int EVICTION_MAX_RESULT_CHARS = 50_000;
+    static final int EVICTION_PREVIEW_CHARS = 8_000;
 
     private final WebAgentProperties properties;
     private final HarnessAgentExecutor harnessAgentExecutor;
@@ -63,6 +68,7 @@ public class TaskModeHandler implements AgentModeHandler {
     private final StageWebPreviewTool stageWebPreviewTool;
     private final PublishWorkspaceFilesTool publishWorkspaceFilesTool;
     private final WebFetchAgentTool webFetchAgentTool;
+    private final RunCodeTool runCodeTool;
 
     @Override
     public AgentModeEnum mode() {
@@ -153,6 +159,7 @@ public class TaskModeHandler implements AgentModeHandler {
                         .previewChars(EVICTION_PREVIEW_CHARS)
                         .build())
                 .middleware(new TaskCircuitBreakerMiddleware(EventSourceEnum.MAIN))
+                .middleware(new TaskBudgetGuardMiddleware(properties.getSandbox().getMaxIters()))
                 .middleware(uploadStagingMiddleware);
         if (enableLongTermMemory) {
             harnessAgentExecutor.applyMemoryRoutes(builder, agentId());
@@ -161,6 +168,9 @@ public class TaskModeHandler implements AgentModeHandler {
 
     private Toolkit createToolkit() {
         Toolkit toolkit = new Toolkit();
+        if (runCodeTool != null) {
+            toolkit.registerAgentTool(runCodeTool);
+        }
         if (batchWriteFilesTool != null) {
             toolkit.registerAgentTool(batchWriteFilesTool);
         }

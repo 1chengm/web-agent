@@ -7,6 +7,7 @@ import com.mcc.webagent.agent.middleware.SandboxUploadStagingMiddleware;
 import com.mcc.webagent.agent.model.ModelFactory;
 import com.mcc.webagent.agent.sandbox.SandboxSlotQuota;
 import com.mcc.webagent.agent.tool.BatchWriteFilesTool;
+import com.mcc.webagent.agent.tool.RunCodeTool;
 import com.mcc.webagent.agent.tool.WebFetchAgentTool;
 import com.mcc.webagent.common.constant.AgentPromptConstant;
 import com.mcc.webagent.common.enums.AgentModeEnum;
@@ -59,7 +60,7 @@ class TaskModeHandlerScratchTest {
                 mock(SandboxUploadStagingMiddleware.class),
                 mock(VisualSelectionService.class),
                 mock(ArtifactManager.class),
-                null, null, null, null, null);
+                null, null, null, null, null, null);
 
         TurnExecutionContext webCtx = TurnExecutionContext.builder()
                 .userId(10L).conversationId(20L).turnId(104L).sessionId("task-20")
@@ -105,14 +106,19 @@ class TaskModeHandlerScratchTest {
                 new SandboxUploadStagingMiddleware(mock(ArtifactManager.class)),
                 mock(VisualSelectionService.class),
                 mock(ArtifactManager.class),
-                new BatchWriteFilesTool(), null, null, null, webFetchTool);
+                new BatchWriteFilesTool(), null, null, null, webFetchTool, new RunCodeTool());
 
         HarnessRunSpec dmSpec = handler.buildRunSpec(false, "hello");
         HarnessRunSpec groupSpec = handler.buildRunSpec(true, "hello");
 
+        assertThat(TaskModeHandler.EVICTION_MAX_RESULT_CHARS).isEqualTo(50_000);
+        assertThat(TaskModeHandler.EVICTION_PREVIEW_CHARS).isEqualTo(8_000);
         assertThat(dmSpec.systemPrompt())
                 .contains("load_skill_through_path")
                 .contains("write_files")
+                .contains("run_code")
+                .contains("declare const tools")
+                .contains("tools.html2pdf")
                 .contains("scratch/")
                 .contains("output/")
                 .contains("Promise.all")

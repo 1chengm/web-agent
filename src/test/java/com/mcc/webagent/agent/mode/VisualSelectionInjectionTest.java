@@ -218,7 +218,7 @@ class VisualSelectionInjectionTest {
         String webCtx = selectionContextManager.buildWebElementsContext(1L, 15L, List.of(webSel));
         TaskModeHandler realTaskHandler = new TaskModeHandler(
                 new WebAgentProperties(), null, null, null, null, null, selectionContextManager, null,
-                null, null, null, null, null);
+                null, null, null, null, null, null);
         TurnExecutionContext webTurnCtx = TurnExecutionContext.builder()
                 .userId(1L).conversationId(20L).turnId(101L).sessionId("chat-20")
                 .mode(AgentModeEnum.TASK).siteId(15L)

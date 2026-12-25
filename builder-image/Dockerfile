@@ -15,11 +15,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       openpyxl python-docx python-pptx pypdf "pymupdf<2" reportlab markdown \
       requests beautifulsoup4 lxml \
  && fc-cache -fv \
- && npm install -g pnpm@9 agent-browser \
+ && npm install -g pnpm@9 agent-browser esbuild \
  && npm cache clean --force \
  && useradd -m -s /bin/bash agent \
- && mkdir -p /workspace /opt/vue-starter /opt/pnpm-store \
+ && mkdir -p /workspace /opt/vue-starter /opt/pnpm-store /usr/local/lib/epsilon-ptc \
  && chown -R agent:agent /workspace /opt/vue-starter /opt/pnpm-store /opt/venv
+
+COPY scripts/html2pdf.mjs /usr/local/lib/epsilon-ptc/html2pdf.mjs
+COPY scripts/ptc-runner.mjs /usr/local/lib/epsilon-ptc/runner.mjs
+RUN chmod 0755 /usr/local/lib/epsilon-ptc/html2pdf.mjs /usr/local/lib/epsilon-ptc/runner.mjs \
+ && ln -sf /usr/local/lib/epsilon-ptc/html2pdf.mjs /usr/local/bin/html2pdf
 
 # Global env so USER agent inherits registry, shared offline store, Python venv, and headless Chromium for agent-browser
 ENV PATH="/opt/venv/bin:${PATH}"

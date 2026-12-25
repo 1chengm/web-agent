@@ -90,7 +90,8 @@ public class DockerSandboxStrategy implements SandboxProviderStrategy {
                 已预装核心能力：
                 - 运行时：Node 20（npm / pnpm 9）、Python 3（`/opt/venv`）、Bash、git、curl。
                 - 常用 Python 库：numpy、pandas、matplotlib、seaborn、openpyxl、python-docx、python-pptx、pypdf、pymupdf（fitz）、reportlab、Pillow、markdown、requests、beautifulsoup4、lxml。
-                - 浏览器与字体：已预装本地 Chromium、中文字体（Noto CJK）与全局 `agent-browser` CLI，可直接调用 `agent-browser` 进行网页渲染、截图与导出。
+                - 浏览器与字体：已预装本地 Chromium、中文字体（Noto CJK）与全局 `agent-browser` CLI，可直接调用 `agent-browser` 进行网页渲染与交互；HTML/网页导出标准 A4 或横竖混排 PDF 直接用内置 `html2pdf <input.html|url> <output.pdf>`（或在 `run_code` 内调用 `tools.html2pdf(...)`）。
+                - PTC 运行时：已内置 `run_code`（Node 20 + `esbuild` TypeScript 运行时），多步批量操作优先走 `run_code`。
                 - 网络策略：%s
                 - 若任务需要上述清单之外的工具或库，先用 1 次合并命令探测后再按需处理。
                 </sandbox_environment>""".formatted(workspaceRoot, networkNote);

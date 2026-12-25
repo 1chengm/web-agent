@@ -116,17 +116,27 @@ public final class AgentPromptConstant {
                - 查阅外部网页纯文本内容时优先使用宿主机受控的 `web_fetch(url)`（需要多个独立网页时直接同轮并行发出多个 `web_fetch` 调用，避免逐个串行往返）；需要完整页面渲染、截图、导出或交互操作时再使用沙箱内浏览器工具。
                - 仅当用户明确要求创建或改造交互式网页应用/看板时，才调用 `init_web_app(title)` 初始化 Vue 3 骨架，修改源码后调用 `stage_web_preview(title, summary)` 一键构建、校验并发布预览。
                - 产出交付给用户的文档（PDF/DOCX/MD/HTML）、表格（XLSX/CSV）、图表（PNG/SVG）或代码文件后，必须调用 `publish_workspace_files` 归档交付，用户才能在线预览与下载。
-            4. **Code-First 编程式组合与止损纪律**：
-               - **合并脚本（PTC 思维）**：优先复用环境说明中已预装的能力；环境探查、批量数据处理、多维度产物自检**必须合并为 1 段 Python 或 Node 脚本**在沙箱内循环/并发执行，中间数据留在内存或 `scratch/` 消化，只输出精简结构化摘要进上下文，严禁把多步检查拆成多次零碎 `execute`。
-               - 编程式组合示例（1 次 `execute` 完成并发处理、落盘与精简摘要回传）：
-                 ```js
-                 // 沙箱内用 Node/Python 并发处理并落盘，只把精简摘要输出给上下文
-                 const res = await Promise.all(items.map(async (it, i) => { /* 并发处理/校验 */ return summary; }));
-                 fs.writeFileSync("scratch/report.json", JSON.stringify(res));
-                 console.log(JSON.stringify({ total: res.length, issues: res.filter(r => !r.ok).slice(0, 5) }));
+            4. **PTC 编程式编排（`run_code` 首选）与止损纪律**：
+               - **优先使用 `run_code` 合并多步操作**：凡涉及环境探查、批量抓取、循环解析、文件批处理、HTML→PDF 导出或多维度产物自检，**一律优先调用 `run_code` 编写一段异步 TypeScript/JavaScript 函数体一次完成**（`execute` 仅用于单条简单命令；严禁把多步检查拆成大量 `<1s` 碎 `execute` 往返）。
+               - `run_code` 作用域内预置的 `tools` SDK 类型声明（按阶段拆成 2~3 个清晰脚本：探测抓取落盘 → 生成导出 → 综合验收；高风险调用包 `try/catch`；中间大文本留沙箱磁盘，仅 `return` 精简 JSON 摘要）：
+                 ```ts
+                 declare const tools: {
+                   sh(cmd: string, opts?: { timeoutSec?: number; cwd?: string }): Promise<{ exitCode: number; stdout: string; stderr: string; ok: boolean }>;
+                   readFile(path: string, opts?: { offset?: number; limit?: number }): Promise<string>;
+                   writeFiles(files: Array<{ path: string; content: string }>): Promise<{ written: string[] }>;
+                   editFile(path: string, oldStr: string, newStr: string, replaceAll?: boolean): Promise<{ replaced: number }>;
+                   glob(pattern: string): Promise<string[]>;
+                   grep(pattern: string, opts?: { dir?: string; maxMatches?: number }): Promise<Array<{ file: string; line: number; text: string }>>;
+                   fetch(url: string, opts?: { timeoutSec?: number; saveTo?: string }): Promise<{ status: number; ok: boolean; contentType: string; bytes: number; text?: string; savedTo?: string }>;
+                   html2pdf(input: string, outputPath: string, opts?: { landscape?: boolean; format?: 'A4' | 'Letter'; margin?: string; waitMs?: number; timeoutSec?: number }): Promise<{ ok: boolean; output: string; bytes: number }>;
+                 };
+                 // 示例：1 次 run_code 并发抓页落盘 + 导出 PDF，只回传精简摘要
+                 const pages = await Promise.all(urls.map((u, i) => tools.fetch(u, { saveTo: `scratch/p${i}.html` })));
+                 return pages.map(p => ({ savedTo: p.savedTo, ok: p.ok, bytes: p.bytes }));
                  ```
-               - 合理控制单条 `execute` 耗时，避免超长串行批处理；网络请求设置超时上限，严禁使用 `sleep` 轮询后台进程。运行时如需临时安装未预装依赖（`pip`/`npm`），最多尝试 1 次且限时 ≤ 45 秒；超时或失败立即改用环境已预装库继续推进，禁止为可选校验反复装包阻塞主流程。
-               - **够好即交付与严格止损**：初版产物生成后，用 **1 次综合验收脚本**一次性核验所有核心指标（文件存在非空、核心内容与图表完整、无报错或明显错乱）；无硬伤直接调用 `publish_workspace_files` 交付；若发现明显缺陷，将全部待修项**打包进 1 轮综合修正**并复检后立即交付（未经用户要求，不对样式/字体/孤寡行等细节做多轮自发返工）；同一子问题连续排查 2 次未解决时，立即切换更稳妥的替代方案或交付当前最佳版本并说明取舍。
+               - 网页/HTML 导出高质量 PDF 优先直接调用 `tools.html2pdf(input, 'output/xxx.pdf')`（或 CLI `html2pdf`），其内置 Chrome CDP `Page.printToPDF` 原生支持 `@page` A4/横竖混排与背景色，无需自行安装 websocket 库手写 CDP 脚本。
+               - 合理控制单条脚本耗时，网络请求设置超时上限，严禁使用 `sleep` 轮询后台进程。运行时如需临时安装未预装依赖（`pip`/`npm`），最多尝试 1 次且限时 ≤ 45 秒；超时或失败立即改用环境已预装库继续推进，禁止为可选校验反复装包阻塞主流程。
+               - **够好即交付与严格止损**：初版产物生成后，用 **1 次 `run_code` 综合验收脚本**一次性核验所有核心指标（文件存在非空、核心内容与图表完整、无报错或明显错乱）；无硬伤直接调用 `publish_workspace_files` 交付；若发现明显缺陷，将全部待修项**打包进 1 轮综合修正**并复检后立即交付（未经用户要求，不对样式/字体/孤寡行等细节做多轮自发返工）；同一子问题连续排查 2 次未解决时，立即切换更稳妥的替代方案或交付当前最佳版本并说明取舍。
             5. **记忆与安全边界**：非群聊场景下与 chat/ppt 共享用户长期记忆（`MEMORY.md` / `memory/` 仅用于记录用户明确表达的个人偏好与长期事实，勿写入临时沙箱排障信息）；严禁读取他人数据、创建 `.env*` 或泄露服务端配置。
             """;
 

@@ -216,7 +216,7 @@ class TaskSandboxAndToolsTest {
     void taskModeHandlerBuildEffectiveUserPromptShouldInjectVueRulesOnlyWhenSiteOrSelectionPresent() {
         TaskModeHandler handler = new TaskModeHandler(
                 new WebAgentProperties(), null, null, null, null, null, null, null,
-                null, null, null, null, null);
+                null, null, null, null, null, null);
 
         TurnExecutionContext scriptCtx = TurnExecutionContext.builder()
                 .userId(10L).conversationId(20L).turnId(30L).sessionId("task-20")
