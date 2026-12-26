@@ -109,7 +109,7 @@ public final class JsonUtils {
     }
 
     /**
-     * 容错解析 JSON 为 {@link JsonNode}；空串或非法 JSON 返回 {@code null}，避免调用方重复判空与 try/catch。
+     * 容错解析 JSON 为 {@link JsonNode}；空串或非法 JSON 返回 {@code null}。
      */
     public static JsonNode readTreeOrNull(String json) {
         if (json == null || json.isBlank()) {
@@ -120,6 +120,51 @@ public final class JsonUtils {
         } catch (JsonProcessingException e) {
             return null;
         }
+    }
+
+    /**
+     * 解析流式传输中可能尚未闭合的扁平 JSON 对象，无法补全时返回 {@code null}。
+     */
+    public static JsonNode readPartialObject(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        JsonNode direct = readTreeOrNull(raw);
+        if (direct != null && direct.isObject()) {
+            return direct;
+        }
+        String trimmed = trimTrailingIncompleteEscape(raw);
+        for (String suffix : new String[]{"\"}", "}"}) {
+            JsonNode repaired = readTreeOrNull(trimmed + suffix);
+            if (repaired != null && repaired.isObject()) {
+                return repaired;
+            }
+        }
+        return null;
+    }
+
+    private static String trimTrailingIncompleteEscape(String raw) {
+        int end = raw.length();
+        int uIdx = raw.lastIndexOf("\\u");
+        if (uIdx >= 0 && end - uIdx < 6 && isEvenBackslashPrefix(raw, uIdx)) {
+            end = uIdx;
+        }
+        int slashes = 0;
+        for (int i = end - 1; i >= 0 && raw.charAt(i) == '\\'; i--) {
+            slashes++;
+        }
+        if ((slashes & 1) == 1) {
+            end--;
+        }
+        return raw.substring(0, end);
+    }
+
+    private static boolean isEvenBackslashPrefix(String s, int slashIdx) {
+        int count = 0;
+        for (int i = slashIdx - 1; i >= 0 && s.charAt(i) == '\\'; i--) {
+            count++;
+        }
+        return (count & 1) == 0;
     }
 
     public static <T> T convertValue(Object fromValue, Class<T> targetType) {

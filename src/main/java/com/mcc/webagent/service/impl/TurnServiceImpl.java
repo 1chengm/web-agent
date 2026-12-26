@@ -338,7 +338,7 @@ public class TurnServiceImpl implements TurnService {
         int startSeq = turnEventService.publish(
                 turnPO.getId(),
                 SseEventTypeEnum.TURN_START,
-                new SseFramePayloads.TurnStart(turnPO.getId(), convDTO.getId(), spec.mode().getCode()).toMap());
+                new SseFramePayloads.TurnStart(turnPO.getId(), convDTO.getId(), spec.mode().getCode()));
         turnPO.setLastSeq(startSeq);
 
         ActiveTurnRegistry.ActiveTurnState state = activeRegistry.register(convDTO.getId(), turnPO.getId());
@@ -378,7 +378,8 @@ public class TurnServiceImpl implements TurnService {
                                 turnPO, source, callId, toolName, args, status,
                                 outputChars, offloaded, exitCode, costMs, errorMsg),
                 defaultContextWindow,
-                startMs);
+                startMs,
+                null);
 
         boolean platformManaged = resolvedModel == null || resolvedModel.isPlatformManaged();
         if (platformManaged && freezeResult != null && !freezeResult.isBypassed()) {
@@ -389,9 +390,9 @@ public class TurnServiceImpl implements TurnService {
             AtomicBoolean overdraftTriggered = new AtomicBoolean(false);
             mapper.setStepGuard(() -> {
                 long billedSoFar = QuotaBillingUtils.calculateBilledTokens(
-                        mapper.telemetry().totalPromptTokens(),
-                        mapper.telemetry().cachedTokens(),
-                        mapper.telemetry().totalCompletionTokens(),
+                        mapper.getTelemetry().totalPromptTokens(),
+                        mapper.getTelemetry().cachedTokens(),
+                        mapper.getTelemetry().totalCompletionTokens(),
                         discount);
                 if (billedSoFar > maxAllowedInTurn && overdraftTriggered.compareAndSet(false, true)) {
                     log.warn("轮次步级配额止损触发，turnId={}, userId={}, billedSoFar={}, maxAllowed={}",
@@ -476,16 +477,16 @@ public class TurnServiceImpl implements TurnService {
 
         try {
             long endMs = System.currentTimeMillis();
-            mapper.telemetry().close(endMs);
+            mapper.getTelemetry().close(endMs);
             long elapsedMs = Math.max(1L, endMs - startMs);
-            Map<String, Object> usageFrame = mapper.telemetry().toUsageFrameData(elapsedMs);
+            Map<String, Object> usageFrame = mapper.getTelemetry().toUsageFrameData(elapsedMs);
             turnEventService.publish(turnPO.getId(), SseEventTypeEnum.USAGE, usageFrame);
 
             blocks = mapper.snapshotBlocks();
             Long assistantMsgId = persistenceManager.insertAssistantMessage(
-                    convDTO.getId(), turnPO.getId(), blocks, mapper.textPreview(), finishReason);
+                    convDTO.getId(), turnPO.getId(), blocks, mapper.getTextPreview(), finishReason);
 
-            String effectiveModelId = mapper.telemetry().latestModelName();
+            String effectiveModelId = mapper.getTelemetry().latestModelName();
             if (effectiveModelId == null || effectiveModelId.isBlank()) {
                 effectiveModelId = turnPO.getModelId();
             }
@@ -495,16 +496,16 @@ public class TurnServiceImpl implements TurnService {
                     .turnId(turnPO.getId())
                     .finalStatus(finalStatus)
                     .modelId(effectiveModelId)
-                    .promptTokens(mapper.telemetry().totalPromptTokens())
-                    .completionTokens(mapper.telemetry().totalCompletionTokens())
-                    .cachedTokens(mapper.telemetry().cachedTokens())
-                    .cacheCreationTokens(mapper.telemetry().cacheCreationTokens())
-                    .reasoningTokens(mapper.telemetry().reasoningTokens())
-                    .stepCount(mapper.telemetry().stepCount())
+                    .promptTokens(mapper.getTelemetry().totalPromptTokens())
+                    .completionTokens(mapper.getTelemetry().totalCompletionTokens())
+                    .cachedTokens(mapper.getTelemetry().cachedTokens())
+                    .cacheCreationTokens(mapper.getTelemetry().cacheCreationTokens())
+                    .reasoningTokens(mapper.getTelemetry().reasoningTokens())
+                    .stepCount(mapper.getTelemetry().stepCount())
                     .elapsedMs(elapsedMs)
                     .errorCode(errorCode)
                     .afterContextSize(afterContextSize)
-                    .telemetry(mapper.telemetry().toTelemetryDto())
+                    .telemetry(mapper.getTelemetry().toTelemetryDto())
                     .build());
 
             int lastSeq = publishTurnEndFrame(turnPO.getId(), assistantMsgId, finishReason);
@@ -562,9 +563,9 @@ public class TurnServiceImpl implements TurnService {
             return;
         }
         long billedTokens = QuotaBillingUtils.calculateBilledTokens(
-                mapper.telemetry().totalPromptTokens(),
-                mapper.telemetry().cachedTokens(),
-                mapper.telemetry().totalCompletionTokens(),
+                mapper.getTelemetry().totalPromptTokens(),
+                mapper.getTelemetry().cachedTokens(),
+                mapper.getTelemetry().totalCompletionTokens(),
                 properties.getQuota().getCacheReadDiscount());
         try {
             if (billedTokens > 0L) {
@@ -695,7 +696,7 @@ public class TurnServiceImpl implements TurnService {
         return turnEventService.publish(
                 turnId,
                 SseEventTypeEnum.TURN_END,
-                new SseFramePayloads.TurnEnd(messageId, finishReason.getCode()).toMap());
+                new SseFramePayloads.TurnEnd(messageId, finishReason.getCode()));
     }
 
     private Long resolveOrCreateSiteId(AgentModeEnum mode, Long userId, ConversationDTO convDTO) {

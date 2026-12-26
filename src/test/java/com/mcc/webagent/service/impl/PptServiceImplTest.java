@@ -4,10 +4,12 @@ import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mcc.webagent.agent.context.PptRunContext;
 import com.mcc.webagent.agent.event.AgentEventMapper;
 import com.mcc.webagent.agent.model.ModelFactory;
+import com.mcc.webagent.common.util.JsonUtils;
 import com.mcc.webagent.common.enums.ErrorCodeEnum;
 import com.mcc.webagent.common.enums.ModelSlotEnum;
 import com.mcc.webagent.common.enums.PptDeckStatusEnum;
@@ -223,7 +225,7 @@ class PptServiceImplTest {
         assertThat(first.getStatus()).isEqualTo(PptDeckStatusEnum.OUTLINE_DRAFT.getCode());
         assertThat(first.getStage()).isEqualTo(PptStageEnum.OUTLINE.getCode());
         assertThat(first.getRevision()).isEqualTo(1);
-        assertThat(eventMapper.telemetry().totalPromptTokens()).isEqualTo(120);
+        assertThat(eventMapper.getTelemetry().totalPromptTokens()).isEqualTo(120);
         assertThat(frames).anySatisfy(f -> assertThat(asMeta(f)).containsEntry("stage", "outline"));
 
         // 再次调用同会话 generateOutline 应执行 Upsert，复用同一 artifactId，不再次 insert artifact
@@ -616,7 +618,7 @@ class PptServiceImplTest {
         AtomicInteger seq = new AtomicInteger(0);
         return new AgentEventMapper(1L, (turnId, type, data) -> {
             int s = seq.incrementAndGet();
-            frames.add(new CapturedFrame(s, type, data));
+            frames.add(new CapturedFrame(s, type, JsonUtils.convertValue(data, new TypeReference<>() {})));
             return s;
         }, null);
     }

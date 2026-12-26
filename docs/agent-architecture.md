@@ -177,11 +177,11 @@ Controller / channel/gateway/  ──▶  Service (接口 + impl)  ──▶  Ma
   - `TurnOptionsMiddleware`：透传单轮深度思考与联网搜索选项（Web 与 IM 全端默认均开启思考 + 联网搜索，IM Router 分类模型单独显式关闭）；
   - `ToolArgsCaptureMiddleware`：捕获工具调用参数用于审计与前端展示；
   - `TaskCircuitBreakerMiddleware`：Task 沙箱连续失败熔断保护（复用 `ToolOutputParser` 提取 `execute` 退出码，已清理旧 `BuilderCircuitBreakerMiddleware`）；
-  - `RequestContextMiddleware`（`order = -100`，100% 无状态）：在最内层 `onModelCall` 原地增强原生 `ModelCallStartEvent.metadata`（写入 `RequestContextSnapshot`，零额外事件以保护 `CompactionMiddleware` 溢出紧急重试），结合 `ContextBreakdownEstimator`（覆盖 5 类 `ContentBlock` 与 `ToolSchema`）与纯事件状态机 `TurnTelemetryProjection`（活跃区间并集 `toolMs`、抗失真 TPS 采样门槛 `>= 50ms && >= 2 deltas`、`ChatUsage` 子集四桶拆分与实时增量 SSE `usage` 推帧）实现 1:1 对标 DeepSeek Harness 的上下文与用量观测；`ToolCallTracker` 基于原生 `TOOL_RESULT_START -> TOOL_RESULT_END` 精确计时并复用 `ToolOutputParser` 落库真实 `exitCode`。
+  - `RequestContextMiddleware`（`order = -100`，100% 无状态）：在最内层 `onModelCall` 原地增强原生 `ModelCallStartEvent.metadata`（写入 `RequestContextSnapshot`，零额外事件以保护 `CompactionMiddleware` 溢出紧急重试），结合 `ContextBreakdownEstimator`（覆盖 5 类 `ContentBlock` 与 `ToolSchema`）与事件遥测状态机 `TurnTelemetryProjection` 实现上下文与用量观测；`AgentEventMapper` 内聚事件映射、消息块归约与工具耗时/退出码审计。
 
 ### 5.2 Turn 与连接解耦（Redis Stream + SSE）
 - `TurnServiceImpl` 专注轮次生命周期编排，内存运行态由包级 `ActiveTurnRegistry` 托管，产物终态提取收敛至 `TurnCompletionResult.fromBlocks(...)`，并通过内部 `TurnLaunchSpec` 消除长参数列表；
-- `TurnEventServiceImpl` 作为轻量门面组合三个单一职责协作者：`TurnDeltaCoalescer`（40ms 增量微批合并）、`TurnEventStreamStore`（Redis Stream `MAXLEN ~ 20000` / TTL 1h 与内存降级）与 `TurnSseBroadcaster`（`Last-Event-ID` / `?after=` 断线补帧与 15s 心跳）；
+- `TurnEventServiceImpl` 单一类内聚 Redis Stream 持久化回放（`MAXLEN ~ 20000` / TTL 1h）、实时 SSE 推送、断线补帧（`Last-Event-ID` / `?after=`）与 15s 心跳；
 - `POST /api/chat/turns/{id}/stop` 协作中断执行并落 `STOPPED` 终态；终态将聚合结构化 `blocks` 落库 `chat_message`，并由会话详情直接返回 `latestArtifact`（及 `ppt` 模式的完整 `ppt_deck`）实现刷新零丢失恢复。
 
 ### 5.3 原生托管双引擎 Task 沙箱、阿里云 OSS 统一存储与站点发布链（v0.8.x）

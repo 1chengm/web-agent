@@ -134,7 +134,7 @@ class TurnServiceQuotaIntegrationTest {
                     .cachedTokens(5_000)
                     .outputTokens(1_000)
                     .build();
-            ctx.eventMapper().telemetry().recordAuxiliaryCall(usage, 100L, 200L, 5);
+            ctx.eventMapper().getTelemetry().recordAuxiliaryCall(usage, 100L, 200L, 5);
             return null;
         }).when(chatHandler).execute(any(), any());
 

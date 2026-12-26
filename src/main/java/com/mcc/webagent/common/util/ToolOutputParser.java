@@ -4,8 +4,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 工具输出解析纯静态工具：统一收口 {@code execute} 工具首行退出码识别逻辑，
- * 供 {@code TaskCircuitBreakerMiddleware} 与 {@code ToolCallTracker} 共享，避免正则重复定义及非命令工具误提取。
+ * 工具输出解析纯静态工具：提取 {@code execute} 工具首行退出码。
  *
  * @author web-agent
  * @since 2026-12-23

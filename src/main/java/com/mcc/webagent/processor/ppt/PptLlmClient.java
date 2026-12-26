@@ -119,7 +119,7 @@ public class PptLlmClient {
         if (eventMapper != null && usage != null) {
             long ttftMs = firstTokenNs[0] > 0L ? Math.max(0L, (firstTokenNs[0] - startNs) / 1_000_000L) : -1L;
             long decodeMs = firstTokenNs[0] > 0L ? Math.max(0L, (endNs - firstTokenNs[0]) / 1_000_000L) : 0L;
-            eventMapper.telemetry().recordAuxiliaryCall(usage, ttftMs, decodeMs, contentDeltaCount[0]);
+            eventMapper.getTelemetry().recordAuxiliaryCall(usage, ttftMs, decodeMs, contentDeltaCount[0]);
             eventMapper.emitUsageSnapshot();
         }
         return sb.toString();
