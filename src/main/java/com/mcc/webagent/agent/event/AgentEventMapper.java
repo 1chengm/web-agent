@@ -2,6 +2,7 @@ package com.mcc.webagent.agent.event;
 
 import com.mcc.webagent.agent.model.ModelFactory;
 import com.mcc.webagent.agent.telemetry.TurnTelemetryProjection;
+import com.mcc.webagent.agent.tool.RenderInteractiveWidgetTool;
 import com.mcc.webagent.common.enums.ArtifactKindEnum;
 import com.mcc.webagent.common.enums.ArtifactStatusEnum;
 import com.mcc.webagent.common.enums.EventSourceEnum;
@@ -12,6 +13,7 @@ import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.AgentResultEvent;
 import io.agentscope.core.event.TextBlockDeltaEvent;
 import io.agentscope.core.event.ThinkingBlockDeltaEvent;
+import io.agentscope.core.event.ToolCallDeltaEvent;
 import io.agentscope.core.event.ToolCallEndEvent;
 import io.agentscope.core.event.ToolCallStartEvent;
 import io.agentscope.core.event.ToolResultEndEvent;
@@ -38,6 +40,11 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public class AgentEventMapper {
 
+    private static final long WIDGET_STREAM_EMIT_INTERVAL_MS = 120L;
+    private static final int WIDGET_STREAM_MIN_DELTA_CHARS = 64;
+    private static final int WIDGET_STREAM_MAX_RAW_CHARS = 131_072;
+    private static final String DEFAULT_WIDGET_CALL_KEY = "widget-default";
+
     private final Long turnId;
     private final TurnEventPublisher publisher;
     private final ToolAuditCallback auditCallback;
@@ -47,7 +54,21 @@ public class AgentEventMapper {
     private final MessageBlockAccumulator blockAccumulator = new MessageBlockAccumulator();
     private final TurnTelemetryProjection telemetryProjection;
     private final Map<String, Boolean> textDeltaSeenBySource = new ConcurrentHashMap<>(4);
+    private final Map<String, WidgetStreamState> streamingWidgets = new ConcurrentHashMap<>(2);
+    private volatile String latestWidgetCallId;
     private volatile Runnable stepGuard;
+
+    private static final class WidgetStreamState {
+        final long artifactId;
+        final StringBuilder rawArgs = new StringBuilder(1024);
+        String lastTitle = "";
+        int lastEmittedCodeLen = -1;
+        long lastEmitMs = 0L;
+
+        WidgetStreamState(long artifactId) {
+            this.artifactId = artifactId;
+        }
+    }
 
     public AgentEventMapper(Long turnId, TurnEventPublisher publisher, ToolAuditCallback auditCallback) {
         this(turnId, publisher, auditCallback, ModelFactory.DEFAULT_CONTEXT_WINDOW, System.currentTimeMillis());
@@ -93,13 +114,14 @@ public class AgentEventMapper {
             case THINKING_BLOCK_DELTA -> handleThinkingDelta(event, source);
             case TEXT_BLOCK_DELTA -> handleTextDelta(event, source);
             case TOOL_CALL_START -> handleToolCallStart(event, source);
+            case TOOL_CALL_DELTA -> handleToolCallDelta(event);
             case TOOL_CALL_END -> handleToolCallEnd(event, source);
             case TOOL_RESULT_START -> handleToolResultStart(event, source);
             case TOOL_RESULT_TEXT_DELTA -> handleToolResultDelta(event, source);
             case TOOL_RESULT_END -> handleToolResultEnd(event, source);
             case AGENT_RESULT -> handleAgentResult(event, source);
             default -> {
-                // 其他内部生命周期事件（含 MODEL_CALL_START / MODEL_CALL_END / TOOL_CALL_DELTA）已由遥测状态机消费
+                // 其他生命周期事件由遥测状态机消费
             }
         }
         if (telemetryUpdated) {
@@ -241,6 +263,27 @@ public class AgentEventMapper {
         }
     }
 
+    /**
+     * 复用并返回指定交互组件工具调用在流式阶段已分配的 {@code artifactId}，未命中时生成新 ID。
+     */
+    public long claimWidgetArtifactId(String callId) {
+        WidgetStreamState claimed = null;
+        if (callId != null && !callId.isBlank()) {
+            claimed = streamingWidgets.remove(callId);
+            if (callId.equals(latestWidgetCallId)) {
+                latestWidgetCallId = null;
+            }
+        }
+        if (claimed == null) {
+            String fallbackKey = latestWidgetCallId;
+            if (fallbackKey != null) {
+                claimed = streamingWidgets.remove(fallbackKey);
+                latestWidgetCallId = null;
+            }
+        }
+        return claimed != null ? claimed.artifactId : RenderInteractiveWidgetTool.nextWidgetArtifactId();
+    }
+
     public TurnTelemetryProjection telemetry() {
         return telemetryProjection;
     }
@@ -269,6 +312,30 @@ public class AgentEventMapper {
     private void handleToolCallStart(AgentEvent event, String source) {
         if (event instanceof ToolCallStartEvent tc) {
             toolCallTracker.markStarted(source, tc.getToolCallId(), tc.getToolCallName());
+            if (RenderInteractiveWidgetTool.TOOL_NAME.equals(tc.getToolCallName())) {
+                startWidgetStream(tc.getToolCallId());
+            }
+        }
+    }
+
+    private void handleToolCallDelta(AgentEvent event) {
+        if (!(event instanceof ToolCallDeltaEvent td)) {
+            return;
+        }
+        String delta = td.getDelta();
+        if (delta == null || delta.isEmpty()) {
+            return;
+        }
+        WidgetStreamState state = resolveWidgetStreamState(td.getToolCallId(), td.getToolCallName());
+        if (state == null) {
+            return;
+        }
+        synchronized (state) {
+            if (state.rawArgs.length() < WIDGET_STREAM_MAX_RAW_CHARS) {
+                int remaining = WIDGET_STREAM_MAX_RAW_CHARS - state.rawArgs.length();
+                state.rawArgs.append(delta.length() <= remaining ? delta : delta.substring(0, remaining));
+            }
+            emitWidgetStreamSnapshot(state, false);
         }
     }
 
@@ -276,6 +343,208 @@ public class AgentEventMapper {
         if (event instanceof ToolCallEndEvent te) {
             toolCallTracker.ensureStarted(source, te.getToolCallId(), te.getToolCallName(), null)
                     .ifPresent(this::publishToolStart);
+            WidgetStreamState state = resolveWidgetStreamState(te.getToolCallId(), te.getToolCallName());
+            if (state != null) {
+                synchronized (state) {
+                    emitWidgetStreamSnapshot(state, true);
+                }
+            }
+        }
+    }
+
+    private WidgetStreamState startWidgetStream(String rawCallId) {
+        String key = (rawCallId != null && !rawCallId.isBlank()) ? rawCallId : DEFAULT_WIDGET_CALL_KEY;
+        WidgetStreamState state = streamingWidgets.computeIfAbsent(
+                key, k -> new WidgetStreamState(RenderInteractiveWidgetTool.nextWidgetArtifactId()));
+        latestWidgetCallId = key;
+        synchronized (state) {
+            if (state.lastEmitMs == 0L) {
+                state.lastEmitMs = clock.millis();
+                Map<String, Object> meta = new LinkedHashMap<>(4);
+                meta.put("stage", "streaming");
+                meta.put("code", "");
+                meta.put("chars", 0);
+                emitArtifactUpdate(
+                        state.artifactId,
+                        ArtifactKindEnum.INLINE_WIDGET,
+                        ArtifactStatusEnum.GENERATING,
+                        "",
+                        null,
+                        null,
+                        null,
+                        null,
+                        meta);
+            }
+        }
+        return state;
+    }
+
+    private WidgetStreamState resolveWidgetStreamState(String rawCallId, String toolName) {
+        if (rawCallId != null && !rawCallId.isBlank()) {
+            WidgetStreamState existing = streamingWidgets.get(rawCallId);
+            if (existing != null) {
+                return existing;
+            }
+        }
+        if (RenderInteractiveWidgetTool.TOOL_NAME.equals(toolName)) {
+            return startWidgetStream(rawCallId);
+        }
+        if ((rawCallId == null || rawCallId.isBlank()) && latestWidgetCallId != null) {
+            return streamingWidgets.get(latestWidgetCallId);
+        }
+        return null;
+    }
+
+    private void emitWidgetStreamSnapshot(WidgetStreamState state, boolean force) {
+        String raw = state.rawArgs.toString();
+        String title = extractPartialJsonString(raw, "title");
+        String code = extractPartialJsonString(raw, "code");
+        Integer heightHint = extractPartialJsonInt(raw, "heightHint");
+        long now = clock.millis();
+
+        boolean titleChanged = !title.isEmpty() && !title.equals(state.lastTitle);
+        int codeLen = code.length();
+        boolean firstContent = state.lastEmittedCodeLen < 0 && (codeLen > 0 || !title.isEmpty());
+        boolean enoughProgress = codeLen - state.lastEmittedCodeLen >= WIDGET_STREAM_MIN_DELTA_CHARS
+                && now - state.lastEmitMs >= WIDGET_STREAM_EMIT_INTERVAL_MS;
+        boolean forceHasUpdates = force && (codeLen > state.lastEmittedCodeLen || titleChanged);
+
+        if (!firstContent && !titleChanged && !enoughProgress && !forceHasUpdates) {
+            return;
+        }
+
+        state.lastEmitMs = now;
+        state.lastEmittedCodeLen = codeLen;
+        if (!title.isEmpty()) {
+            state.lastTitle = title;
+        }
+
+        Map<String, Object> meta = new LinkedHashMap<>(6);
+        meta.put("stage", "streaming");
+        meta.put("code", code);
+        meta.put("chars", codeLen);
+        if (heightHint != null) {
+            meta.put("heightHint", heightHint);
+        }
+
+        emitArtifactUpdate(
+                state.artifactId,
+                ArtifactKindEnum.INLINE_WIDGET,
+                ArtifactStatusEnum.GENERATING,
+                state.lastTitle,
+                null,
+                null,
+                null,
+                null,
+                meta);
+    }
+
+    static String extractPartialJsonString(String rawJson, String fieldName) {
+        if (rawJson == null || rawJson.isEmpty() || fieldName == null || fieldName.isEmpty()) {
+            return "";
+        }
+        String needle = "\"" + fieldName + "\"";
+        int len = rawJson.length();
+        int searchFrom = 0;
+        while (searchFrom < len) {
+            int keyIdx = rawJson.indexOf(needle, searchFrom);
+            if (keyIdx < 0) {
+                return "";
+            }
+            int i = keyIdx + needle.length();
+            while (i < len && Character.isWhitespace(rawJson.charAt(i))) {
+                i++;
+            }
+            if (i >= len || rawJson.charAt(i) != ':') {
+                searchFrom = keyIdx + needle.length();
+                continue;
+            }
+            i++;
+            while (i < len && Character.isWhitespace(rawJson.charAt(i))) {
+                i++;
+            }
+            if (i >= len || rawJson.charAt(i) != '"') {
+                searchFrom = keyIdx + needle.length();
+                continue;
+            }
+            i++;
+            StringBuilder out = new StringBuilder(Math.min(1024, len - i));
+            while (i < len) {
+                char c = rawJson.charAt(i);
+                if (c == '"') {
+                    return out.toString();
+                }
+                if (c == '\\') {
+                    if (i + 1 >= len) {
+                        return out.toString();
+                    }
+                    char esc = rawJson.charAt(i + 1);
+                    switch (esc) {
+                        case '"' -> out.append('"');
+                        case '\\' -> out.append('\\');
+                        case '/' -> out.append('/');
+                        case 'n' -> out.append('\n');
+                        case 'r' -> out.append('\r');
+                        case 't' -> out.append('\t');
+                        case 'b' -> out.append('\b');
+                        case 'f' -> out.append('\f');
+                        case 'u' -> {
+                            if (i + 5 >= len) {
+                                return out.toString();
+                            }
+                            String hex = rawJson.substring(i + 2, i + 6);
+                            try {
+                                out.append((char) Integer.parseInt(hex, 16));
+                            } catch (NumberFormatException ignored) {
+                                return out.toString();
+                            }
+                            i += 4;
+                        }
+                        default -> out.append(esc);
+                    }
+                    i += 2;
+                    continue;
+                }
+                out.append(c);
+                i++;
+            }
+            return out.toString();
+        }
+        return "";
+    }
+
+    static Integer extractPartialJsonInt(String rawJson, String fieldName) {
+        if (rawJson == null || rawJson.isEmpty() || fieldName == null || fieldName.isEmpty()) {
+            return null;
+        }
+        String needle = "\"" + fieldName + "\"";
+        int keyIdx = rawJson.indexOf(needle);
+        if (keyIdx < 0) {
+            return null;
+        }
+        int len = rawJson.length();
+        int i = keyIdx + needle.length();
+        while (i < len && Character.isWhitespace(rawJson.charAt(i))) {
+            i++;
+        }
+        if (i >= len || rawJson.charAt(i) != ':') {
+            return null;
+        }
+        i++;
+        while (i < len && Character.isWhitespace(rawJson.charAt(i))) {
+            i++;
+        }
+        int start = i;
+        while (i < len && Character.isDigit(rawJson.charAt(i))) {
+            i++;
+        }
+        if (i == start || i >= len) {
+            return null;
+        }
+        try {
+            return Integer.parseInt(rawJson.substring(start, i));
+        } catch (NumberFormatException e) {
+            return null;
         }
     }
 

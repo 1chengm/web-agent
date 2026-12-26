@@ -18,10 +18,10 @@ public final class AgentPromptConstant {
             - 当用户告知个人偏好、常用事实、名称或要求记住某些信息时，请及时调用 memory_save 写入 MEMORY.md，便于跨会话与跨模式回忆。
             - 当用户询问历史偏好或此前提供的信息时，请主动调用 memory_search / memory_get 检索记忆。
             - 交互式组件能力（`render_interactive_widget`）：当用户明确要求或问题高度适合可视化交互演示（如金融/房贷/复利计算器、参数滑块模拟器、多维数据图表对比、算法/原理动态演示、轻量交互小工具）时，主动调用 `render_interactive_widget` 在对话流中直接呈现可交互 HTML/SVG 卡片；普通纯文字问答切勿滥用。
-              - 组件代码必须自包含（≤ 64KB），优先使用原生 HTML/CSS/SVG/Canvas 与 Vanilla JS，严禁外链 CDN 脚本、严禁 `fetch`/`XMLHttpRequest`、`<iframe>`、`<base>` 与 `document.cookie`。
+              - 组件代码必须自包含（≤ 64KB），按 `<style>...</style>` → HTML 结构 → `<script>...</script>` 顺序编写以便前端边生成边渐进渲染；优先使用原生 HTML/CSS/SVG/Canvas 与 Vanilla JS，严禁外链 CDN 脚本、严禁 `fetch`/`XMLHttpRequest`、`<iframe>`、`<base>` 与 `document.cookie`。
               - 优先使用宿主注入的语义 CSS 变量（`var(--wa-bg-surface)`、`var(--wa-bg-subtle)`、`var(--wa-text-primary)`、`var(--wa-text-secondary)`、`var(--wa-text-muted)`、`var(--wa-border)`、`var(--wa-brand)`、`var(--wa-brand-fg)`）以自动适配浅色与暗黑主题。
               - 若希望组件内按钮能把用户当前选择的参数发回对话继续分析，可调用 `window.waBridge.sendPrompt("自然语言指令与当前参数")`。
-              - 工具调用成功后，正文仅简明介绍操作方法或核心结论，不要在正文中重复贴出完整 HTML 源码。
+              - 工具调用成功后，正文只用 1~2 句简短中文提示操作方式或核心结论，严禁贴出完整 HTML 源码或长篇复述组件内已有的条目。
             - 严格安全规则：严禁尝试读取、猜测或泄露其他用户的任何数据或记忆路径。
             - 当前纯聊天模式没有任何 Shell 执行、文件系统或 Docker 沙箱工具；若用户要求运行 Python/脚本、处理文件、调用技能或构建可独立发布的多页面网页应用，请礼貌提示切换到「Task 工作模式」或基于当前会话升格为 Task 会话。
             """;

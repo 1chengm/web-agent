@@ -153,6 +153,116 @@ function escapeScriptEndTag(raw: string): string {
   return raw.replace(/<\/script/gi, '<\\/script');
 }
 
+function buildBaseCss(cssVars: Record<string, string>, theme: ResolvedTheme): string {
+  const varsCss = buildCssVarsDeclaration(cssVars, theme);
+  return (
+    `${varsCss} *,*::before,*::after{box-sizing:border-box;}` +
+    ` html,body{margin:0;padding:0;background:var(--wa-bg-surface,#ffffff);color:var(--wa-text-primary,#111827);` +
+    `font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;` +
+    `font-size:14px;line-height:1.6;-webkit-font-smoothing:antialiased;}` +
+    ` body{padding:12px 16px 16px;overflow-x:auto;} button,input,select,textarea{font:inherit;color:inherit;}`
+  );
+}
+
+/**
+ * 从流式未闭合 HTML 片段中拆分 `<style>` 样式与无 `<script>` 的可渲染正文。
+ */
+export function extractStreamingWidgetParts(partialCode: string): {
+  styles: string;
+  bodyHtml: string;
+} {
+  if (!partialCode) {
+    return { styles: '', bodyHtml: '' };
+  }
+
+  const styleChunks: string[] = [];
+  let working = partialCode.replace(/<style\b[^>]*>([\s\S]*?)<\/style>/gi, (_m, css: string) => {
+    if (css) styleChunks.push(css);
+    return '';
+  });
+
+  const openStyleIdx = working.search(/<style\b[^>]*>/i);
+  if (openStyleIdx >= 0) {
+    const startEnd = working.indexOf('>', openStyleIdx);
+    if (startEnd >= 0) {
+      styleChunks.push(working.slice(startEnd + 1));
+    }
+    working = working.slice(0, openStyleIdx);
+  }
+
+  working = working.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
+  const openScriptIdx = working.search(/<script\b/i);
+  if (openScriptIdx >= 0) {
+    working = working.slice(0, openScriptIdx);
+  }
+
+  // 裁剪尾部尚未闭合的半截标签，避免流式中间帧闪烁裸标签文本
+  const lastLt = working.lastIndexOf('<');
+  const lastGt = working.lastIndexOf('>');
+  if (lastLt > lastGt) {
+    working = working.slice(0, lastLt);
+  }
+
+  return {
+    styles: styleChunks.join('\n'),
+    bodyHtml: working.trim(),
+  };
+}
+
+/**
+ * 组装流式渐进渲染期沙箱文档壳，通过 `stream_patch` 消息原地更新样式与 DOM。
+ */
+export function buildWidgetStreamingSrcdoc(
+  theme: ResolvedTheme,
+  cssVars: Record<string, string>,
+  token: string,
+  channel: string = WIDGET_CHANNEL,
+): string {
+  const csp =
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
+    "img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none';";
+  const safeTokenJson = escapeScriptEndTag(JSON.stringify(token));
+  const safeChannelJson = JSON.stringify(channel);
+  const baseCss = buildBaseCss(cssVars, theme);
+
+  const streamScript = `(function(){
+  var TOKEN=${safeTokenJson};
+  var CH=${safeChannelJson};
+  function post(type,payload){try{window.parent.postMessage({channel:CH,token:TOKEN,type:type,payload:payload},'*');}catch(e){}}
+  var raf=0,lastH=0;
+  function measure(){raf=0;var b=document.body,e=document.documentElement;if(!b||!e)return;var h=Math.max(b.scrollHeight,b.offsetHeight,e.scrollHeight);if(h>0&&Math.abs(h-lastH)>=2){lastH=h;post('resize',{height:h});}}
+  function schedule(){if(!raf)raf=requestAnimationFrame(measure);}
+  window.addEventListener('message',function(ev){
+    var d=ev&&ev.data;if(!d||d.channel!==CH||d.token!==TOKEN)return;
+    if(d.type==='theme'&&d.payload){
+      var root=document.documentElement;
+      if(d.payload.theme==='dark'||d.payload.theme==='light'){root.style.colorScheme=d.payload.theme;root.dataset.theme=d.payload.theme;}
+      var vars=d.payload.cssVars||{};
+      Object.keys(vars).forEach(function(k){if(/^--wa-[a-z0-9-]+$/i.test(k)&&typeof vars[k]==='string'){root.style.setProperty(k,vars[k]);}});
+    } else if(d.type==='stream_patch'&&d.payload){
+      var styleEl=document.getElementById('wa-live-style');
+      var rootEl=document.getElementById('wa-live-root');
+      if(styleEl&&typeof d.payload.styles==='string'){styleEl.textContent=d.payload.styles;}
+      if(rootEl&&typeof d.payload.bodyHtml==='string'){rootEl.innerHTML=d.payload.bodyHtml;}
+      schedule();
+    }
+  });
+  window.addEventListener('load',function(){post('stream_ready',{ok:true});schedule();});
+  if(typeof ResizeObserver==='function'){new ResizeObserver(schedule).observe(document.documentElement);}
+})();`;
+
+  return (
+    `<!doctype html><html lang="zh-CN" data-theme="${theme}"><head>` +
+    `<meta charset="UTF-8"/>` +
+    `<meta name="viewport" content="width=device-width,initial-scale=1.0"/>` +
+    `<meta http-equiv="Content-Security-Policy" content="${csp}"/>` +
+    `<style>${baseCss}</style>` +
+    `<style id="wa-live-style"></style>` +
+    `<script>${streamScript}<\/script>` +
+    `</head><body><div id="wa-live-root"></div></body></html>`
+  );
+}
+
 /**
  * 组装带有严格 CSP、主题变量、`ResizeObserver` 与 `window.waBridge` 的沙箱 HTML 文档。
  */
@@ -166,9 +276,9 @@ export function buildWidgetSrcdoc(
   const csp =
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
     "img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none';";
-  const varsCss = buildCssVarsDeclaration(cssVars, theme);
   const safeTokenJson = escapeScriptEndTag(JSON.stringify(token));
   const safeChannelJson = JSON.stringify(channel);
+  const baseCss = buildBaseCss(cssVars, theme);
 
   const bridgeScript = `(function(){
   var TOKEN=${safeTokenJson};
@@ -196,13 +306,6 @@ export function buildWidgetSrcdoc(
   if(typeof ResizeObserver==='function'){new ResizeObserver(schedule).observe(document.documentElement);}
   setTimeout(schedule,60);setTimeout(schedule,240);
 })();`;
-
-  const baseCss =
-    `${varsCss} *,*::before,*::after{box-sizing:border-box;}` +
-    ` html,body{margin:0;padding:0;background:var(--wa-bg-surface,#ffffff);color:var(--wa-text-primary,#111827);` +
-    `font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;` +
-    `font-size:14px;line-height:1.6;-webkit-font-smoothing:antialiased;}` +
-    ` body{padding:16px;overflow-x:auto;} button,input,select,textarea{font:inherit;color:inherit;}`;
 
   return (
     `<!doctype html><html lang="zh-CN" data-theme="${theme}"><head>` +

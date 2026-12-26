@@ -5,7 +5,9 @@ import type { ArtifactBlock } from '@/types/message';
 import { buildRenderSegments, describeToolCall, ensureTrailingSlash } from '@/utils/blocks';
 import {
   buildWidgetSrcdoc,
+  buildWidgetStreamingSrcdoc,
   clampWidgetHeight,
+  extractStreamingWidgetParts,
   getSandboxOrigin,
   WIDGET_CHANNEL,
 } from '@/utils/widgetSandbox';
@@ -26,13 +28,13 @@ function makeWidgetBlock(overrides?: Partial<ArtifactBlock>): ArtifactBlock {
   };
 }
 
-describe('InlineWidgetCard & widgetSandbox (Chat Mode Route B Dual-Mode Isolation)', () => {
+describe('InlineWidgetCard & widgetSandbox (Minimal UI + Streaming + Dual-Mode Isolation)', () => {
   afterEach(() => {
     delete window.__EPSILON_RUNTIME__;
     vi.restoreAllMocks();
   });
 
-  it('builds srcdoc with strict zero-network CSP and waBridge hooks', () => {
+  it('builds srcdoc and streaming parts safely without leaking partial scripts or tags', () => {
     const html = buildWidgetSrcdoc(
       '<div>Hello Widget</div>',
       'light',
@@ -47,9 +49,23 @@ describe('InlineWidgetCard & widgetSandbox (Chat Mode Route B Dual-Mode Isolatio
     expect(html).toContain('Hello Widget');
     expect(clampWidgetHeight(50)).toBe(160);
     expect(clampWidgetHeight(2000)).toBe(640);
+
+    const parts = extractStreamingWidgetParts(
+      '<style>.card{color:red}</style><div class="card"><h3>refactor</h3><script>alert(1)',
+    );
+    expect(parts.styles).toBe('.card{color:red}');
+    expect(parts.bodyHtml).toBe('<div class="card"><h3>refactor</h3>');
+
+    const incompleteTag = extractStreamingWidgetParts('<div class="a">ok</div><button cla');
+    expect(incompleteTag.bodyHtml).toBe('<div class="a">ok</div>');
+
+    const shell = buildWidgetStreamingSrcdoc('dark', {}, 'tok-s');
+    expect(shell).toContain('wa-live-style');
+    expect(shell).toContain('wa-live-root');
+    expect(shell).toContain('stream_patch');
   });
 
-  it('uses opaque-origin srcdoc sandbox WITHOUT allow-same-origin when sandboxOrigin is unset', () => {
+  it('renders minimal chrome (only Task arrow, no preview/source/copy/fullscreen/badge) and opaque-origin srcdoc locally', () => {
     window.__EPSILON_RUNTIME__ = { sandboxOrigin: '' };
     expect(getSandboxOrigin()).toBe('');
 
@@ -64,13 +80,53 @@ describe('InlineWidgetCard & widgetSandbox (Chat Mode Route B Dual-Mode Isolatio
     expect(iframe.attributes('sandbox')).toBe('allow-scripts allow-forms');
     expect(iframe.attributes('sandbox')).not.toContain('allow-same-origin');
     expect(iframe.attributes('srcdoc')).toContain("connect-src 'none'");
-    expect(wrapper.get('[data-testid="widget-sandbox-badge"]').text()).toContain('隔离沙箱');
 
-    // Toggle source view (safe zero v-html code display)
+    expect(wrapper.find('[data-testid="widget-sandbox-badge"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="widget-tab-preview"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="widget-tab-code"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="widget-copy-btn"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="widget-fullscreen-btn"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="widget-promote-task-btn"]').text()).toBe('Task');
+
     wrapper.unmount();
   });
 
-  it('uses cross-origin double-sandbox proxy URL when runtime sandboxOrigin is configured', () => {
+  it('shows streaming skeleton first, then live preview iframe, then ready state with Task trigger', async () => {
+    window.__EPSILON_RUNTIME__ = { sandboxOrigin: '' };
+
+    const wrapper = mount(InlineWidgetCard, {
+      props: {
+        block: makeWidgetBlock({
+          status: 'generating',
+          meta: { stage: 'streaming', code: '<style>.a{color:blue}</style>' },
+        }),
+        canPromoteToTask: true,
+      },
+    });
+
+    expect(wrapper.find('[data-testid="widget-streaming-indicator"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="widget-streaming-skeleton"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="widget-promote-task-btn"]').exists()).toBe(false);
+
+    await wrapper.setProps({
+      block: makeWidgetBlock({
+        status: 'generating',
+        meta: { stage: 'streaming', code: '<style>.a{color:blue}</style><div><h3>refactor</h3></div>' },
+      }),
+    });
+
+    expect(wrapper.find('[data-testid="widget-streaming-skeleton"]').exists()).toBe(false);
+    const liveIframe = wrapper.get('[data-testid="widget-sandbox-iframe"]');
+    expect(liveIframe.attributes('srcdoc')).toContain('wa-live-root');
+
+    await wrapper.setProps({ block: makeWidgetBlock({ status: 'ready' }) });
+    expect(wrapper.find('[data-testid="widget-streaming-indicator"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="widget-promote-task-btn"]').exists()).toBe(true);
+
+    wrapper.unmount();
+  });
+
+  it('uses cross-origin proxy, validates postMessage token, and emits concise promote-task payload', async () => {
     window.__EPSILON_RUNTIME__ = { sandboxOrigin: 'https://sandbox.epsilon.beauty' };
     expect(getSandboxOrigin()).toBe('https://sandbox.epsilon.beauty');
 
@@ -85,27 +141,10 @@ describe('InlineWidgetCard & widgetSandbox (Chat Mode Route B Dual-Mode Isolatio
     const src = iframe.attributes('src') ?? '';
     expect(src).toMatch(/^https:\/\/sandbox\.epsilon\.beauty\/widget-proxy\.html\?t=/);
     expect(iframe.attributes('sandbox')).toBe('allow-scripts allow-same-origin allow-forms');
-    expect(wrapper.get('[data-testid="widget-sandbox-badge"]').text()).toContain('跨源沙箱');
 
-    wrapper.unmount();
-  });
-
-  it('validates postMessage token and handles resize, send_prompt, and promote-task events', async () => {
-    window.__EPSILON_RUNTIME__ = { sandboxOrigin: 'https://sandbox.epsilon.beauty' };
-
-    const wrapper = mount(InlineWidgetCard, {
-      props: {
-        block: makeWidgetBlock(),
-        canPromoteToTask: true,
-      },
-    });
-
-    const iframe = wrapper.get('[data-testid="widget-sandbox-iframe"]');
-    const src = iframe.attributes('src') ?? '';
     const token = new URL(src).searchParams.get('t');
     expect(token).toBeTruthy();
 
-    // Forged token or wrong origin must be ignored
     window.dispatchEvent(
       new MessageEvent('message', {
         origin: 'https://evil.example',
@@ -120,7 +159,6 @@ describe('InlineWidgetCard & widgetSandbox (Chat Mode Route B Dual-Mode Isolatio
     );
     expect(wrapper.emitted('send-prompt')).toBeUndefined();
 
-    // Valid origin + valid token triggers resize and send-prompt
     window.dispatchEvent(
       new MessageEvent('message', {
         origin: 'https://sandbox.epsilon.beauty',
@@ -139,9 +177,9 @@ describe('InlineWidgetCard & widgetSandbox (Chat Mode Route B Dual-Mode Isolatio
     expect(wrapper.emitted('send-prompt')?.[0]).toEqual(['按当前参数分析提前还款']);
 
     await wrapper.get('[data-testid="widget-promote-task-btn"]').trigger('click');
-    expect(wrapper.emitted('promote-task')?.[0]?.[0]).toMatchObject({
-      title: '房贷月供对比计算器',
-    });
+    expect(wrapper.emitted('promote-task')?.[0]).toEqual([
+      { title: '房贷月供对比计算器' },
+    ]);
 
     wrapper.unmount();
   });

@@ -133,6 +133,10 @@ function setPopoverRef(key: DockPopoverKey, el: Element | null): void {
   popoverRefs.value[key] = el as HTMLElement | null;
 }
 
+function isCompactViewport(): boolean {
+  return typeof window !== 'undefined' && window.innerWidth < 640;
+}
+
 function computeFallbackCoords(key: DockPopoverKey, widthPx: number): Record<string, string> {
   const trigger = triggerRefs.value[key];
   if (!trigger || typeof window === 'undefined') {
@@ -140,12 +144,21 @@ function computeFallbackCoords(key: DockPopoverKey, widthPx: number): Record<str
   }
   const rect = trigger.getBoundingClientRect();
   const margin = 12;
+  const bottom = Math.max(margin, window.innerHeight - rect.top + 8);
+  if (window.innerWidth < 640) {
+    return {
+      left: `${margin}px`,
+      right: `${margin}px`,
+      bottom: `${Math.round(bottom)}px`,
+      width: 'auto',
+    };
+  }
+  const effectiveWidth = Math.min(widthPx, Math.max(200, window.innerWidth - margin * 2));
   const centerX = rect.left + rect.width / 2;
   const left = Math.min(
-    Math.max(margin, centerX - widthPx / 2),
-    Math.max(margin, window.innerWidth - widthPx - margin),
+    Math.max(margin, centerX - effectiveWidth / 2),
+    Math.max(margin, window.innerWidth - effectiveWidth - margin),
   );
-  const bottom = Math.max(margin, window.innerHeight - rect.top + 8);
   return {
     left: `${Math.round(left)}px`,
     bottom: `${Math.round(bottom)}px`,
@@ -180,7 +193,7 @@ function toggleDockPopover(key: DockPopoverKey): void {
       openPopover.value = null;
       return;
     }
-    if (!supportsAnchorPositioning()) {
+    if (!supportsAnchorPositioning() || isCompactViewport()) {
       fallbackStyle.value = computeFallbackCoords(key, key === 'context' ? 288 : 256);
     } else {
       fallbackStyle.value = {};
@@ -276,10 +289,10 @@ onBeforeUnmount(() => {
     <div
       v-if="hasAnyPill && telemetry"
       data-testid="session-stats-dock"
-      class="wa-tabular-nums flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11.5px]"
+      class="wa-tabular-nums flex max-w-full flex-nowrap items-center justify-center gap-x-1 overflow-x-auto text-[11px] sm:gap-x-3 sm:text-[11.5px]"
       style="color: var(--wa-text-muted)"
     >
-      <!-- Pill 1: 会话统计 (DSH Screenshot 3) -->
+      <!-- Pill 1: 会话统计 -->
       <template v-if="showActivityPill">
         <button
           :ref="(el) => setTriggerRef('activity', el as Element | null)"
@@ -288,16 +301,16 @@ onBeforeUnmount(() => {
           aria-haspopup="dialog"
           aria-controls="stats-popover-activity"
           :aria-expanded="openPopover === 'activity'"
-          class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-0.5 transition hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+          class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-1.5 py-0.5 transition hover:bg-black/[0.04] dark:hover:bg-white/[0.06] sm:gap-1.5 sm:px-2"
           :style="getTriggerStyle('activity')"
           @click="toggleDockPopover('activity')"
         >
           <Gauge class="h-3.5 w-3.5 shrink-0 opacity-80" aria-hidden="true" />
           <span>{{ telemetry.turns }} 轮 {{ telemetry.steps }} 步</span>
-          <template v-if="tps !== null && tps > 0">
+          <span v-if="tps !== null && tps > 0" class="hidden items-center gap-1.5 sm:inline-flex">
             <span class="opacity-60">·</span>
             <span>{{ tps }} tok/s</span>
-          </template>
+          </span>
         </button>
 
         <div
@@ -308,7 +321,7 @@ onBeforeUnmount(() => {
           aria-label="会话统计明细"
           data-testid="stats-popover-activity"
           :data-open="openPopover === 'activity' ? 'true' : 'false'"
-          class="wa-telemetry-popover w-64"
+          class="wa-telemetry-popover w-[min(16rem,calc(100vw-1.5rem))]"
           :style="getPopoverStyle('activity')"
           @toggle="handleNativeToggle('activity', $event)"
         >
@@ -349,7 +362,7 @@ onBeforeUnmount(() => {
         </div>
       </template>
 
-      <!-- Pill 2: Token 用量 (DSH Screenshot 2) -->
+      <!-- Pill 2: Token 用量 -->
       <template v-if="showUsagePill">
         <button
           :ref="(el) => setTriggerRef('usage', el as Element | null)"
@@ -358,7 +371,7 @@ onBeforeUnmount(() => {
           aria-haspopup="dialog"
           aria-controls="stats-popover-usage"
           :aria-expanded="openPopover === 'usage'"
-          class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-0.5 transition hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+          class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-1.5 py-0.5 transition hover:bg-black/[0.04] dark:hover:bg-white/[0.06] sm:gap-1.5 sm:px-2"
           :style="getTriggerStyle('usage')"
           @click="toggleDockPopover('usage')"
         >
@@ -366,7 +379,7 @@ onBeforeUnmount(() => {
           <span>{{ formatCompactTokens(telemetry.totalTokens) }} tok</span>
           <template v-if="cacheHitPercent !== null">
             <span class="opacity-60">·</span>
-            <span>缓存命中 {{ cacheHitPercent }}%</span>
+            <span><span class="hidden sm:inline">缓存</span>命中 {{ cacheHitPercent }}%</span>
           </template>
         </button>
 
@@ -378,7 +391,7 @@ onBeforeUnmount(() => {
           aria-label="Token 用量明细"
           data-testid="stats-popover-usage"
           :data-open="openPopover === 'usage' ? 'true' : 'false'"
-          class="wa-telemetry-popover w-64"
+          class="wa-telemetry-popover w-[min(16rem,calc(100vw-1.5rem))]"
           :style="getPopoverStyle('usage')"
           @toggle="handleNativeToggle('usage', $event)"
         >
@@ -442,7 +455,7 @@ onBeforeUnmount(() => {
         </div>
       </template>
 
-      <!-- Pill 3: 上下文占用 (DSH Screenshot 1) -->
+      <!-- Pill 3: 上下文占用 -->
       <template v-if="showContextPill && contextMetrics">
         <button
           :ref="(el) => setTriggerRef('context', el as Element | null)"
@@ -451,7 +464,7 @@ onBeforeUnmount(() => {
           aria-haspopup="dialog"
           aria-controls="stats-popover-context"
           :aria-expanded="openPopover === 'context'"
-          class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-0.5 transition hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+          class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-1.5 py-0.5 transition hover:bg-black/[0.04] dark:hover:bg-white/[0.06] sm:gap-1.5 sm:px-2"
           :style="getTriggerStyle('context')"
           @click="toggleDockPopover('context')"
         >
@@ -493,7 +506,7 @@ onBeforeUnmount(() => {
           aria-label="上下文占用明细"
           data-testid="stats-popover-context"
           :data-open="openPopover === 'context' ? 'true' : 'false'"
-          class="wa-telemetry-popover w-72"
+          class="wa-telemetry-popover w-[min(18rem,calc(100vw-1.5rem))]"
           :style="getPopoverStyle('context')"
           @toggle="handleNativeToggle('context', $event)"
         >

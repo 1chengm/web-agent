@@ -357,7 +357,6 @@ function handleWidgetSendPrompt(text: string): void {
 
 async function handlePromoteWidgetToTask(payload: {
   title: string;
-  code: string;
 }): Promise<void> {
   const convId = conversationStore.activeConversationId;
   if (convId == null || turnStore.isRunning || conversationStore.forking) return;
@@ -366,10 +365,10 @@ async function handlePromoteWidgetToTask(payload: {
   });
   if (!promoted) return;
   emit('navigate-conversation', promoted.id);
-  const snippet = payload.code.slice(0, 6000);
+  const label = payload.title ? `「${payload.title}」` : '上面的';
   emit(
     'use-prompt',
-    `请基于刚刚生成的交互式原型「${payload.title}」，在 Task 模式构建成可独立发布的完整 Vue 3 网页应用并优化布局与交互：\n\n\`\`\`html\n${snippet}\n\`\`\``,
+    `请基于${label}交互原型，在 Task 模式构建成可独立发布的完整 Vue 3 应用并进一步优化交互与视觉。`,
   );
 }
 

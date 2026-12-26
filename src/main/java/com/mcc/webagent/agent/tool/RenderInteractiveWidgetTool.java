@@ -102,7 +102,8 @@ public class RenderInteractiveWidgetTool implements AgentTool {
         }
 
         String title = rawTitle.length() > MAX_TITLE_CHARS ? rawTitle.substring(0, MAX_TITLE_CHARS) : rawTitle;
-        long widgetArtifactId = nextWidgetArtifactId();
+        String callId = (param != null && param.getToolUseBlock() != null) ? param.getToolUseBlock().getId() : null;
+        long widgetArtifactId = mapper.claimWidgetArtifactId(callId);
 
         Map<String, Object> meta = new LinkedHashMap<>(4);
         meta.put("widgetType", widgetType);
@@ -126,7 +127,7 @@ public class RenderInteractiveWidgetTool implements AgentTool {
         ack.put("title", title);
         ack.put("widgetType", widgetType);
         ack.put("heightHint", heightHint);
-        ack.put("note", "交互组件已渲染。请用简洁中文说明用法或核心结论，不要在正文重复贴出完整源码。");
+        ack.put("note", "交互组件已渲染完成。正文仅用 1~2 句简短中文说明用法或重点，不要贴源码或长篇复述。");
         return ToolResultBlock.text(JsonUtils.toJsonOrFallback(ack, "{\"success\":true}"));
     }
 
@@ -167,7 +168,7 @@ public class RenderInteractiveWidgetTool implements AgentTool {
         return Math.max(MIN_HEIGHT_HINT, Math.min(MAX_HEIGHT_HINT, parsed));
     }
 
-    private static long nextWidgetArtifactId() {
+    public static long nextWidgetArtifactId() {
         long millis = System.currentTimeMillis();
         int seq = WIDGET_SEQ.incrementAndGet() & 0x3FF;
         return (millis << 10) | seq;

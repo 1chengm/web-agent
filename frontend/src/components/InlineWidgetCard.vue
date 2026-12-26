@@ -1,23 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import {
-  ArrowUpRight,
-  Check,
-  Code2,
-  Copy,
-  Eye,
-  Maximize2,
-  Minimize2,
-  ShieldCheck,
-  Sparkles,
-} from 'lucide-vue-next';
+import { ArrowUpRight } from 'lucide-vue-next';
 import type { ArtifactBlock } from '@/types/message';
 import { copyTextToClipboard } from '@/utils/clipboard';
 import { useTheme } from '@/utils/theme';
 import {
   buildWidgetProxyUrl,
   buildWidgetSrcdoc,
+  buildWidgetStreamingSrcdoc,
   clampWidgetHeight,
+  extractStreamingWidgetParts,
   generateWidgetToken,
   getSandboxOrigin,
   readThemeCssVars,
@@ -39,27 +31,38 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (e: 'send-prompt', text: string): void;
-  (e: 'promote-task', payload: { title: string; code: string }): void;
+  (e: 'promote-task', payload: { title: string }): void;
 }>();
 
 const { resolvedTheme } = useTheme();
 
-const activeTab = ref<'preview' | 'code'>('preview');
-const isFullscreen = ref(false);
-const copied = ref(false);
 const promptNotice = ref<string | null>(null);
 const iframeRef = ref<HTMLIFrameElement | null>(null);
 const widgetToken = generateWidgetToken();
 const proxyReady = ref(false);
+const streamingShellMounted = ref(false);
 
 const sandboxOrigin = computed(() => getSandboxOrigin());
 const isCrossOriginProxy = computed(() => sandboxOrigin.value.length > 0);
+const isStreaming = computed(() => props.block.status === 'generating');
 
 const widgetTitle = computed(() => props.block.title?.trim() || '交互式组件');
 const widgetCode = computed(() => {
   const raw = props.block.meta?.code;
   return typeof raw === 'string' ? raw : '';
 });
+
+const streamingParts = computed(() =>
+  isStreaming.value ? extractStreamingWidgetParts(widgetCode.value) : { styles: '', bodyHtml: '' },
+);
+
+const showSkeleton = computed(
+  () => isStreaming.value && streamingParts.value.bodyHtml.length === 0,
+);
+
+const showTopBar = computed(
+  () => isStreaming.value || props.canPromoteToTask,
+);
 
 const frameHeight = ref<number>(clampWidgetHeight(props.block.meta?.heightHint));
 
@@ -76,6 +79,9 @@ const proxyUrl = computed(() =>
 const localSrcdoc = computed(() => {
   if (isCrossOriginProxy.value) return '';
   const theme = resolvedTheme.value;
+  if (isStreaming.value) {
+    return buildWidgetStreamingSrcdoc(theme, readThemeCssVars(theme), widgetToken, WIDGET_CHANNEL);
+  }
   return buildWidgetSrcdoc(
     widgetCode.value,
     theme,
@@ -85,47 +91,20 @@ const localSrcdoc = computed(() => {
   );
 });
 
-let copyTimer: ReturnType<typeof setTimeout> | null = null;
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
+let streamPatchTimer: ReturnType<typeof setTimeout> | null = null;
 
-function pushRenderToProxy(): void {
-  if (!isCrossOriginProxy.value) return;
+function postToFrame(type: string, payload: Record<string, unknown>): void {
   const win = iframeRef.value?.contentWindow;
   if (!win) return;
-  const theme = resolvedTheme.value;
-  const srcdoc = buildWidgetSrcdoc(
-    widgetCode.value,
-    theme,
-    readThemeCssVars(theme),
-    widgetToken,
-    WIDGET_INNER_CHANNEL,
-  );
-  win.postMessage(
-    {
-      channel: WIDGET_CHANNEL,
-      token: widgetToken,
-      type: 'render',
-      payload: { srcdoc },
-    },
-    sandboxOrigin.value,
-  );
-}
-
-function pushThemeUpdate(): void {
-  const win = iframeRef.value?.contentWindow;
-  if (!win) return;
-  const theme = resolvedTheme.value;
   const targetOrigin = isCrossOriginProxy.value ? sandboxOrigin.value : '*';
   try {
     win.postMessage(
       {
         channel: WIDGET_CHANNEL,
         token: widgetToken,
-        type: 'theme',
-        payload: {
-          theme,
-          cssVars: readThemeCssVars(theme),
-        },
+        type,
+        payload,
       },
       targetOrigin,
     );
@@ -134,9 +113,60 @@ function pushThemeUpdate(): void {
   }
 }
 
-function handleProxyLoad(): void {
-  if (isCrossOriginProxy.value && !proxyReady.value) {
-    pushRenderToProxy();
+function pushStreamPatch(): void {
+  if (!isStreaming.value) return;
+  const parts = streamingParts.value;
+  if (!parts.bodyHtml) return;
+  postToFrame('stream_patch', parts);
+}
+
+function pushInitialProxyDoc(): void {
+  if (!isCrossOriginProxy.value) return;
+  const theme = resolvedTheme.value;
+  if (isStreaming.value) {
+    const shell = buildWidgetStreamingSrcdoc(
+      theme,
+      readThemeCssVars(theme),
+      widgetToken,
+      WIDGET_INNER_CHANNEL,
+    );
+    postToFrame('render', { srcdoc: shell });
+    streamingShellMounted.value = true;
+    if (streamPatchTimer) clearTimeout(streamPatchTimer);
+    streamPatchTimer = setTimeout(() => {
+      pushStreamPatch();
+    }, 60);
+    return;
+  }
+
+  streamingShellMounted.value = false;
+  const srcdoc = buildWidgetSrcdoc(
+    widgetCode.value,
+    theme,
+    readThemeCssVars(theme),
+    widgetToken,
+    WIDGET_INNER_CHANNEL,
+  );
+  postToFrame('render', { srcdoc });
+}
+
+function pushThemeUpdate(): void {
+  const theme = resolvedTheme.value;
+  postToFrame('theme', {
+    theme,
+    cssVars: readThemeCssVars(theme),
+  });
+}
+
+function handleFrameLoad(): void {
+  if (isCrossOriginProxy.value) {
+    if (!proxyReady.value) {
+      pushInitialProxyDoc();
+    }
+    return;
+  }
+  if (isStreaming.value) {
+    pushStreamPatch();
   }
 }
 
@@ -159,13 +189,17 @@ function handleWindowMessage(event: MessageEvent): void {
 
   if (data.type === 'proxy_ready') {
     proxyReady.value = true;
-    pushRenderToProxy();
+    pushInitialProxyDoc();
+    return;
+  }
+
+  if (data.type === 'stream_ready') {
+    pushStreamPatch();
     return;
   }
 
   if (data.type === 'resize') {
-    const nextHeight = clampWidgetHeight(data.payload?.height);
-    frameHeight.value = nextHeight;
+    frameHeight.value = clampWidgetHeight(data.payload?.height);
     return;
   }
 
@@ -193,60 +227,53 @@ function handleWindowMessage(event: MessageEvent): void {
   }
 }
 
-function handleKeyDown(event: KeyboardEvent): void {
-  if (event.key === 'Escape' && isFullscreen.value) {
-    isFullscreen.value = false;
-  }
-}
-
-async function handleCopyCode(): Promise<void> {
-  if (!widgetCode.value) return;
-  const ok = await copyTextToClipboard(widgetCode.value);
-  if (!ok) return;
-  copied.value = true;
-  if (copyTimer) clearTimeout(copyTimer);
-  copyTimer = setTimeout(() => {
-    copied.value = false;
-  }, 2000);
-}
-
 function handlePromoteToTask(): void {
-  if (props.busy) return;
-  emit('promote-task', {
-    title: widgetTitle.value,
-    code: widgetCode.value,
-  });
+  if (props.busy || isStreaming.value) return;
+  emit('promote-task', { title: widgetTitle.value });
 }
 
 watch(resolvedTheme, () => {
   pushThemeUpdate();
 });
 
-watch(widgetCode, () => {
-  if (isCrossOriginProxy.value && proxyReady.value) {
-    pushRenderToProxy();
+watch(
+  () => props.block.meta?.heightHint,
+  (hint) => {
+    if (hint != null) {
+      frameHeight.value = clampWidgetHeight(hint);
+    }
+  },
+);
+
+watch(isStreaming, (streaming, prevStreaming) => {
+  if (!streaming && prevStreaming && isCrossOriginProxy.value) {
+    pushInitialProxyDoc();
   }
 });
 
-watch(activeTab, (tab) => {
-  if (tab === 'preview') {
-    proxyReady.value = false;
+watch(widgetCode, () => {
+  if (isStreaming.value) {
+    if (isCrossOriginProxy.value && !streamingShellMounted.value && proxyReady.value) {
+      pushInitialProxyDoc();
+    } else {
+      pushStreamPatch();
+    }
+  } else if (isCrossOriginProxy.value && proxyReady.value) {
+    pushInitialProxyDoc();
   }
 });
 
 onMounted(() => {
   if (typeof window !== 'undefined') {
     window.addEventListener('message', handleWindowMessage);
-    window.addEventListener('keydown', handleKeyDown);
   }
 });
 
 onBeforeUnmount(() => {
-  if (copyTimer) clearTimeout(copyTimer);
   if (noticeTimer) clearTimeout(noticeTimer);
+  if (streamPatchTimer) clearTimeout(streamPatchTimer);
   if (typeof window !== 'undefined') {
     window.removeEventListener('message', handleWindowMessage);
-    window.removeEventListener('keydown', handleKeyDown);
   }
 });
 </script>
@@ -254,130 +281,65 @@ onBeforeUnmount(() => {
 <template>
   <section
     data-testid="inline-widget-card"
-    :class="
-      isFullscreen
-        ? 'fixed inset-4 z-50 flex flex-col overflow-hidden rounded-2xl border shadow-2xl wa-elevated'
-        : 'min-w-0 max-w-full overflow-hidden rounded-2xl border shadow-2xs wa-elevated'
-    "
-    style="border-color: var(--wa-border-strong)"
+    class="min-w-0 max-w-full overflow-hidden rounded-2xl border shadow-2xs"
+    style="border-color: var(--wa-border-strong); background-color: var(--wa-bg-surface)"
   >
-    <!-- Header Toolbar -->
-    <header
-      class="flex flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2 wa-subtle"
-      style="border-color: var(--wa-border)"
+    <div
+      v-if="showTopBar"
+      class="flex items-center justify-end gap-2 px-3 pt-2.5"
     >
-      <div class="flex min-w-0 items-center gap-2">
-        <Sparkles class="h-3.5 w-3.5 shrink-0" style="color: var(--wa-brand)" aria-hidden="true" />
-        <span
-          class="truncate text-xs font-semibold tracking-tight"
-          style="color: var(--wa-text-primary)"
-        >
-          {{ widgetTitle }}
-        </span>
-        <span
-          data-testid="widget-sandbox-badge"
-          class="hidden shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-medium sm:inline-flex"
-          style="background-color: var(--wa-emerald-soft); color: var(--wa-emerald-text)"
-          :title="isCrossOriginProxy ? '运行于独立无 Cookie 跨源双层沙箱' : '运行于不透明空源严格 CSP 沙箱'"
-        >
-          <ShieldCheck class="h-3 w-3" aria-hidden="true" />
-          <span>{{ isCrossOriginProxy ? '跨源沙箱' : '隔离沙箱' }}</span>
-        </span>
-      </div>
+      <span
+        v-if="isStreaming"
+        data-testid="widget-streaming-indicator"
+        class="inline-flex items-center gap-1.5 text-[11px] font-medium"
+        style="color: var(--wa-text-muted)"
+      >
+        <span class="h-1.5 w-1.5 animate-pulse rounded-full" style="background-color: var(--wa-brand)" aria-hidden="true" />
+        <span>正在构建交互界面…</span>
+      </span>
 
-      <div class="flex shrink-0 items-center gap-1">
-        <!-- Preview / Code Switcher -->
-        <div
-          class="inline-flex items-center rounded-lg border p-0.5 wa-surface"
-          style="border-color: var(--wa-border)"
-        >
-          <button
-            type="button"
-            data-testid="widget-tab-preview"
-            class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition"
-            :style="
-              activeTab === 'preview'
-                ? 'background-color: var(--wa-brand-soft); color: var(--wa-brand-text)'
-                : 'color: var(--wa-text-muted)'
-            "
-            @click="activeTab = 'preview'"
-          >
-            <Eye class="h-3 w-3" aria-hidden="true" />
-            <span>预览</span>
-          </button>
-          <button
-            type="button"
-            data-testid="widget-tab-code"
-            class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition"
-            :style="
-              activeTab === 'code'
-                ? 'background-color: var(--wa-brand-soft); color: var(--wa-brand-text)'
-                : 'color: var(--wa-text-muted)'
-            "
-            @click="activeTab = 'code'"
-          >
-            <Code2 class="h-3 w-3" aria-hidden="true" />
-            <span>源码</span>
-          </button>
-        </div>
-
-        <button
-          type="button"
-          data-testid="widget-copy-btn"
-          title="复制源码"
-          class="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium transition hover:bg-black/[0.05] dark:hover:bg-white/[0.06]"
-          style="color: var(--wa-text-secondary)"
-          @click="handleCopyCode"
-        >
-          <Check v-if="copied" class="h-3.5 w-3.5 text-emerald-500" aria-hidden="true" />
-          <Copy v-else class="h-3.5 w-3.5" aria-hidden="true" />
-          <span class="hidden sm:inline">{{ copied ? '已复制' : '复制' }}</span>
-        </button>
-
-        <button
-          v-if="canPromoteToTask"
-          type="button"
-          data-testid="widget-promote-task-btn"
-          :disabled="busy"
-          title="升格至 Task 模式继续开发并发布为独立网页"
-          class="inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-45 wa-surface"
-          style="border-color: var(--wa-border); color: var(--wa-brand-text)"
-          @click="handlePromoteToTask"
-        >
-          <span>转到 Task</span>
-          <ArrowUpRight class="h-3 w-3" aria-hidden="true" />
-        </button>
-
-        <button
-          type="button"
-          data-testid="widget-fullscreen-btn"
-          :title="isFullscreen ? '退出全屏 (Esc)' : '全屏查看'"
-          class="inline-flex h-7 w-7 items-center justify-center rounded-lg transition hover:bg-black/[0.05] dark:hover:bg-white/[0.06]"
-          style="color: var(--wa-text-secondary)"
-          @click="isFullscreen = !isFullscreen"
-        >
-          <Minimize2 v-if="isFullscreen" class="h-3.5 w-3.5" aria-hidden="true" />
-          <Maximize2 v-else class="h-3.5 w-3.5" aria-hidden="true" />
-        </button>
-      </div>
-    </header>
+      <button
+        v-else-if="canPromoteToTask"
+        type="button"
+        data-testid="widget-promote-task-btn"
+        :disabled="busy"
+        title="转到 Task 模式深化并发布"
+        class="inline-flex h-6.5 items-center gap-0.5 rounded-full border px-2.5 text-[11.5px] font-medium transition hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-45 wa-subtle"
+        style="border-color: var(--wa-border); color: var(--wa-brand-text)"
+        @click="handlePromoteToTask"
+      >
+        <span>Task</span>
+        <ArrowUpRight class="h-3.5 w-3.5" aria-hidden="true" />
+      </button>
+    </div>
 
     <div
       v-if="promptNotice"
       role="status"
       data-testid="widget-prompt-notice"
-      class="border-b px-3.5 py-1.5 text-[11.5px]"
-      style="background-color: var(--wa-brand-soft); border-color: var(--wa-border); color: var(--wa-brand-text)"
+      class="mx-3 mt-2 rounded-xl px-3 py-1.5 text-[11.5px]"
+      style="background-color: var(--wa-brand-soft); color: var(--wa-brand-text)"
     >
       {{ promptNotice }}
     </div>
 
-    <!-- Preview Stage -->
+    <!-- Progressive Streaming Skeleton before HTML body arrives -->
     <div
-      v-if="activeTab === 'preview'"
-      :class="isFullscreen ? 'min-h-0 flex-1' : 'w-full'"
-      style="background-color: var(--wa-bg-surface)"
+      v-if="showSkeleton"
+      data-testid="widget-streaming-skeleton"
+      class="space-y-3 p-4"
     >
+      <div class="h-5 w-1/3 animate-pulse rounded-lg wa-subtle" />
+      <div class="h-24 w-full animate-pulse rounded-xl wa-subtle" />
+      <div class="grid grid-cols-3 gap-2">
+        <div class="h-9 animate-pulse rounded-xl wa-subtle" />
+        <div class="h-9 animate-pulse rounded-xl wa-subtle" />
+        <div class="h-9 animate-pulse rounded-xl wa-subtle" />
+      </div>
+    </div>
+
+    <!-- Sandboxed Widget Stage -->
+    <div v-else class="w-full" style="background-color: var(--wa-bg-surface)">
       <iframe
         v-if="isCrossOriginProxy"
         ref="iframeRef"
@@ -386,9 +348,9 @@ onBeforeUnmount(() => {
         sandbox="allow-scripts allow-same-origin allow-forms"
         referrerpolicy="no-referrer"
         class="block w-full border-0 bg-transparent transition-[height] duration-150"
-        :style="isFullscreen ? 'height: 100%;' : `height: ${frameHeight}px;`"
+        :style="`height: ${frameHeight}px;`"
         :title="widgetTitle"
-        @load="handleProxyLoad"
+        @load="handleFrameLoad"
       />
       <iframe
         v-else
@@ -398,26 +360,10 @@ onBeforeUnmount(() => {
         sandbox="allow-scripts allow-forms"
         referrerpolicy="no-referrer"
         class="block w-full border-0 bg-transparent transition-[height] duration-150"
-        :style="isFullscreen ? 'height: 100%;' : `height: ${frameHeight}px;`"
+        :style="`height: ${frameHeight}px;`"
         :title="widgetTitle"
+        @load="handleFrameLoad"
       />
     </div>
-
-    <!-- Safe Read-Only Source View (Zero v-html) -->
-    <div
-      v-else
-      :class="isFullscreen ? 'min-h-0 flex-1 overflow-auto' : 'max-h-[420px] overflow-auto'"
-      class="wa-code-surface"
-    >
-      <pre class="p-3.5 font-mono text-[12px] leading-relaxed text-slate-100"><code>{{ widgetCode }}</code></pre>
-    </div>
   </section>
-
-  <!-- Fullscreen Backdrop -->
-  <div
-    v-if="isFullscreen"
-    class="fixed inset-0 z-40 bg-slate-950/45 backdrop-blur-[2px]"
-    aria-hidden="true"
-    @click="isFullscreen = false"
-  />
 </template>

@@ -839,7 +839,7 @@ export function buildRenderSegments(blocks: MessageBlock[]): RenderSegment[] {
         );
         const widgetSeg: RenderSegment = {
           kind: 'inline_widget',
-          key: `widget-${block.artifactId}-${i}`,
+          key: `widget-${block.artifactId}`,
           block,
         };
         if (existingSegIdx >= 0) {

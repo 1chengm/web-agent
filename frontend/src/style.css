@@ -406,6 +406,16 @@ button:not(:disabled):active {
     inset: auto;
     margin: 0 0 0.375rem 0;
   }
+
+  @media (max-width: 639px) {
+    .wa-telemetry-popover:not(.wa-turn-usage-popover) {
+      position: fixed;
+      position-anchor: none;
+      position-area: none;
+      inset: auto;
+      margin: 0;
+    }
+  }
 }
 
 @supports not (position-area: block-start) {

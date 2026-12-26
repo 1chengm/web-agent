@@ -48,17 +48,29 @@ const quotaSummaryText = computed(() => {
   return `剩余 ${formatCompactTokens(q.availableAmount)}`;
 });
 
+function isCompactViewport(): boolean {
+  return typeof window !== 'undefined' && window.innerWidth < 640;
+}
+
 function computeFallbackCoords(): Record<string, string> {
   const trigger = triggerRef.value;
   if (!trigger || typeof window === 'undefined') return {};
   const rect = trigger.getBoundingClientRect();
-  const widthPx = 288;
   const margin = 12;
+  const bottom = Math.max(margin, window.innerHeight - rect.top + 8);
+  if (window.innerWidth < 640) {
+    return {
+      left: `${margin}px`,
+      right: `${margin}px`,
+      bottom: `${Math.round(bottom)}px`,
+      width: 'auto',
+    };
+  }
+  const widthPx = 288;
   const left = Math.min(
     Math.max(margin, rect.right - widthPx),
     Math.max(margin, window.innerWidth - widthPx - margin),
   );
-  const bottom = Math.max(margin, window.innerHeight - rect.top + 8);
   return {
     left: `${Math.round(left)}px`,
     bottom: `${Math.round(bottom)}px`,
@@ -68,7 +80,7 @@ function computeFallbackCoords(): Record<string, string> {
 function openMenu(): void {
   void modelStore.loadAvailableModels();
   void modelStore.loadQuota();
-  if (!supportsAnchorPositioning()) {
+  if (!supportsAnchorPositioning() || isCompactViewport()) {
     fallbackStyle.value = computeFallbackCoords();
   } else {
     fallbackStyle.value = {};
@@ -142,17 +154,32 @@ function handleDocClick(event: MouseEvent): void {
   }
 }
 
+function handleResize(): void {
+  if (!isOpen.value) return;
+  if (!supportsAnchorPositioning() || isCompactViewport()) {
+    fallbackStyle.value = computeFallbackCoords();
+  } else {
+    fallbackStyle.value = {};
+  }
+}
+
 onMounted(() => {
   void modelStore.loadAvailableModels();
   void modelStore.loadQuota();
   if (typeof document !== 'undefined') {
     document.addEventListener('click', handleDocClick);
   }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('resize', handleResize);
+  }
 });
 
 onBeforeUnmount(() => {
   if (typeof document !== 'undefined') {
     document.removeEventListener('click', handleDocClick);
+  }
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('resize', handleResize);
   }
 });
 </script>
@@ -284,22 +311,19 @@ onBeforeUnmount(() => {
   border-color: var(--wa-border);
   position: fixed;
   z-index: 60;
+  inset: auto;
+  margin: 0;
 }
 
-@supports (position-area: block-start) {
-  .wa-model-popover[popover] {
-    position-anchor: --composer-model-selector;
-    position-area: block-start span-inline-start;
-    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
-    inset: auto;
-    margin: 0 0 8px 0;
-  }
-}
-
-@supports not (position-area: block-start) {
-  .wa-model-popover[popover] {
-    inset: auto;
-    margin: 0;
+@media (min-width: 640px) {
+  @supports (position-area: block-start) {
+    .wa-model-popover[popover] {
+      position-anchor: --composer-model-selector;
+      position-area: block-start span-inline-start;
+      position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+      inset: auto;
+      margin: 0 0 8px 0;
+    }
   }
 }
 </style>

@@ -1,6 +1,6 @@
 # Epsilon（web-agent）文档索引
 
-> 当前代码版本：**`v0.10.6`**（2026-12-26）  
+> 当前代码版本：**`v0.10.7`**（2026-12-26）  
 > 线上地址：`https://www.epsilon.beauty` · 沙箱域：`https://sandbox.epsilon.beauty` · 仓库：`https://cnb.cool/1chengm/web-agent`
 
 ---

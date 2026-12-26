@@ -9,6 +9,7 @@ import io.agentscope.core.event.ModelCallEndEvent;
 import io.agentscope.core.event.ModelCallStartEvent;
 import io.agentscope.core.event.TextBlockDeltaEvent;
 import io.agentscope.core.event.ThinkingBlockDeltaEvent;
+import io.agentscope.core.event.ToolCallDeltaEvent;
 import io.agentscope.core.event.ToolCallEndEvent;
 import io.agentscope.core.event.ToolCallStartEvent;
 import io.agentscope.core.event.ToolResultEndEvent;
@@ -246,5 +247,98 @@ class AgentEventMapperTest {
                 .containsEntry("status", "success");
         assertThat(mapper.textPreview()).isEqualTo("第一段第二段");
         assertThat(audited).containsExactly("main:call-9:web_fetch:https://example.com:2500:true");
+    }
+
+    @Test
+    void streamsInteractiveWidgetDeltasAndReusesArtifactIdOnReady() {
+        List<CapturedFrame> emitted = new ArrayList<>();
+        AtomicInteger seq = new AtomicInteger(0);
+        TurnEventPublisher publisher = (turnId, type, data) -> {
+            int s = seq.incrementAndGet();
+            emitted.add(new CapturedFrame(s, type, data));
+            return s;
+        };
+
+        var clock = new java.util.concurrent.atomic.AtomicLong(1_000L);
+        java.time.Clock fakeClock = new java.time.Clock() {
+            @Override
+            public java.time.ZoneId getZone() {
+                return java.time.ZoneOffset.UTC;
+            }
+
+            @Override
+            public java.time.Clock withZone(java.time.ZoneId zone) {
+                return this;
+            }
+
+            @Override
+            public Instant instant() {
+                return Instant.ofEpochMilli(clock.get());
+            }
+        };
+
+        AgentEventMapper mapper = new AgentEventMapper(404L, publisher, null, 1_000_000, 1_000L, fakeClock);
+        mapper.handleAgentEvent(
+                new ToolCallStartEvent("r1", "w-call-1", "render_interactive_widget"),
+                EventSourceEnum.MAIN);
+
+        clock.addAndGet(150L);
+        mapper.handleAgentEvent(
+                new ToolCallDeltaEvent("r1", "w-call-1", "render_interactive_widget",
+                        "{\"title\":\"英语单词卡\",\"heightHint\":420,\"code\":\"<style>.card{color:red}</style>"),
+                EventSourceEnum.MAIN);
+
+        clock.addAndGet(150L);
+        mapper.handleAgentEvent(
+                new ToolCallDeltaEvent("r1", "w-call-1", "",
+                        "<div class=\\\"card\\\"><h3>refactor</h3><p>" + "说明文字".repeat(20) + "</p></div>\"}"),
+                EventSourceEnum.MAIN);
+
+        mapper.handleAgentEvent(
+                new ToolCallEndEvent("r1", "w-call-1", "render_interactive_widget"),
+                EventSourceEnum.MAIN);
+
+        List<CapturedFrame> artifactFrames = emitted.stream()
+                .filter(f -> f.type() == SseEventTypeEnum.ARTIFACT_UPDATE)
+                .toList();
+        assertThat(artifactFrames.size()).isGreaterThanOrEqualTo(3);
+
+        Long streamingId = (Long) artifactFrames.get(0).data().get("artifactId");
+        assertThat(streamingId).isNotNull().isPositive();
+        assertThat(artifactFrames).allSatisfy(f -> {
+            assertThat(f.data().get("artifactId")).isEqualTo(streamingId);
+            assertThat(f.data().get("kind")).isEqualTo(ArtifactKindEnum.INLINE_WIDGET.getCode());
+            assertThat(f.data().get("status")).isEqualTo(ArtifactStatusEnum.GENERATING.getStreamCode());
+        });
+        @SuppressWarnings("unchecked")
+        Map<String, Object> lastStreamingMeta = (Map<String, Object>) artifactFrames.get(artifactFrames.size() - 1).data().get("meta");
+        assertThat(String.valueOf(lastStreamingMeta.get("code"))).contains("<div class=\"card\"><h3>refactor</h3>");
+        assertThat(lastStreamingMeta.get("heightHint")).isEqualTo(420);
+
+        // 流式 GENERATING 帧不提前写入持久化 blocks
+        assertThat(mapper.snapshotBlocks())
+                .noneMatch(b -> ArtifactKindEnum.INLINE_WIDGET.getCode().equals(b.get("kind")));
+
+        // 工具终态复领同一个 artifactId 并落库
+        long claimedId = mapper.claimWidgetArtifactId("w-call-1");
+        assertThat(claimedId).isEqualTo(streamingId);
+        mapper.emitArtifactUpdate(
+                claimedId,
+                ArtifactKindEnum.INLINE_WIDGET,
+                ArtifactStatusEnum.READY,
+                "英语单词卡",
+                null,
+                null,
+                null,
+                null,
+                Map.of("widgetType", "html", "heightHint", 420, "code", "<div class=\"card\">done</div>"));
+        assertThat(mapper.snapshotBlocks())
+                .filteredOn(b -> ArtifactKindEnum.INLINE_WIDGET.getCode().equals(b.get("kind")))
+                .hasSize(1)
+                .first()
+                .satisfies(b -> {
+                    assertThat(b.get("artifactId")).isEqualTo(streamingId);
+                    assertThat(b.get("status")).isEqualTo(ArtifactStatusEnum.READY.getStreamCode());
+                });
     }
 }

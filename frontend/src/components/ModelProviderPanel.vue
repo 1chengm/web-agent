@@ -353,19 +353,19 @@ function protocolBadge(proto: ModelProtocol): string {
   <div data-testid="model-provider-panel" class="space-y-4">
     <!-- Built-in Platform Provider Row -->
     <div
-      class="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border px-3.5 py-3 sm:px-4 wa-surface"
+      class="flex items-start justify-between gap-2.5 rounded-2xl border px-3.5 py-3 sm:items-center sm:px-4 wa-surface"
       style="border-color: var(--wa-border)"
     >
-      <div class="min-w-0">
-        <div class="flex items-center gap-2">
-          <Sparkles class="h-4 w-4 text-emerald-500" aria-hidden="true" />
+      <div class="min-w-0 flex-1">
+        <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <Sparkles class="h-4 w-4 shrink-0 text-emerald-500" aria-hidden="true" />
           <span class="text-sm font-semibold" style="color: var(--wa-text-primary)">
             平台默认模型
           </span>
-          <span class="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
+          <span class="h-2 w-2 shrink-0 rounded-full bg-emerald-500" aria-hidden="true" />
           <span class="text-xs text-emerald-600 dark:text-emerald-400">已就绪</span>
         </div>
-        <p class="mt-0.5 truncate text-xs" style="color: var(--wa-text-muted)">
+        <p class="mt-0.5 break-words text-xs sm:truncate" style="color: var(--wa-text-muted)">
           默认槽位：{{ platformModelName }} · 消耗平台免费 Token 配额
         </p>
       </div>
@@ -408,7 +408,7 @@ function protocolBadge(proto: ModelProtocol): string {
         v-for="item in providers"
         :key="item.id"
         :data-testid="`provider-card-${item.providerCode}`"
-        class="rounded-2xl border px-4 py-3 wa-surface"
+        class="rounded-2xl border px-3.5 py-3 sm:px-4 wa-surface"
         style="border-color: var(--wa-border)"
       >
         <div class="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
@@ -661,7 +661,7 @@ function protocolBadge(proto: ModelProtocol): string {
             <div
               v-for="(row, idx) in models"
               :key="idx"
-              class="flex flex-wrap items-center gap-2 rounded-xl border p-2 wa-surface"
+              class="grid grid-cols-1 gap-2 rounded-xl border p-2.5 sm:flex sm:flex-wrap sm:items-center sm:p-2 wa-surface"
               style="border-color: var(--wa-border)"
             >
               <input
@@ -669,7 +669,7 @@ function protocolBadge(proto: ModelProtocol): string {
                 :data-testid="`provider-model-id-${idx}`"
                 type="text"
                 :placeholder="currentProtocolMeta.placeholderModel"
-                class="min-h-8 min-w-[160px] flex-1 rounded-lg border px-2.5 py-1 font-mono text-xs outline-none focus:border-[#0D6E76]"
+                class="min-h-8 w-full rounded-lg border px-2.5 py-1 font-mono text-xs outline-none focus:border-[#0D6E76] sm:min-w-[160px] sm:flex-1"
                 style="border-color: var(--wa-border); color: var(--wa-text-primary); background-color: transparent"
               />
               <input
@@ -680,21 +680,23 @@ function protocolBadge(proto: ModelProtocol): string {
                 class="min-h-8 w-full rounded-lg border px-2.5 py-1 text-xs outline-none focus:border-[#0D6E76] sm:w-36"
                 style="border-color: var(--wa-border); color: var(--wa-text-primary); background-color: transparent"
               />
-              <label
-                class="inline-flex cursor-pointer items-center gap-1.5 px-1 text-[11.5px]"
-                style="color: var(--wa-text-secondary)"
-              >
-                <input v-model="row.supportsThinking" type="checkbox" class="accent-[#0D6E76]" />
-                <span>支持思考</span>
-              </label>
-              <button
-                type="button"
-                aria-label="移除该模型"
-                class="inline-flex h-7 w-7 items-center justify-center rounded-lg text-red-500 transition hover:bg-red-500/10"
-                @click="removeModelRow(idx)"
-              >
-                <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
+              <div class="flex items-center justify-between gap-2 sm:contents">
+                <label
+                  class="inline-flex cursor-pointer items-center gap-1.5 px-1 text-[11.5px]"
+                  style="color: var(--wa-text-secondary)"
+                >
+                  <input v-model="row.supportsThinking" type="checkbox" class="accent-[#0D6E76]" />
+                  <span>支持思考</span>
+                </label>
+                <button
+                  type="button"
+                  aria-label="移除该模型"
+                  class="inline-flex h-7 w-7 items-center justify-center rounded-lg text-red-500 transition hover:bg-red-500/10"
+                  @click="removeModelRow(idx)"
+                >
+                  <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -714,12 +716,12 @@ function protocolBadge(proto: ModelProtocol): string {
           {{ testResult.text }}
         </p>
 
-        <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+        <div class="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:items-center sm:justify-between">
           <button
             type="button"
             data-testid="provider-form-test-btn"
             :disabled="testing || saving"
-            class="inline-flex min-h-8.5 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition hover:opacity-85 disabled:opacity-50 wa-surface"
+            class="inline-flex min-h-8.5 w-full items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition hover:opacity-85 disabled:opacity-50 sm:w-auto wa-surface"
             style="border-color: var(--wa-border); color: var(--wa-text-primary)"
             @click="handleTestForm"
           >
@@ -728,10 +730,10 @@ function protocolBadge(proto: ModelProtocol): string {
             <span>测试连接</span>
           </button>
 
-          <div class="flex items-center gap-2">
+          <div class="flex items-center justify-end gap-2">
             <button
               type="button"
-              class="inline-flex min-h-8.5 items-center rounded-xl border px-3.5 py-1.5 text-xs font-medium transition hover:opacity-85 wa-surface"
+              class="inline-flex min-h-8.5 flex-1 items-center justify-center rounded-xl border px-3.5 py-1.5 text-xs font-medium transition hover:opacity-85 sm:flex-initial wa-surface"
               style="border-color: var(--wa-border); color: var(--wa-text-secondary)"
               @click="resetForm"
             >
@@ -741,7 +743,7 @@ function protocolBadge(proto: ModelProtocol): string {
               type="submit"
               data-testid="provider-save-btn"
               :disabled="saving"
-              class="inline-flex min-h-8.5 items-center gap-1.5 rounded-xl px-4 py-1.5 text-xs font-semibold transition disabled:opacity-50"
+              class="inline-flex min-h-8.5 flex-1 items-center justify-center gap-1.5 rounded-xl px-4 py-1.5 text-xs font-semibold transition disabled:opacity-50 sm:flex-initial"
               style="background-color: var(--wa-brand); color: var(--wa-brand-fg)"
             >
               <Loader2 v-if="saving" class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />

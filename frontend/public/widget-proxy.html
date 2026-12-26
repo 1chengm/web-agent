@@ -62,6 +62,11 @@
 
             if (data.type === 'render' && innerFrame && data.payload && typeof data.payload.srcdoc === 'string') {
               innerFrame.srcdoc = data.payload.srcdoc;
+            } else if (data.type === 'stream_patch' && innerFrame && innerFrame.contentWindow) {
+              innerFrame.contentWindow.postMessage(
+                { channel: INNER_CHANNEL, token: activeToken, type: 'stream_patch', payload: data.payload || {} },
+                '*'
+              );
             } else if (data.type === 'theme' && innerFrame && innerFrame.contentWindow) {
               innerFrame.contentWindow.postMessage(
                 { channel: INNER_CHANNEL, token: activeToken, type: 'theme', payload: data.payload || {} },
@@ -76,7 +81,10 @@
             innerFrame &&
             event.source === innerFrame.contentWindow &&
             data.token === activeToken &&
-            (data.type === 'resize' || data.type === 'send_prompt' || data.type === 'copy')
+            (data.type === 'resize' ||
+              data.type === 'send_prompt' ||
+              data.type === 'copy' ||
+              data.type === 'stream_ready')
           ) {
             postToParent(data.type, data.payload);
           }

@@ -21,7 +21,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'preview-artifact', block: ArtifactBlock): void;
   (e: 'send-prompt', text: string): void;
-  (e: 'promote-task', payload: { title: string; code: string }): void;
+  (e: 'promote-task', payload: { title: string }): void;
 }>();
 
 const segments = computed(() => buildRenderSegments(props.blocks));
