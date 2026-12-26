@@ -131,13 +131,13 @@ public final class SiteConstant {
     public static final String NODE_TYPE_FILE = "file";
 
     /**
-     * 与 {@code docs/nginx-sites.conf} 对齐的基线内容安全策略（CSP）响应头。
+     * 静态站点内容安全策略（CSP）响应头。
      */
     public static final String BASELINE_CSP_HEADER =
-            "default-src 'self' data: blob: https:; script-src 'self' 'unsafe-inline'; "
-                    + "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; "
-                    + "font-src 'self' data: https:; connect-src 'none'; form-action 'none'; "
-                    + "object-src 'none'; base-uri 'self'; frame-ancestors 'self';";
+            "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; "
+                    + "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+                    + "font-src 'self' data:; connect-src 'none'; form-action 'none'; "
+                    + "object-src 'none'; base-uri 'self';";
 
     private SiteConstant() {
     }

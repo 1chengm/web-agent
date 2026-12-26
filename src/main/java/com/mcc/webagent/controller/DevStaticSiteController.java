@@ -2,11 +2,8 @@ package com.mcc.webagent.controller;
 
 import com.mcc.webagent.common.constant.HttpHeaderConstant;
 import com.mcc.webagent.common.constant.SiteConstant;
-import com.mcc.webagent.common.util.JwtUtils;
 import com.mcc.webagent.common.util.SitePathUtils;
 import com.mcc.webagent.config.WebAgentProperties;
-import com.mcc.webagent.model.param.SiteAccessParam;
-import com.mcc.webagent.service.SiteService;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -27,8 +24,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Windows 本地开发态静态站点托管兜底控制器（镜像 {@code docs/nginx-sites.conf} 行为）。
- * 生产环境默认关闭，仅在 {@code webagent.site.dev-static-serving=true} 时启用。
+ * 本地开发态静态站点直出控制器，仅在 {@code webagent.site.dev-static-serving=true} 时启用。
  *
  * @author mcc
  * @since 2026-11-24
@@ -43,8 +39,6 @@ public class DevStaticSiteController {
     private static final Pattern PREVIEW_NO_SLASH = Pattern.compile("^/sites-preview/([0-9]+)/([0-9]+)/v([0-9]+)$");
     private static final Pattern PREVIEW_PATH = Pattern.compile("^/sites-preview/([0-9]+)/([0-9]+)/v([0-9]+)(/.*)$");
 
-    private final SiteService siteService;
-    private final JwtUtils jwtUtils;
     private final WebAgentProperties properties;
 
     @GetMapping({"/sites/**", "/sites-preview/**"})
@@ -55,12 +49,6 @@ public class DevStaticSiteController {
                     .header(HttpHeaders.LOCATION, uri + "/")
                     .build();
         }
-
-        SiteAccessParam accessParam = new SiteAccessParam(uri, jwtUtils.extractCookieToken(request));
-        if (!siteService.authorizeSiteAccess(accessParam)) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-        }
-
         return resolveAndServeFile(uri);
     }
 

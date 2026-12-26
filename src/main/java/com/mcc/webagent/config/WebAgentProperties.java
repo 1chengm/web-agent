@@ -286,17 +286,30 @@ public class WebAgentProperties {
     }
 
     /**
-     * 站点目录、URL 与校验阈值配置。
+     * 静态站点托管目录、沙箱域名与产物阈值配置。
      */
     @Data
     public static class Site {
         private String rootDir = "/data";
-        private String previewBaseUrl = "";
-        private String publishBaseUrl = "";
+        private String sandboxOrigin = "";
         private int maxLocalVersions = 10;
         private int maxFiles = 500;
         private long maxTotalBytes = 50L * 1024 * 1024;
         private boolean devStaticServing = false;
+
+        /**
+         * 返回去除尾部斜杠的沙箱根源地址。
+         */
+        public String resolveSandboxOrigin() {
+            if (!StringUtils.hasText(sandboxOrigin)) {
+                return "";
+            }
+            String trimmed = sandboxOrigin.trim();
+            while (trimmed.endsWith("/")) {
+                trimmed = trimmed.substring(0, trimmed.length() - 1);
+            }
+            return trimmed;
+        }
     }
 
     /**

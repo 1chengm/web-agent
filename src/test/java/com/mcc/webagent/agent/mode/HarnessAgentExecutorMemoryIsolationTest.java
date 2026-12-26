@@ -123,7 +123,9 @@ class HarnessAgentExecutorMemoryIsolationTest {
     void shouldSwitchToGroupSystemPromptWithoutMemoryToolsInChatModeHandler() {
         HarnessAgentExecutor executor = Mockito.mock(HarnessAgentExecutor.class);
         ChannelTaskInspectTool inspectTool = Mockito.mock(ChannelTaskInspectTool.class);
-        ChatModeHandler handler = new ChatModeHandler(executor, inspectTool);
+        com.mcc.webagent.agent.tool.RenderInteractiveWidgetTool widgetTool =
+                Mockito.mock(com.mcc.webagent.agent.tool.RenderInteractiveWidgetTool.class);
+        ChatModeHandler handler = new ChatModeHandler(executor, inspectTool, widgetTool);
 
         TurnExecutionContext groupCtx = TurnExecutionContext.builder()
                 .userId(900L)

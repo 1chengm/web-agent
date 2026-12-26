@@ -8,7 +8,7 @@ NAMESPACE="${2:?missing namespace}"
 APP_DIR="${3:-/root/web-agent}"
 BUILDER_TAG="${4:-latest}"
 
-mkdir -p "$APP_DIR/data/sites" "$APP_DIR/logs" "$APP_DIR/certs"
+mkdir -p "$APP_DIR/data/sites" "$APP_DIR/logs" "$APP_DIR/certs" "$APP_DIR/sandbox-certs"
 cd "$APP_DIR"
 test -f docker-compose.prod.yml || { echo "缺少 docker-compose.prod.yml"; exit 1; }
 test -f .env || { echo "缺少 .env（请先参考 deploy/.env.example 在 $APP_DIR 创建 .env）"; exit 1; }

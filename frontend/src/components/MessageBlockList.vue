@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import type { ArtifactBlock, MessageBlock } from '@/types/message';
 import { buildRenderSegments } from '@/utils/blocks';
 import ExecutionChain from './ExecutionChain.vue';
+import InlineWidgetCard from './InlineWidgetCard.vue';
 import MarkdownContent from './MarkdownContent.vue';
 import VersionCard from './VersionCard.vue';
 
@@ -13,10 +14,14 @@ const props = defineProps<{
   streaming?: boolean;
   elapsedMs?: number | null;
   liveStatusText?: string | null;
+  canPromoteToTask?: boolean;
+  busy?: boolean;
 }>();
 
 const emit = defineEmits<{
   (e: 'preview-artifact', block: ArtifactBlock): void;
+  (e: 'send-prompt', text: string): void;
+  (e: 'promote-task', payload: { title: string; code: string }): void;
 }>();
 
 const segments = computed(() => buildRenderSegments(props.blocks));
@@ -51,6 +56,16 @@ function sourceBadgeClass(source: string): string {
         :text="seg.text"
         :prefix-badge="seg.source !== 'main' ? sourceLabel(seg.source) : null"
         :prefix-badge-class="sourceBadgeClass(seg.source)"
+      />
+
+      <!-- Inline Sandboxed Interactive HTML/SVG Widget Card (Chat Mode Route B) -->
+      <InlineWidgetCard
+        v-else-if="seg.kind === 'inline_widget'"
+        :block="seg.block"
+        :can-promote-to-task="canPromoteToTask"
+        :busy="busy"
+        @send-prompt="emit('send-prompt', $event)"
+        @promote-task="emit('promote-task', $event)"
       />
 
       <!-- Artifact / Version Card -->

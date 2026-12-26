@@ -58,6 +58,7 @@ export type ArtifactKind =
   | 'site_src'
   | 'ppt'
   | 'research_report'
+  | 'inline_widget'
   | (string & {});
 
 export type ArtifactStreamStatus = 'generating' | 'ready' | 'failed';

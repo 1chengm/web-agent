@@ -51,7 +51,6 @@ import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -80,15 +79,6 @@ public class PublishServiceImpl implements PublishService {
             "(?:src|href)\\s*=\\s*[\"']/assets/", Pattern.CASE_INSENSITIVE);
     private static final Pattern EXTERNAL_SCRIPT_TAG = Pattern.compile(
             "<script\\b[^>]*\\bsrc\\s*=\\s*[\"']https?://", Pattern.CASE_INSENSITIVE);
-    private static final Pattern SECRET_SK_PATTERN = Pattern.compile(
-            "\\bsk-[A-Za-z0-9._-]{16,}\\b");
-    private static final Pattern SECRET_KEY_NAMES = Pattern.compile(
-            "\\b(DASHSCOPE_API_KEY|MINIO_SECRET_KEY|SPRING_DATASOURCE_PASSWORD"
-                    + "|SPRING_DATA_REDIS_PASSWORD|JWT_SECRET|OPENAI-API)\\b");
-    private static final Pattern PRIVATE_KEY_HEADER = Pattern.compile(
-            "-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----");
-    private static final Set<String> TEXT_EXTENSIONS = Set.of(
-            ".html", ".htm", ".js", ".mjs", ".cjs", ".css", ".json", ".svg", ".txt", ".xml", ".map");
 
     private final WebAgentProperties properties;
     private final SiteLinkStrategy siteLinkStrategy;
@@ -165,9 +155,6 @@ public class PublishServiceImpl implements PublishService {
                 if (SiteConstant.INDEX_HTML.equals(normalized)) {
                     hasIndexHtml = true;
                     validateIndexHtml(new String(content, StandardCharsets.UTF_8), errors);
-                }
-                if (isTextFile(normalized)) {
-                    checkSensitivePatterns(normalized, new String(content, StandardCharsets.UTF_8), errors);
                 }
             }
         } catch (IOException e) {
@@ -551,28 +538,6 @@ public class PublishServiceImpl implements PublishService {
         if (EXTERNAL_SCRIPT_TAG.matcher(html).find()) {
             errors.add("dist/index.html 包含禁止的外链 CDN <script src=\"http(s)://...\">，请改用 pnpm add 本地打包");
         }
-    }
-
-    private static void checkSensitivePatterns(String path, String text, List<String> errors) {
-        if (SECRET_SK_PATTERN.matcher(text).find()) {
-            errors.add("产物中检测到疑似 API Key（sk-...）特征：" + path);
-        }
-        if (SECRET_KEY_NAMES.matcher(text).find()) {
-            errors.add("产物中检测到服务端敏感环境变量标识：" + path);
-        }
-        if (PRIVATE_KEY_HEADER.matcher(text).find()) {
-            errors.add("产物中检测到私钥内容：" + path);
-        }
-    }
-
-    private static boolean isTextFile(String path) {
-        String lower = path.toLowerCase(Locale.ROOT);
-        for (String ext : TEXT_EXTENSIONS) {
-            if (lower.endsWith(ext)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private static String computeDeterministicHash(Map<String, byte[]> sortedFiles) {

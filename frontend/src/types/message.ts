@@ -146,4 +146,5 @@ export type RenderSegment =
       hasError: boolean;
     }
   | { kind: 'text'; key: string; source: EventSourceOrigin; text: string }
-  | { kind: 'artifact'; key: string; block: ArtifactBlock };
+  | { kind: 'artifact'; key: string; block: ArtifactBlock }
+  | { kind: 'inline_widget'; key: string; block: ArtifactBlock };

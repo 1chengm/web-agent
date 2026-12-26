@@ -647,9 +647,10 @@ public class ConversationServiceImpl implements ConversationService {
                 : (siteDTO != null ? siteDTO.getId() : null);
         Integer version = resolveArtifactVersion(meta, siteDTO);
         WebAgentProperties.Site siteProps = properties != null ? properties.getSite() : null;
-        String previewUrl = meta.get("previewUrl") instanceof String s && !s.isBlank()
-                ? s
-                : SitePathUtils.previewUrl(siteProps, convPO.getUserId(), siteId, version);
+        String previewUrl = SitePathUtils.previewUrl(siteProps, convPO.getUserId(), siteId, version);
+        if (previewUrl == null && meta.get("previewUrl") instanceof String s && !s.isBlank()) {
+            previewUrl = s;
+        }
 
         if (siteId != null && !meta.containsKey("siteId")) {
             meta.put("siteId", siteId);

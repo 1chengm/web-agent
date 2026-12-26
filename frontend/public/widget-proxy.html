@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Epsilon Widget Sandbox Proxy</title>
+    <style>
+      html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
+      #inner-frame { display: block; width: 100%; height: 100%; border: 0; background: transparent; }
+    </style>
+  </head>
+  <body>
+    <iframe
+      id="inner-frame"
+      sandbox="allow-scripts allow-forms"
+      referrerpolicy="no-referrer"
+      title="Interactive Widget Sandbox"
+    ></iframe>
+    <script>
+      (function () {
+        'use strict';
+
+        var CHANNEL = 'wa-inline-widget';
+        var INNER_CHANNEL = 'wa-inline-widget-inner';
+        var params = new URLSearchParams(window.location.search);
+        var expectedToken = params.get('t') || '';
+        var parentOrigin = normalizeOrigin(params.get('parentOrigin'));
+        var innerFrame = document.getElementById('inner-frame');
+        var activeToken = expectedToken;
+
+        function normalizeOrigin(raw) {
+          if (!raw) return '';
+          try {
+            var u = new URL(raw);
+            if (u.protocol === 'https:') return u.origin;
+            if (u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1')) {
+              return u.origin;
+            }
+          } catch (e) {}
+          return '';
+        }
+
+        function postToParent(type, payload) {
+          if (!window.parent || window.parent === window || !parentOrigin) return;
+          window.parent.postMessage(
+            { channel: CHANNEL, token: activeToken, type: type, payload: payload || null },
+            parentOrigin
+          );
+        }
+
+        window.addEventListener('message', function (event) {
+          var data = event && event.data;
+          if (!data || typeof data !== 'object') return;
+
+          if (data.channel === CHANNEL && event.source === window.parent) {
+            if (!parentOrigin) {
+              parentOrigin = normalizeOrigin(event.origin);
+            }
+            if (!parentOrigin || event.origin !== parentOrigin) return;
+            if (expectedToken && data.token !== expectedToken) return;
+            if (typeof data.token === 'string' && data.token) activeToken = data.token;
+
+            if (data.type === 'render' && innerFrame && data.payload && typeof data.payload.srcdoc === 'string') {
+              innerFrame.srcdoc = data.payload.srcdoc;
+            } else if (data.type === 'theme' && innerFrame && innerFrame.contentWindow) {
+              innerFrame.contentWindow.postMessage(
+                { channel: INNER_CHANNEL, token: activeToken, type: 'theme', payload: data.payload || {} },
+                '*'
+              );
+            }
+            return;
+          }
+
+          if (
+            data.channel === INNER_CHANNEL &&
+            innerFrame &&
+            event.source === innerFrame.contentWindow &&
+            data.token === activeToken &&
+            (data.type === 'resize' || data.type === 'send_prompt' || data.type === 'copy')
+          ) {
+            postToParent(data.type, data.payload);
+          }
+        });
+
+        if (parentOrigin) {
+          postToParent('proxy_ready', { ok: true });
+        }
+      })();
+    </script>
+  </body>
+</html>

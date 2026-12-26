@@ -45,6 +45,16 @@ const previewIframeRef = ref<HTMLIFrameElement | null>(null);
 const inspectorUnavailable = ref(false);
 let inspectorController: PreviewInspectorController | null = null;
 
+const previewOrigin = computed<string | null>(() => {
+  const raw = siteStore.activePreviewUrl;
+  if (!raw || typeof window === 'undefined') return null;
+  try {
+    return new URL(raw, window.location.href).origin;
+  } catch {
+    return null;
+  }
+});
+
 const canInspect = computed(
   () =>
     siteStore.activeTab === 'preview' &&
@@ -57,7 +67,7 @@ const inspectDisabledTooltip = computed(() => {
     return '请切回最新版以点选修改';
   }
   if (inspectorUnavailable.value) {
-    return '当前预览页暂不支持同源元素检查';
+    return '当前预览页暂不支持元素点选检查';
   }
   return '开启后点击预览页中的任意元素以精准修改';
 });
@@ -86,6 +96,7 @@ function attachInspectorIfReady(): void {
   const controller = createPreviewInspector(iframe, {
     siteId: siteStore.site.id,
     version: siteStore.activePreviewVersion,
+    targetOrigin: previewOrigin.value,
     onSelect: (target) => {
       selectionStore.toggleTarget(target);
     },
@@ -963,6 +974,8 @@ async function handleRollback(version: number): Promise<void> {
             ref="previewIframeRef"
             data-testid="preview-iframe"
             :src="siteStore.activePreviewUrl"
+            sandbox="allow-scripts allow-same-origin allow-forms allow-downloads"
+            referrerpolicy="no-referrer"
             class="min-h-0 flex-1 h-full w-full border-0 bg-white"
             title="Web App Preview"
             @load="handleIframeLoad"

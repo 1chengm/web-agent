@@ -17,7 +17,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 export function ensureTrailingSlash(url: string): string {
   if (!url) return url;
-  return url.endsWith('/') ? url : `${url}/`;
+  const hashIdx = url.indexOf('#');
+  const withoutHash = hashIdx >= 0 ? url.slice(0, hashIdx) : url;
+  const hash = hashIdx >= 0 ? url.slice(hashIdx) : '';
+  const queryIdx = withoutHash.indexOf('?');
+  const pathPart = queryIdx >= 0 ? withoutHash.slice(0, queryIdx) : withoutHash;
+  const queryPart = queryIdx >= 0 ? withoutHash.slice(queryIdx) : '';
+  const normalizedPath = pathPart.endsWith('/') ? pathPart : `${pathPart}/`;
+  return `${normalizedPath}${queryPart}${hash}`;
 }
 
 export function parseSiteIdFromUrl(url?: string | null): number | null {
@@ -668,6 +675,17 @@ export function describeToolCall(block: ToolCallBlock): ToolDisplayInfo {
     };
   }
 
+  if (lower === 'render_interactive_widget') {
+    const title = readStringArg(args, ['title']);
+    return {
+      label: '生成交互式组件',
+      target: title ? truncateText(title, 44) : undefined,
+      files: [],
+      icon: 'wrench',
+      isSubAgentActivator: false,
+    };
+  }
+
   return {
     label: `调用工具 ${name}`,
     target: undefined,
@@ -814,6 +832,24 @@ export function buildRenderSegments(blocks: MessageBlock[]): RenderSegment[] {
     const source = normalizeSource('source' in block ? block.source : 'main');
 
     if (block.type === 'artifact') {
+      if (block.kind === 'inline_widget') {
+        flushChain();
+        const existingSegIdx = segments.findIndex(
+          (s) => s.kind === 'inline_widget' && s.block.artifactId === block.artifactId,
+        );
+        const widgetSeg: RenderSegment = {
+          kind: 'inline_widget',
+          key: `widget-${block.artifactId}-${i}`,
+          block,
+        };
+        if (existingSegIdx >= 0) {
+          segments[existingSegIdx] = widgetSeg;
+        } else {
+          segments.push(widgetSeg);
+        }
+        continue;
+      }
+
       // Collect artifacts and render cleanly after the chain & final summary text
       const existingIdx = trailingArtifacts.findIndex(
         (a) => a.block.artifactId === block.artifactId && a.block.version === block.version,

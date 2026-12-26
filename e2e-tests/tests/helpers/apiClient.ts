@@ -421,32 +421,6 @@ export class ApiClient {
     });
   }
 
-  public async checkSiteAuthzDirect(
-    originalUri?: string,
-    cookieValue?: string,
-  ): Promise<ApiResponse<unknown>> {
-    if (!this.backendUrl) {
-      throw new Error('BACKEND_URL is not configured');
-    }
-    const headers: Record<string, string> = {};
-    if (originalUri !== undefined) {
-      headers['X-Original-URI'] = originalUri;
-    }
-    if (cookieValue !== undefined) {
-      headers['Cookie'] = `access_token=${cookieValue}`;
-    } else if (this.cookies.has('access_token')) {
-      headers['Cookie'] = `access_token=${this.cookies.get('access_token')}`;
-    } else if (this.token) {
-      headers['Cookie'] = `access_token=${this.token}`;
-    }
-    return this.request('GET', '/internal/site-authz', {
-      baseUrlOverride: this.backendUrl,
-      authMode: 'none',
-      redirect: 'manual',
-      headers,
-    });
-  }
-
   public async createConversation(
     mode: string,
     title?: string,

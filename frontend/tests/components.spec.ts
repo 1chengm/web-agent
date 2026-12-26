@@ -266,7 +266,7 @@ describe('Components: ChatStream, VersionCard, WebAppCanvas, CodeViewer (Feature
     expect(wrapper.emitted('preview')).toBeTruthy();
   });
 
-  it('WebAppCanvas renders preview iframe without restrictive sandbox, switches to Code tab, and triggers Publish/Rollback', async () => {
+  it('WebAppCanvas renders sandboxed preview iframe, switches to Code tab, and triggers Publish/Rollback', async () => {
     const authStore = useAuthStore();
     authStore.user = makeTestUser({ id: 7, nickname: 'alice' });
 
@@ -315,7 +315,9 @@ describe('Components: ChatStream, VersionCard, WebAppCanvas, CodeViewer (Feature
     const iframe = wrapper.find('[data-testid="preview-iframe"]');
     expect(iframe.exists()).toBe(true);
     expect(iframe.attributes('src')).toBe('/sites-preview/7/15/v2/');
-    expect(iframe.attributes('sandbox')).toBeUndefined();
+    expect(iframe.attributes('sandbox')).toBe(
+      'allow-scripts allow-same-origin allow-forms allow-downloads',
+    );
 
     // Refresh increments nonce
     await wrapper.find('[data-testid="refresh-preview-btn"]').trigger('click');

@@ -69,7 +69,7 @@ pnpm test
 | Variable | Default | Purpose |
 |---|---|---|
 | `BASE_URL` | `http://127.0.0.1` | Nginx entry URL for browser, REST, SSE, `/sites/`, `/sites-preview/` |
-| `BACKEND_URL` | `http://127.0.0.1:8080` | Direct Spring Boot URL for `/internal/site-authz` protocol tests; set empty (`BACKEND_URL=`) to skip direct backend probes |
+| `BACKEND_URL` | `http://127.0.0.1:8080` | Direct Spring Boot URL for optional backend probes |
 | `E2E_TIER` | `all` | Filter tests by `@tier1`..`@tier4` (`all` runs everything) |
 | `E2E_BUILD_TIMEOUT_MS` | `360000` | Timeout (ms) for real LLM + Docker Vite build tests |
 | `E2E_TURN_SUBMIT_MAX_MS` | `100` | Max allowed latency (ms) for `POST /api/chat/turns` |

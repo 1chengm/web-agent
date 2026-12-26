@@ -20,7 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * {@link PublishServiceImpl} 内聚静态产物安全与路径校验单元测试。
+ * {@link PublishServiceImpl} 静态构建产物校验单元测试。
  *
  * @author web-agent
  * @since 2026-11-24
@@ -50,7 +50,7 @@ class PublishServiceImplTest {
     }
 
     @Test
-    void rejectsAbsoluteAssetsExternalCdnDotEnvSecretsAndZipSlip() throws Exception {
+    void rejectsAbsoluteAssetsExternalCdnDotEnvAndZipSlip() throws Exception {
         DistValidationDTO absAssets = publishService.validateDistArchive(createTarGz(Map.of(
                 "index.html", "<script src=\"/assets/index.js\"></script>")));
         assertThat(absAssets.isValid()).isFalse();
@@ -66,12 +66,6 @@ class PublishServiceImplTest {
                 ".env", "FOO=bar")));
         assertThat(dotEnv.isValid()).isFalse();
         assertThat(dotEnv.getErrors()).anyMatch(e -> e.contains(".env"));
-
-        DistValidationDTO secret = publishService.validateDistArchive(createTarGz(Map.of(
-                "index.html", "<html></html>",
-                "assets/app.js", "const k = 'sk-test1234567890abcdef';")));
-        assertThat(secret.isValid()).isFalse();
-        assertThat(secret.getErrors()).anyMatch(e -> e.contains("API Key"));
 
         DistValidationDTO slip = publishService.validateDistArchive(createTarGz(Map.of(
                 "index.html", "<html></html>",

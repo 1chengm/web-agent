@@ -1,7 +1,7 @@
 package com.mcc.webagent.common.constant;
 
 /**
- * HTTP 请求头、响应头、Cookie 与 SSE 协议相关常量类。
+ * HTTP 请求头、响应头、Cookie 与 SSE 协议相关常量。
  *
  * @author web-agent
  * @since 2026-11-24
@@ -27,11 +27,6 @@ public final class HttpHeaderConstant {
      * Cookie SameSite=Lax 策略值。
      */
     public static final String SAME_SITE_LAX = "Lax";
-
-    /**
-     * Nginx auth_request 透传的原始请求 URI 头。
-     */
-    public static final String X_ORIGINAL_URI = "X-Original-URI";
 
     /**
      * SSE 断线重连游标请求头。

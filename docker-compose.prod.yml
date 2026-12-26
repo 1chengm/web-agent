@@ -18,6 +18,7 @@ services:
       TZ: Asia/Shanghai
       WEBAGENT_SITE_ROOT_DIR: /data
       WEBAGENT_SITE_DEV_STATIC_SERVING: "false"
+      WEBAGENT_SITE_SANDBOX_ORIGIN: ${WEBAGENT_SITE_SANDBOX_ORIGIN:-https://sandbox.epsilon.beauty}
       # 沙箱构建镜像按 builder-image/ 目录内容哈希固定（独立于 APP_VERSION，不随每次业务发版重拉）
       WEBAGENT_SANDBOX_IMAGE: ${WEBAGENT_SANDBOX_IMAGE:-docker.cnb.cool/${IMAGE_NAMESPACE:-1chengm/web-agent}/builder:${BUILDER_VERSION:-latest}}
     extra_hosts:
@@ -36,11 +37,16 @@ services:
     container_name: web_agent_frontend
     depends_on:
       - backend
+    environment:
+      MAIN_DOMAIN: ${MAIN_DOMAIN:-www.epsilon.beauty}
+      SANDBOX_DOMAIN: ${SANDBOX_DOMAIN:-sandbox.epsilon.beauty}
     volumes:
-      # 与 backend 共享站点静态目录，Nginx 经 /_authz 鉴权后直出 /sites/ 与 /sites-preview/
+      # 与 backend 共享站点静态目录，由沙箱域 Nginx 静态托管 /sites/ 与 /sites-preview/
       - ./data:/data:ro
-      # 只读挂载宿主机证书目录（1Panel 推送 fullchain.pem & privkey.pem 至 /root/web-agent/certs）
+      # 只读挂载主站证书目录（1Panel 推送 fullchain.pem & privkey.pem 至 /root/web-agent/certs）
       - ${SSL_CERT_DIR:-./certs}:/etc/nginx/certs:ro
+      # 只读挂载独立沙箱域证书目录（若主证书已含 *.epsilon.beauty 泛域名，可直接设 SANDBOX_SSL_CERT_DIR=./certs）
+      - ${SANDBOX_SSL_CERT_DIR:-./sandbox-certs}:/etc/nginx/sandbox-certs:ro
     ports:
       - "80:80"
       - "443:443"

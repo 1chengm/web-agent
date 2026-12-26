@@ -1,18 +1,18 @@
-# 主域名 www.epsilon.beauty HTTPS 配置（由容器启动脚本在检测到证书存在时自动启用）
+# 主域名 HTTPS 配置（由容器启动脚本在检测到证书存在时自动渲染启用）
 
 # HTTP 80 访问主域名时自动 301 跳转至 HTTPS
 server {
     listen 80;
-    server_name www.epsilon.beauty;
+    server_name __MAIN_DOMAIN__;
 
-    return 301 https://www.epsilon.beauty$request_uri;
+    return 301 https://__MAIN_DOMAIN__$request_uri;
 }
 
 # HTTPS 443 主服务入口（TLS 1.2/1.3 + HTTP/2）
 server {
     listen 443 ssl;
     http2 on;
-    server_name www.epsilon.beauty;
+    server_name __MAIN_DOMAIN__;
 
     ssl_certificate /etc/nginx/certs/fullchain.pem;
     ssl_certificate_key /etc/nginx/certs/privkey.pem;

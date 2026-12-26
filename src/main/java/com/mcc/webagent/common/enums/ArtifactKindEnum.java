@@ -56,7 +56,12 @@ public enum ArtifactKindEnum {
     /**
      * 大体积工具输出转存产物。
      */
-    TOOL_OFFLOAD("tool_offload");
+    TOOL_OFFLOAD("tool_offload"),
+
+    /**
+     * Chat 模式 Web 端内联轻量级交互式 HTML/SVG 卡片组件。
+     */
+    INLINE_WIDGET("inline_widget");
 
     private final String code;
 

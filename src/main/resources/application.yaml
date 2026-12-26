@@ -147,8 +147,7 @@ webagent:
       union-id-enabled: ${WEBAGENT_OAUTH_QQ_UNION_ID_ENABLED:false}
   site:
     root-dir: ${WEBAGENT_SITE_ROOT_DIR:/data}
-    preview-base-url: ${WEBAGENT_SITE_PREVIEW_BASE_URL:}
-    publish-base-url: ${WEBAGENT_SITE_PUBLISH_BASE_URL:}
+    sandbox-origin: ${WEBAGENT_SITE_SANDBOX_ORIGIN:}
     max-local-versions: ${WEBAGENT_SITE_MAX_LOCAL_VERSIONS:10}
     max-files: ${WEBAGENT_SITE_MAX_FILES:500}
     max-total-bytes: ${WEBAGENT_SITE_MAX_TOTAL_BYTES:52428800}

@@ -101,4 +101,21 @@ const showTitle = true;
     const transformed = transform(sample, '/workspace/src/App.vue');
     expect(transformed?.code).toContain('<div data-wa-loc="src/App.vue:1:11">');
   });
+
+  it('injects dormant cross-origin postMessage inspector bridge via transformIndexHtml', () => {
+    const plugin = waSourceTaggerPlugin();
+    const transformIndexHtml = plugin.transformIndexHtml as () => Array<{
+      tag: string;
+      attrs?: Record<string, string>;
+      children?: string;
+      injectTo?: string;
+    }>;
+
+    const descriptors = transformIndexHtml();
+    expect(descriptors).toHaveLength(1);
+    expect(descriptors[0].tag).toBe('script');
+    expect(descriptors[0].attrs?.['data-wa-inspector-bridge']).toBe('true');
+    expect(descriptors[0].children).toContain('wa-preview-inspector');
+    expect(descriptors[0].children).toContain('window.parent.postMessage');
+  });
 });

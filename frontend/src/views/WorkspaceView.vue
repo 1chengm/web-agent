@@ -464,7 +464,11 @@ function handleUsePrompt(prompt: string): void {
             class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
             :class="isEmptyCenteredLayout ? 'justify-center pb-8' : ''"
           >
-            <ChatStream :centered-empty="isEmptyCenteredLayout" @use-prompt="handleUsePrompt" />
+            <ChatStream
+              :centered-empty="isEmptyCenteredLayout"
+              @use-prompt="handleUsePrompt"
+              @navigate-conversation="handleSelectConversation"
+            />
             <Composer ref="composerRef" @open-settings="openSettings" />
           </div>
           <IcpFooter v-if="isEmptyCenteredLayout" compact class="shrink-0 pb-2" />

@@ -6,32 +6,26 @@ import com.mcc.webagent.common.enums.SandboxProfileEnum;
 import com.mcc.webagent.common.enums.SiteStatusEnum;
 import com.mcc.webagent.common.exception.BusinessException;
 import com.mcc.webagent.common.util.BeanCopyUtils;
-import com.mcc.webagent.common.util.JwtUtils;
 import com.mcc.webagent.common.util.SitePathUtils;
 import com.mcc.webagent.config.WebAgentProperties;
 import com.mcc.webagent.mapper.DeployVersionMapper;
 import com.mcc.webagent.mapper.SiteMapper;
 import com.mcc.webagent.model.dto.SiteDTO;
-import com.mcc.webagent.model.param.SiteAccessParam;
 import com.mcc.webagent.model.po.DeployVersionPO;
 import com.mcc.webagent.model.po.SitePO;
 import com.mcc.webagent.model.vo.DeployVersionVO;
 import com.mcc.webagent.model.vo.SiteVO;
 import com.mcc.webagent.service.SiteService;
-import com.mcc.webagent.strategy.site.SiteLinkStrategy;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.Optional;
 
 /**
- * {@link SiteService} 默认实现：负责站点元数据查询、版本历史列表及静态站点访问鉴权流水线。
+ * {@link SiteService} 默认实现，负责站点元数据读写与版本列表查询。
  *
  * @author mcc
  * @since 2026-11-24
@@ -42,8 +36,6 @@ public class SiteServiceImpl implements SiteService {
 
     private final SiteMapper siteMapper;
     private final DeployVersionMapper deployVersionMapper;
-    private final SiteLinkStrategy siteLinkStrategy;
-    private final JwtUtils jwtUtils;
     private final WebAgentProperties properties;
 
     @Override
@@ -73,32 +65,6 @@ public class SiteServiceImpl implements SiteService {
         SitePO sitePO = siteMapper.selectOne(
                 new LambdaQueryWrapper<SitePO>().eq(SitePO::getConversationId, conversationId));
         return BeanCopyUtils.copy(sitePO, SiteDTO::new);
-    }
-
-    /**
-     * 静态站点访问鉴权 3 步流水线：
-     * <ol>
-     *   <li>URI 解析与防穿越清洗（非法路径或 {@code -src} 源码目录直接拒绝）；</li>
-     *   <li>已发布公开站点放行（Linux 优先通过软链零 DB 校验版本，Windows 回退查库）；</li>
-     *   <li>未发布草稿校验无状态 JWT Cookie 归属人。</li>
-     * </ol>
-     */
-    @Override
-    public boolean authorizeSiteAccess(SiteAccessParam param) {
-        if (param == null) {
-            return false;
-        }
-        Optional<SitePathUtils.SiteAccessTarget> targetOpt = SitePathUtils.parseAccessTarget(param.getOriginalUri());
-        if (targetOpt.isEmpty()) {
-            return false;
-        }
-        SitePathUtils.SiteAccessTarget target = targetOpt.get();
-        if (isPubliclyPublishedTarget(target)) {
-            return true;
-        }
-        return jwtUtils.parseUserId(param.getCookieToken())
-                .map(uid -> Objects.equals(target.userId(), uid))
-                .orElse(false);
     }
 
     @Override
@@ -149,28 +115,6 @@ public class SiteServiceImpl implements SiteService {
                 siteDTO.getId(),
                 siteDTO.getPreviewVersion(),
                 siteDTO.getCurrentVersion());
-    }
-
-    private boolean isPubliclyPublishedTarget(SitePathUtils.SiteAccessTarget target) {
-        if (properties == null || properties.getSite() == null) {
-            return false;
-        }
-        Path currentPath = SitePathUtils.siteDir(properties.getSite(), target.userId(), target.siteId())
-                .resolve(SiteConstant.CURRENT_LINK_NAME);
-        if (!Files.isDirectory(currentPath)) {
-            return false;
-        }
-        if (target.live()) {
-            return true;
-        }
-        Optional<Integer> linkedVersion = siteLinkStrategy.resolveCurrentVersion(currentPath);
-        if (linkedVersion.isPresent()) {
-            return Objects.equals(linkedVersion.get(), target.version());
-        }
-        SitePO sitePO = siteMapper.selectById(target.siteId());
-        return sitePO != null
-                && Objects.equals(sitePO.getUserId(), target.userId())
-                && Objects.equals(sitePO.getCurrentVersion(), target.version());
     }
 
     private SitePO findOwnedSite(Long userId, Long siteId) {

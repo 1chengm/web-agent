@@ -3,6 +3,7 @@ package com.mcc.webagent.agent.mode;
 import com.mcc.webagent.agent.context.TurnExecutionContext;
 import com.mcc.webagent.agent.context.TurnExecutionHandle;
 import com.mcc.webagent.agent.tool.ChannelTaskInspectTool;
+import com.mcc.webagent.agent.tool.RenderInteractiveWidgetTool;
 import com.mcc.webagent.common.constant.AgentPromptConstant;
 import com.mcc.webagent.common.enums.AgentModeEnum;
 import com.mcc.webagent.common.enums.ModelSlotEnum;
@@ -12,11 +13,13 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /**
  * 纯聊天模式（{@code chat}）处理器：
  * 内聚处理 Web / IM 私聊 / IM 群聊三类场景的 {@link HarnessRunSpec} 组装（提示词、{@code profileKey} 缓存变体、
- * 群聊长期记忆隔离及 IM 专属 L2 只读任务观测工具挂载），再交由 {@link HarnessAgentExecutor} 统一缓存与执行。
+ * 群聊长期记忆隔离、Web 端轻量交互式组件工具与 IM 专属 L2 只读任务观测工具按渠道物理隔离挂载），
+ * 再交由 {@link HarnessAgentExecutor} 统一缓存与执行。
  *
  * @author mcc
  * @since 2026-11-24
@@ -30,10 +33,11 @@ public class ChatModeHandler implements AgentModeHandler {
     public static final String PROFILE_IM_DM = "im-dm";
     public static final String PROFILE_IM_GROUP = "im-group";
 
-    private static final int CHAT_MAX_ITERS = 3;
+    private static final int CHAT_MAX_ITERS = 4;
 
     private final HarnessAgentExecutor harnessExecutor;
     private final ChannelTaskInspectTool channelTaskInspectTool;
+    private final RenderInteractiveWidgetTool renderInteractiveWidgetTool;
 
     @Override
     public AgentModeEnum mode() {
@@ -66,6 +70,13 @@ public class ChatModeHandler implements AgentModeHandler {
         }
 
         ChannelTaskWindowParam window = isIm ? ctx.channelWindow() : null;
+        Supplier<Toolkit> toolkitSupplier;
+        if (isIm) {
+            toolkitSupplier = channelTaskInspectTool != null ? this::createImChatToolkit : null;
+        } else {
+            toolkitSupplier = renderInteractiveWidgetTool != null ? this::createWebChatToolkit : null;
+        }
+
         return HarnessRunSpec.builder()
                 .mode(AgentModeEnum.CHAT)
                 .profileKey(profileKey)
@@ -73,7 +84,7 @@ public class ChatModeHandler implements AgentModeHandler {
                 .systemPrompt(systemPrompt)
                 .maxIters(CHAT_MAX_ITERS)
                 .disableLongTermMemory(disableLtm)
-                .toolkitSupplier(isIm && channelTaskInspectTool != null ? this::createImChatToolkit : null)
+                .toolkitSupplier(toolkitSupplier)
                 .effectiveUserInput(ctx != null ? ctx.buildPrefixedUserContent() : "")
                 .contextCustomizer(window != null ? rc -> rc.put(ChannelTaskWindowParam.class, window) : null)
                 .build();
@@ -82,6 +93,12 @@ public class ChatModeHandler implements AgentModeHandler {
     private Toolkit createImChatToolkit() {
         Toolkit toolkit = new Toolkit();
         toolkit.registerAgentTool(channelTaskInspectTool);
+        return toolkit;
+    }
+
+    private Toolkit createWebChatToolkit() {
+        Toolkit toolkit = new Toolkit();
+        toolkit.registerAgentTool(renderInteractiveWidgetTool);
         return toolkit;
     }
 }

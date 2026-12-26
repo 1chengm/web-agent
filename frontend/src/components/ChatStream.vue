@@ -47,6 +47,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (e: 'use-prompt', text: string): void;
+  (e: 'navigate-conversation', conversationId: number): void;
 }>();
 
 const authStore = useAuthStore();
@@ -338,6 +339,37 @@ function handlePreviewArtifact(block: ArtifactBlock): void {
     block.previewUrl,
     authStore.user?.id ?? null,
     true,
+  );
+}
+
+const canPromoteWidgetToTask = computed(
+  () =>
+    conversationStore.currentMode === 'chat' &&
+    conversationStore.activeConversationId !== null,
+);
+
+function handleWidgetSendPrompt(text: string): void {
+  const convId = conversationStore.activeConversationId;
+  const trimmed = text.trim();
+  if (!trimmed || convId == null || turnStore.isRunning) return;
+  void turnStore.submitTurn(convId, trimmed);
+}
+
+async function handlePromoteWidgetToTask(payload: {
+  title: string;
+  code: string;
+}): Promise<void> {
+  const convId = conversationStore.activeConversationId;
+  if (convId == null || turnStore.isRunning || conversationStore.forking) return;
+  const promoted = await conversationStore.promoteConversationById(convId, {
+    targetMode: 'task',
+  });
+  if (!promoted) return;
+  emit('navigate-conversation', promoted.id);
+  const snippet = payload.code.slice(0, 6000);
+  emit(
+    'use-prompt',
+    `请基于刚刚生成的交互式原型「${payload.title}」，在 Task 模式构建成可独立发布的完整 Vue 3 网页应用并优化布局与交互：\n\n\`\`\`html\n${snippet}\n\`\`\``,
   );
 }
 
@@ -727,7 +759,11 @@ watch(
             :active-version="siteStore.activePreviewVersion"
             :published-version="siteStore.site?.currentVersion"
             :elapsed-ms="msg.usage?.elapsedMs ?? null"
+            :can-promote-to-task="canPromoteWidgetToTask"
+            :busy="turnStore.isRunning || conversationStore.forking"
             @preview-artifact="handlePreviewArtifact"
+            @send-prompt="handleWidgetSendPrompt"
+            @promote-task="handlePromoteWidgetToTask"
           />
 
           <!-- Clean Assistant Action & Meta Footer -->
@@ -867,8 +903,12 @@ watch(
           :active-version="siteStore.activePreviewVersion"
           :published-version="siteStore.site?.currentVersion"
           :live-status-text="turnStore.liveStatus?.text ?? null"
+          :can-promote-to-task="canPromoteWidgetToTask"
+          :busy="turnStore.isRunning || conversationStore.forking"
           streaming
           @preview-artifact="handlePreviewArtifact"
+          @send-prompt="handleWidgetSendPrompt"
+          @promote-task="handlePromoteWidgetToTask"
         />
 
         <!-- SSE Reconnect / Error Banner -->
